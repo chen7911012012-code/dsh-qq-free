@@ -671,6 +671,23 @@ if (ws) {
   check('保留最近若干条检测记录', events.length >= 3
     && events.some((item) => item.result === 'skipped-emoji' && item.content === '😀😀😀'), JSON.stringify(events.slice(0, 3)))
 
+  // QQ 表情/图片标签里带 base64，字节里可能碰巧出现违禁词（cs/sb/88 等），不能算违规
+  await call('/qq-free/config', 'POST', { bannedWords: ['cs'], moderationGroups: [GROUP], moderationEnabled: true })
+  const qqFace = '<faceType=1,faceId="11",ext="eyJ0ZXh0Ijoi5Y+R5oCSIn0=">'
+  const beforeFace = sent.length
+  ws.emit({ op: 0, s: 17, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-FACE1', content: qqFace, group_openid: GROUP, mentions: [], author: { member_openid: 'FACEUSER1', member_role: 'member' } } })
+  ws.emit({ op: 0, s: 17, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-IMG1', content: '<img src="https://example.com/cs.png">', group_openid: GROUP, mentions: [], author: { member_openid: 'FACEUSER2', member_role: 'member' } } })
+  await sleep(150)
+  check('QQ 表情/图片标签里的 base64 不算违规', !sent.slice(beforeFace).some((item) => item.method === 'DELETE' && /EV-(FACE|IMG)1/.test(item.target))
+    && !sent.slice(beforeFace).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)))
+  const beforeFaceText = sent.length
+  ws.emit({ op: 0, s: 17, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-FACE-TEXT', content: `${qqFace} cs`, group_openid: GROUP, mentions: [], author: { member_openid: 'FACEUSER3', member_role: 'member' } } })
+  await sleep(150)
+  check('表情标签后面带的文字仍然检测', sent.slice(beforeFaceText).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-FACE-TEXT')))
+  await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:FACEUSER3` })
+  const faceEvent = ((await call('/qq-free/state')).body.moderationEvents || []).find((item) => item.content === qqFace)
+  check('记录里能看到表情消息原文', faceEvent?.result === 'skipped-emoji', JSON.stringify(faceEvent))
+
   const emitBad = (id, content, role) => ws.emit({
     op: 0, s: 20 + Number(id.slice(-1)), t: 'GROUP_MESSAGE_CREATE',
     d: { id, content, group_openid: GROUP, mentions: [], author: { member_openid: 'BADUSER1', member_nickname: '捣乱的', member_role: role } },
