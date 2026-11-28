@@ -4124,6 +4124,7 @@ export async function apply(ctx, config) {
           .slice(0, 50),
       },
       lastApproval: state.lastApproval,
+      lastModerationEvent: state.lastModerationEvent ?? null,
       chatLog: state.chatLog.slice(-50).reverse().map((entry) => ({ ...entry, atLabel: formatTime(entry.at) })),
       replyLogPath: state.replyLogPath || resolveReplyLogFile(),
       replyLogFile: liveConfig.replyLogFile || 'qq-replies.md',
