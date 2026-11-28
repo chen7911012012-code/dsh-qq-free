@@ -2296,6 +2296,12 @@ export async function apply(ctx, config) {
       .map((word) => ({ raw: String(word).trim(), key: compact(word) }))
       .filter((item) => item.raw.length > 0 && item.key.length > 0)
     if (rawWords.length === 0) return null
+    // 表情包 / 纯表情消息不参与违禁词检测：去掉表情占位与 emoji 后没有文字就跳过
+    const textOnly = String(content ?? '')
+      .replace(/\[(?:表情|动画表情|图片|语音|视频|文件|链接|红包|礼物|小程序)\]/g, '')
+      .replace(/\p{Extended_Pictographic}/gu, '')
+      .replace(/[\uFE0F\u20E3]/g, '')
+    if (compact(textOnly).length === 0) return null
     const text = compact(content)
     const hit = rawWords.find((item) => text.includes(item.key))
     if (!hit) return null
