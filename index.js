@@ -2151,11 +2151,11 @@ export async function apply(ctx, config) {
       return null
     }
 
-    // 群内 @ 成员做禁言 / 解禁 / 踢人（支持「禁@x」「解@x」「飞@x」和「禁言 @x 60」）
-    const alias = /^(禁|解|飞|踢)$/u.exec(text)
+    // 群内 @ 成员做禁言 / 解禁 / 踢人（支持「禁@x」「禁@x60」「禁言 @x 60」「禁@x60分钟」）
+    const alias = /^(禁|解|飞|踢)\s*(\d+)?\s*(?:分钟|分)?$/u.exec(text)
     const modMatch = alias !== null
-      ? [text, alias[1] === '禁' ? '禁言' : alias[1] === '解' ? '解禁' : '踢人', '']
-      : /^(禁言|解禁|解除禁言|踢人|踢出|移出)\s*(\d+)?$/u.exec(text)
+      ? [text, alias[1] === '禁' ? '禁言' : alias[1] === '解' ? '解禁' : '踢人', alias[2] ?? '']
+      : /^(禁言|解禁|解除禁言|踢人|踢出|移出)\s*(\d+)?\s*(?:分钟|分)?$/u.exec(text)
     if (modMatch !== null) {
       const action = modMatch[1]
       if (targetOpenid.length === 0) return '请 @ 要操作的成员，例如「禁言 @某人 60」。'
