@@ -2316,8 +2316,20 @@ export async function apply(ctx, config) {
       .map((word) => ({ raw: String(word).trim(), key: compact(word) }))
       .filter((item) => item.raw.length > 0 && item.key.length > 0)
     if (rawWords.length === 0) return null
+    // QQ 的 @、表情、图片、语音等都是 <...> 标签，里面还带 base64（字节里可能碰巧出现 cs/sb/88 之类），
+    // 先整段去掉这些平台标记，只检测用户真正打的字。
+    const stripMarkup = (value) => String(value ?? '')
+      .replace(/<faceType=[^>]*>/gi, '')
+      .replace(/<emoji[^>]*>/gi, '')
+      .replace(/<img[^>]*>/gi, '')
+      .replace(/<voice[^>]*>/gi, '')
+      .replace(/<file[^>]*>/gi, '')
+      .replace(/<reply[^>]*>/gi, '')
+      .replace(/<qqbot-at[^>]*>/gi, '')
+      .replace(/<@[^>]*>/g, '')
+    const plain = stripMarkup(content)
     // 表情包 / 纯表情消息不参与违禁词检测：去掉表情占位与 emoji 后没有文字就跳过
-    const textOnly = String(content ?? '')
+    const textOnly = plain
       .replace(/\[(?:表情|动画表情|图片|语音|视频|文件|链接|红包|礼物|小程序)\]/g, '')
       .replace(/\p{Extended_Pictographic}/gu, '')
       .replace(/[\uFE0F\u20E3]/g, '')
@@ -2325,7 +2337,7 @@ export async function apply(ctx, config) {
       remember('skipped-emoji')
       return null
     }
-    const text = compact(content)
+    const text = compact(plain)
     const hit = rawWords.find((item) => text.includes(item.key))
     if (!hit) {
       remember('no-hit')
