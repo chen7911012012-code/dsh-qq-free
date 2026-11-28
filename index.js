@@ -1289,26 +1289,33 @@ export async function apply(ctx, config) {
     const llm = getLlm()
     const provider = String(liveConfig.provider || 'deepseek-account')
     const model = String(liveConfig.model || 'deepseek-flash')
-    let output = ''
-    let failure = null
-    const stream = llm.stream({
-      provider,
-      model,
-      system,
-      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-      maxTokens,
-    })
-    for await (const chunk of stream) {
-      if (chunk === null || typeof chunk !== 'object') continue
-      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') output += chunk.text
-      if (chunk.type === 'finish' && chunk.reason && (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted')) {
-        failure = chunk.reason.failure ?? { message: '模型调用失败', code: 'UNKNOWN' }
+    const attempt = async () => {
+      let output = ''
+      let failure = null
+      const stream = llm.stream({
+        provider,
+        model,
+        system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        maxTokens,
+      })
+      for await (const chunk of stream) {
+        if (chunk === null || typeof chunk !== 'object') continue
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') output += chunk.text
+        if (chunk.type === 'finish' && chunk.reason && (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted')) {
+          failure = chunk.reason.failure ?? { message: '模型调用失败', code: 'UNKNOWN' }
+        }
       }
+      if (failure !== null) {
+        throw new Error(`DeepSeek 调用失败（${failure.code ?? 'ERROR'}）：${failure.message ?? '未知错误'}`)
+      }
+      return output.trim()
     }
-    if (failure !== null) {
-      throw new Error(`DeepSeek 调用失败（${failure.code ?? 'ERROR'}）：${failure.message ?? '未知错误'}`)
+    // 模型偶尔会返回空文本（触发内容过滤/抽风），重试一次再失败才报错
+    let text = ''
+    for (let round = 0; round < 2 && text.length === 0; round += 1) {
+      text = await attempt()
     }
-    const text = output.trim()
     if (text.length === 0) throw new Error('DeepSeek 没有返回文本')
     return text
   }
