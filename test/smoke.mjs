@@ -665,6 +665,8 @@ if (ws) {
   await sleep(150)
   check('带文字的表情消息仍按违禁词处理', sent.slice(beforeEmojiMix).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-EMOJI3')))
   await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:EMOJIUSER3` })
+  const lastEvent = (await call('/qq-free/state')).body.lastModerationEvent
+  check('记录最近一次违禁词检测内容（便于排查误判）', lastEvent?.result === 'hit' && lastEvent.content === '坏词😀', JSON.stringify(lastEvent))
 
   const emitBad = (id, content, role) => ws.emit({
     op: 0, s: 20 + Number(id.slice(-1)), t: 'GROUP_MESSAGE_CREATE',
