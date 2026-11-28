@@ -652,6 +652,20 @@ if (ws) {
   await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:SPACEUSER1` })
   await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:SPACEUSER2` })
 
+  // 表情包 / 纯表情消息不参与违禁词检测
+  const emitEmoji = (id, content, memberOpenid) => ws.emit({ op: 0, s: 18, t: 'GROUP_MESSAGE_CREATE', d: { id, content, group_openid: GROUP, mentions: [], author: { member_openid: memberOpenid, member_role: 'member' } } })
+  const beforeEmoji = sent.length
+  emitEmoji('EV-EMOJI1', '😀😀😀', 'EMOJIUSER1')
+  emitEmoji('EV-EMOJI2', '[表情]', 'EMOJIUSER2')
+  await sleep(150)
+  check('纯表情消息不算违规', !sent.slice(beforeEmoji).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-EMOJI'))
+    && !sent.slice(beforeEmoji).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)))
+  const beforeEmojiMix = sent.length
+  emitEmoji('EV-EMOJI3', '坏词😀', 'EMOJIUSER3')
+  await sleep(150)
+  check('带文字的表情消息仍按违禁词处理', sent.slice(beforeEmojiMix).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-EMOJI3')))
+  await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:EMOJIUSER3` })
+
   const emitBad = (id, content, role) => ws.emit({
     op: 0, s: 20 + Number(id.slice(-1)), t: 'GROUP_MESSAGE_CREATE',
     d: { id, content, group_openid: GROUP, mentions: [], author: { member_openid: 'BADUSER1', member_nickname: '捣乱的', member_role: role } },
