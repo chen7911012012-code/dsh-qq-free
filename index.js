@@ -2288,13 +2288,18 @@ export async function apply(ctx, config) {
     const groups = Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : []
     if (!groups.includes(groupOpenid)) return null
     if (memberRole === 'admin' || memberRole === 'owner') return null
-    const words = (Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : [])
-      .map((word) => String(word).trim().toLowerCase())
-      .filter(Boolean)
-    if (words.length === 0) return null
-    const text = String(content ?? '').toLowerCase()
-    const hit = words.find((word) => text.includes(word))
+    // 违禁词匹配忽略空格、全角空格和零宽字符，避免「坏 词」这类插空格绕过
+    const compact = (value) => String(value ?? '')
+      .toLowerCase()
+      .replace(/[\s\u200B-\u200D\uFEFF]+/g, '')
+    const rawWords = (Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : [])
+      .map((word) => ({ raw: String(word).trim(), key: compact(word) }))
+      .filter((item) => item.raw.length > 0 && item.key.length > 0)
+    if (rawWords.length === 0) return null
+    const text = compact(content)
+    const hit = rawWords.find((item) => text.includes(item.key))
     if (!hit) return null
+    const hitWord = hit.raw
 
     const key = `${groupOpenid}:${memberOpenid}`
     const previous = state.strikes[key]
@@ -2305,7 +2310,7 @@ export async function apply(ctx, config) {
       memberOpenid,
       groupOpenid,
       lastAt: new Date().toISOString(),
-      lastWord: hit,
+      lastWord: hitWord,
     }
     persistState()
 
@@ -2357,7 +2362,7 @@ export async function apply(ctx, config) {
       scope: 'group',
       openid: groupOpenid,
       name: '违禁词',
-      text: `${name} 第 ${count} 次命中「${hit}」`,
+      text: `${name} 第 ${count} 次命中「${hitWord}」`,
       ok: true,
       kind: 'moderation',
     })
