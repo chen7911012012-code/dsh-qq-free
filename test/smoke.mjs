@@ -638,6 +638,20 @@ if (ws) {
   })
   check('保存违禁词设置', result.status === 200 && result.body.state.moderation.words.includes('坏词'))
 
+  // 违禁词匹配忽略空格（防止「坏 词」插空格绕过）
+  await call('/qq-free/config', 'POST', { bannedWords: ['坏 词'], moderationGroups: [GROUP], moderationEnabled: true })
+  const beforeSpace1 = sent.length
+  ws.emit({ op: 0, s: 19, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPACE1', content: '这里有坏词', group_openid: GROUP, mentions: [], author: { member_openid: 'SPACEUSER1', member_role: 'member' } } })
+  await sleep(150)
+  check('配置带空格的违禁词也能命中无空格消息', sent.slice(beforeSpace1).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-SPACE1')))
+  await call('/qq-free/config', 'POST', { bannedWords: ['坏词'], moderationGroups: [GROUP], moderationEnabled: true })
+  const beforeSpace2 = sent.length
+  ws.emit({ op: 0, s: 19, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPACE2', content: '这里有 坏 词', group_openid: GROUP, mentions: [], author: { member_openid: 'SPACEUSER2', member_role: 'member' } } })
+  await sleep(150)
+  check('消息里插空格也照样命中违禁词', sent.slice(beforeSpace2).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-SPACE2')))
+  await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:SPACEUSER1` })
+  await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:SPACEUSER2` })
+
   const emitBad = (id, content, role) => ws.emit({
     op: 0, s: 20 + Number(id.slice(-1)), t: 'GROUP_MESSAGE_CREATE',
     d: { id, content, group_openid: GROUP, mentions: [], author: { member_openid: 'BADUSER1', member_nickname: '捣乱的', member_role: role } },
