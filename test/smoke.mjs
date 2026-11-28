@@ -27,6 +27,7 @@ const tools = []
 const cleanups = []
 const sections = []
 let llmFail = false
+let llmEmpty = false
 let groupMuted = false
 
 class MockWebSocket {
@@ -87,6 +88,10 @@ const llm = {
     return (async function* () {
       if (llmFail) {
         yield { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', message: '模拟鉴权失败' } } }
+        return
+      }
+      if (llmEmpty) {
+        yield { type: 'finish', reason: { kind: 'stop' } }
         return
       }
       const promptText = (options?.messages ?? [])
@@ -353,6 +358,15 @@ if (ws) {
   const chatReply = sent.slice(beforeChat).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHAT')
   check('闲聊用智能体人设回复', Boolean(chatReply) && (await call('/qq-free/state')).body.chatLog.some((entry) => entry.question === '今天好累' && entry.source === 'agent'))
   check('记录群成员目录', (await call('/qq-free/state')).body.members.some((member) => member.openid === 'ASKER1'))
+
+  // 模型返回空文本时要有兜底提示，不能静默不回复
+  llmEmpty = true
+  const beforeEmpty = sent.length
+  ws.emit({ op: 0, s: 43, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-EMPTY', content: '<@BOT> 你好，测试空回复', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  await sleep(400)
+  llmEmpty = false
+  const emptyReply = sent.slice(beforeEmpty).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-EMPTY')
+  check('模型空回复时发送兜底提示', Boolean(emptyReply) && JSON.stringify(emptyReply.body).includes('走神'), JSON.stringify(emptyReply?.body))
 
   // 昵称里带不可见字符时，状态接口要给出能显示的成员名（不能空白名 / bidi 乱码）
   ws.emit({ op: 0, s: 40, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-NAME1', content: '路过', group_openid: GROUP, mentions: [], author: { member_openid: 'BLANKNAME000123', member_nickname: '\u3164', member_role: 'member' } } })
