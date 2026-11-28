@@ -328,9 +328,9 @@ export function createChatChannel(deps) {
 
   function isOpenModerationCommand(data) {
     const text = String(data?.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-    // 禁/解/踢 快捷管理，以及同意/拒绝入群申请，都不需要 @机器人
+    // 禁/解/踢 快捷管理（支持「禁@x」「禁@x60」「禁言 60」「禁@x60分钟」），以及同意/拒绝入群申请，都不需要 @机器人
     if (/^(同意|通过|拒绝|不同意)(\s+\S+)?$/.test(text)) return true
-    if (!/^(禁|解|踢|飞)$/.test(text)) return false
+    if (!/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(text)) return false
     const mentions = Array.isArray(data?.mentions) ? data.mentions : []
     return mentions.some((mention) => mention && mention.is_you !== true && mention.member_openid)
   }
