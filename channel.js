@@ -613,30 +613,56 @@ export function createChatChannel(deps) {
       answer = '在的，直接问我问题就行。'
       source = 'prompt'
     } else {
-      // 先判断是提问还是闲聊：提问优先查问答库，闲聊直接用智能体
+      // 不管分类结果先查问答库：避免「本来是个问题」被误判成闲聊而答偏
       try {
         const isQuestion = typeof classifyQuestion === 'function' ? await classifyQuestion(question) : true
-        const match = isQuestion && cfg.chatUseQa !== false ? searchQa(question) : null
+        const match = cfg.chatUseQa !== false ? searchQa(question) : null
         if (match !== null) {
           answer = String(match.entry.answer ?? '').trim()
           source = 'library'
           recordQaHit(match.entry)
         }
         if (answer.length === 0) {
-          answer = await generateReply({
-            question,
-            history,
-            persona: cfg.chatPersona || '',
-            mode: isQuestion ? 'question' : 'chat',
-            chatPersona: cfg.chatAgentPersona || '',
-          })
-          source = isQuestion ? 'deepseek' : 'agent'
+          try {
+            answer = await generateReply({
+              question,
+              history,
+              persona: cfg.chatPersona || '',
+              mode: isQuestion ? 'question' : 'chat',
+              chatPersona: cfg.chatAgentPersona || '',
+            })
+            source = isQuestion ? 'deepseek' : 'agent'
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            setStatus({ lastError: message })
+            logger.warn(`qq-free channel: 生成回复失败: ${message}`)
+            // 提问模式失败时再用闲聊人设跑一次，能答就答（自愈），避免静默
+            if (isQuestion) {
+              try {
+                answer = await generateReply({
+                  question,
+                  history,
+                  persona: cfg.chatPersona || '',
+                  mode: 'chat',
+                  chatPersona: cfg.chatAgentPersona || '',
+                })
+                source = 'agent-fallback'
+              } catch (fallbackError) {
+                const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+                setStatus({ lastError: fallbackMessage })
+                logger.warn(`qq-free channel: 闲聊模式兜底也失败: ${fallbackMessage}`)
+              }
+            }
+          }
+          if (answer.length === 0) {
+            answer = '（刚才走神了一下，没生成出来，能再说一遍吗？）'
+            source = 'fallback'
+          }
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         setStatus({ lastError: message })
-        logger.warn(`qq-free channel: 生成回复失败: ${message}`)
-        // 生成失败也要给个提示，不能静默不回复
+        logger.warn(`qq-free channel: 处理提问失败: ${message}`)
         answer = '（刚才走神了一下，没生成出来，能再说一遍吗？）'
         source = 'fallback'
       }
