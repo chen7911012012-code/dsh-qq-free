@@ -150,6 +150,26 @@ function lanBaseUrl(port) {
   return preferred.replace(/\/+$/, '')
 }
 
+/** 违禁词归一化：去掉空格/零宽字符、全角转半角、英文统一小写后去重，避免 lz/LZ、坏 词/坏词 这类重复。 */
+function normalizeBannedWords(list) {
+  const seen = new Set()
+  const words = []
+  for (const item of Array.isArray(list) ? list : []) {
+    const raw = String(item ?? '')
+      .normalize('NFKC')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\s+/g, '')
+      .trim()
+    if (raw.length === 0) continue
+    const key = raw.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    words.push(raw.slice(0, 100))
+    if (words.length >= 500) break
+  }
+  return words
+}
+
 /** 只挑出已知键，并做最基本的类型收敛。 */
 function pickConfig(input) {
   const out = {}
@@ -191,9 +211,12 @@ function pickConfig(input) {
     } else if (key === 'welcomeGroups') {
       const list = Array.isArray(value) ? value : String(value).split(/[,，、\s]+/)
       out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 20)
-    } else if (key === 'moderationGroups' || key === 'bannedWords') {
+    } else if (key === 'bannedWords') {
       const list = Array.isArray(value) ? value : String(value).split(/[\n,，、]+/)
-      out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, key === 'bannedWords' ? 500 : 30)
+      out[key] = normalizeBannedWords(list)
+    } else if (key === 'moderationGroups') {
+      const list = Array.isArray(value) ? value : String(value).split(/[\n,，、]+/)
+      out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 30)
     } else if (key === 'joinVerifyGroups') {
       const list = Array.isArray(value) ? value : String(value).split(/[\n,，、\s]+/)
       out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 30)
