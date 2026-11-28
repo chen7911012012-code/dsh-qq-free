@@ -362,7 +362,7 @@ if (ws) {
   // 模型返回空文本时要有兜底提示，不能静默不回复
   llmEmpty = true
   const beforeEmpty = sent.length
-  ws.emit({ op: 0, s: 43, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-EMPTY', content: '<@BOT> 你好，测试空回复', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  ws.emit({ op: 0, s: 43, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-EMPTY', content: '<@BOT> 空回复测试', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
   await sleep(400)
   llmEmpty = false
   const emptyReply = sent.slice(beforeEmpty).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-EMPTY')
