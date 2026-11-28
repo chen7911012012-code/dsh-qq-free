@@ -687,6 +687,8 @@ if (ws) {
   await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:FACEUSER3` })
   const faceEvent = ((await call('/qq-free/state')).body.moderationEvents || []).find((item) => item.content === qqFace)
   check('记录里能看到表情消息原文', faceEvent?.result === 'skipped-emoji', JSON.stringify(faceEvent))
+  // 恢复给后面的违规次数测试用
+  await call('/qq-free/config', 'POST', { bannedWords: ['坏词'], moderationGroups: [GROUP], moderationEnabled: true, moderationMuteMinutes: 5 })
 
   const emitBad = (id, content, role) => ws.emit({
     op: 0, s: 20 + Number(id.slice(-1)), t: 'GROUP_MESSAGE_CREATE',
