@@ -649,6 +649,21 @@ if (ws) {
   ws.emit({ op: 0, s: 19, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPACE2', content: '这里有 坏 词', group_openid: GROUP, mentions: [], author: { member_openid: 'SPACEUSER2', member_role: 'member' } } })
   await sleep(150)
   check('消息里插空格也照样命中违禁词', sent.slice(beforeSpace2).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-SPACE2')))
+
+  // 英文大小写/全角同词视为同一个，保存时自动去重去空格
+  await call('/qq-free/config', 'POST', { bannedWords: ['lz', 'LZ', ' l z ', 'tg', 'TG', 'ｌｚ'], moderationGroups: [GROUP], moderationEnabled: true })
+  const savedWords = (await call('/qq-free/state')).body.moderation.words
+  check('违禁词自动去重去空格（lz/LZ/ｌｚ、tg/TG 视作同一个）', savedWords.length === 2
+    && savedWords.includes('lz') && savedWords.includes('tg'), JSON.stringify(savedWords))
+  const beforeCase = sent.length
+  ws.emit({ op: 0, s: 19, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CASE1', content: 'LZ', group_openid: GROUP, mentions: [], author: { member_openid: 'CASEUSER1', member_role: 'member' } } })
+  ws.emit({ op: 0, s: 19, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CASE2', content: 'ＴＧ', group_openid: GROUP, mentions: [], author: { member_openid: 'CASEUSER2', member_role: 'member' } } })
+  await sleep(150)
+  check('群内发 LZ 命中违禁词 lz', sent.slice(beforeCase).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-CASE1')))
+  check('群内发全角 TG 命中违禁词 tg', sent.slice(beforeCase).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-CASE2')))
+  await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:CASEUSER1` })
+  await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:CASEUSER2` })
+  await call('/qq-free/config', 'POST', { bannedWords: ['坏词'], moderationGroups: [GROUP], moderationEnabled: true })
   await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:SPACEUSER1` })
   await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:SPACEUSER2` })
 
