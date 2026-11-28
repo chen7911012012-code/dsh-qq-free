@@ -667,6 +667,9 @@ if (ws) {
   await call('/qq-free/moderation', 'POST', { action: 'reset', key: `${GROUP}:EMOJIUSER3` })
   const lastEvent = (await call('/qq-free/state')).body.lastModerationEvent
   check('记录最近一次违禁词检测内容（便于排查误判）', lastEvent?.result === 'hit' && lastEvent.content === '坏词😀', JSON.stringify(lastEvent))
+  const events = (await call('/qq-free/state')).body.moderationEvents || []
+  check('保留最近若干条检测记录', events.length >= 3
+    && events.some((item) => item.result === 'skipped-emoji' && item.content === '😀😀😀'), JSON.stringify(events.slice(0, 3)))
 
   const emitBad = (id, content, role) => ws.emit({
     op: 0, s: 20 + Number(id.slice(-1)), t: 'GROUP_MESSAGE_CREATE',
