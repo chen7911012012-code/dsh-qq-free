@@ -2283,11 +2283,27 @@ export async function apply(ctx, config) {
     return memberOpenid
   }
 
-  async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content }) {
+  async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments }) {
     if (!liveConfig.moderationEnabled) return null
     const groups = Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : []
     if (!groups.includes(groupOpenid)) return null
     if (memberRole === 'admin' || memberRole === 'owner') return null
+    const preview = String(content ?? '').slice(0, 120)
+    const attachmentTypes = (Array.isArray(attachments) ? attachments : [])
+      .map((item) => String(item?.content_type ?? item?.type ?? ''))
+      .filter(Boolean)
+    const remember = (result, extra = {}) => {
+      state.lastModerationEvent = {
+        at: new Date().toISOString(),
+        groupOpenid,
+        memberOpenid,
+        content: preview,
+        attachmentTypes,
+        result,
+        ...extra,
+      }
+      persistState()
+    }
     // 违禁词匹配忽略空格、全角空格和零宽字符，避免「坏 词」这类插空格绕过
     const compact = (value) => String(value ?? '')
       .toLowerCase()
@@ -2301,11 +2317,18 @@ export async function apply(ctx, config) {
       .replace(/\[(?:表情|动画表情|图片|语音|视频|文件|链接|红包|礼物|小程序)\]/g, '')
       .replace(/\p{Extended_Pictographic}/gu, '')
       .replace(/[\uFE0F\u20E3]/g, '')
-    if (compact(textOnly).length === 0) return null
+    if (compact(textOnly).length === 0) {
+      remember('skipped-emoji')
+      return null
+    }
     const text = compact(content)
     const hit = rawWords.find((item) => text.includes(item.key))
-    if (!hit) return null
+    if (!hit) {
+      remember('no-hit')
+      return null
+    }
     const hitWord = hit.raw
+    remember('hit', { word: hitWord })
 
     const key = `${groupOpenid}:${memberOpenid}`
     const previous = state.strikes[key]
