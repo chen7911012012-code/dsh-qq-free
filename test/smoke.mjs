@@ -359,6 +359,14 @@ if (ws) {
   check('闲聊用智能体人设回复', Boolean(chatReply) && (await call('/qq-free/state')).body.chatLog.some((entry) => entry.question === '今天好累' && entry.source === 'agent'))
   check('记录群成员目录', (await call('/qq-free/state')).body.members.some((member) => member.openid === 'ASKER1'))
 
+  // 闲聊里出现问答库问题时也要用库答案（不被分类器误判成纯闲聊）
+  await call('/qq-free/qa', 'POST', { action: 'add', question: '摸鱼怎么摸', answer: '库里的摸鱼答案', keywords: '摸鱼' })
+  const beforeChatQa = sent.length
+  ws.emit({ op: 0, s: 44, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHAT-QA', content: '<@BOT> 今天摸鱼吗', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  await sleep(200)
+  const chatQaReply = sent.slice(beforeChatQa).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHAT-QA')
+  check('闲聊语气的问题也优先用问答库答案', Boolean(chatQaReply) && JSON.stringify(chatQaReply.body).includes('库里的摸鱼答案'), JSON.stringify(chatQaReply?.body))
+
   // 模型返回空文本时要有兜底提示，不能静默不回复
   llmEmpty = true
   const beforeEmpty = sent.length
