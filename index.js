@@ -357,8 +357,20 @@ export async function apply(ctx, config) {
   let credentialSource = null
   function reloadConfig() {
     const rowConfig = pickConfig(config ?? {})
-    const fileConfig = pickConfig(readJson(CONFIG_FILE, {}))
+    const rawFile = readJson(CONFIG_FILE, {})
+    const fileConfig = pickConfig(rawFile)
     liveConfig = { ...DEFAULT_CONFIG, ...rowConfig, ...fileConfig }
+    // 历史配置里可能有 lz/LZ、带空格的重复违禁词：加载时顺手清理并写回配置文件
+    if (Array.isArray(rawFile.bannedWords)) {
+      const cleaned = normalizeBannedWords(rawFile.bannedWords)
+      if (JSON.stringify(cleaned) !== JSON.stringify(rawFile.bannedWords)) {
+        try {
+          writeJson(CONFIG_FILE, { ...rawFile, bannedWords: cleaned })
+        } catch {
+          // 清理失败不影响运行
+        }
+      }
+    }
     // 外网链接统一走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律不启用
     liveConfig.tunnelEnabled = false
     credentialSource = rowConfig.appId && rowConfig.appSecret ? 'profile' : fileConfig.appId && fileConfig.appSecret ? 'panel' : null
@@ -2331,8 +2343,9 @@ export async function apply(ctx, config) {
       state.moderationEvents = [event, ...(Array.isArray(state.moderationEvents) ? state.moderationEvents : [])].slice(0, 20)
       persistState()
     }
-    // 违禁词匹配忽略空格、全角空格和零宽字符，避免「坏 词」这类插空格绕过
+    // 违禁词匹配忽略空格、全角空格和零宽字符，避免「坏 词」这类插空格绕过；英文大小写/全角半角视为同一个
     const compact = (value) => String(value ?? '')
+      .normalize('NFKC')
       .toLowerCase()
       .replace(/[\s\u200B-\u200D\uFEFF]+/g, '')
     const rawWords = (Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : [])
