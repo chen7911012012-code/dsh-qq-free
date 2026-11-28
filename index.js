@@ -2320,6 +2320,7 @@ export async function apply(ctx, config) {
     // 先整段去掉这些平台标记，只检测用户真正打的字。
     const stripMarkup = (value) => String(value ?? '')
       .replace(/<faceType=[^>]*>/gi, '')
+      .replace(/<face\b[^>]*>/gi, '')
       .replace(/<emoji[^>]*>/gi, '')
       .replace(/<img[^>]*>/gi, '')
       .replace(/<voice[^>]*>/gi, '')
