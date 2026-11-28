@@ -614,22 +614,31 @@ export function createChatChannel(deps) {
       source = 'prompt'
     } else {
       // 先判断是提问还是闲聊：提问优先查问答库，闲聊直接用智能体
-      const isQuestion = typeof classifyQuestion === 'function' ? await classifyQuestion(question) : true
-      const match = isQuestion && cfg.chatUseQa !== false ? searchQa(question) : null
-      if (match !== null) {
-        answer = String(match.entry.answer ?? '').trim()
-        source = 'library'
-        recordQaHit(match.entry)
-      }
-      if (answer.length === 0) {
-        answer = await generateReply({
-          question,
-          history,
-          persona: cfg.chatPersona || '',
-          mode: isQuestion ? 'question' : 'chat',
-          chatPersona: cfg.chatAgentPersona || '',
-        })
-        source = isQuestion ? 'deepseek' : 'agent'
+      try {
+        const isQuestion = typeof classifyQuestion === 'function' ? await classifyQuestion(question) : true
+        const match = isQuestion && cfg.chatUseQa !== false ? searchQa(question) : null
+        if (match !== null) {
+          answer = String(match.entry.answer ?? '').trim()
+          source = 'library'
+          recordQaHit(match.entry)
+        }
+        if (answer.length === 0) {
+          answer = await generateReply({
+            question,
+            history,
+            persona: cfg.chatPersona || '',
+            mode: isQuestion ? 'question' : 'chat',
+            chatPersona: cfg.chatAgentPersona || '',
+          })
+          source = isQuestion ? 'deepseek' : 'agent'
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        setStatus({ lastError: message })
+        logger.warn(`qq-free channel: 生成回复失败: ${message}`)
+        // 生成失败也要给个提示，不能静默不回复
+        answer = '（刚才走神了一下，没生成出来，能再说一遍吗？）'
+        source = 'fallback'
       }
     }
     if (answer.length === 0) return
