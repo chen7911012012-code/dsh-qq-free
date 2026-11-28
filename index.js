@@ -2293,15 +2293,19 @@ export async function apply(ctx, config) {
       .map((item) => String(item?.content_type ?? item?.type ?? ''))
       .filter(Boolean)
     const remember = (result, extra = {}) => {
-      state.lastModerationEvent = {
+      const event = {
         at: new Date().toISOString(),
         groupOpenid,
         memberOpenid,
+        memberRole,
         content: preview,
         attachmentTypes,
         result,
         ...extra,
       }
+      state.lastModerationEvent = event
+      // 保留最近 20 条，方便排查「表情包被误判」这类偶发问题
+      state.moderationEvents = [event, ...(Array.isArray(state.moderationEvents) ? state.moderationEvents : [])].slice(0, 20)
       persistState()
     }
     // 违禁词匹配忽略空格、全角空格和零宽字符，避免「坏 词」这类插空格绕过
@@ -4125,6 +4129,7 @@ export async function apply(ctx, config) {
       },
       lastApproval: state.lastApproval,
       lastModerationEvent: state.lastModerationEvent ?? null,
+      moderationEvents: Array.isArray(state.moderationEvents) ? state.moderationEvents.slice(0, 20) : [],
       chatLog: state.chatLog.slice(-50).reverse().map((entry) => ({ ...entry, atLabel: formatTime(entry.at) })),
       replyLogPath: state.replyLogPath || resolveReplyLogFile(),
       replyLogFile: liveConfig.replyLogFile || 'qq-replies.md',
