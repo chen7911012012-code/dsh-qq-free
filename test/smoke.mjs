@@ -592,6 +592,33 @@ if (ws) {
   const noAtReply = sent.slice(beforeNoAt).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-MUTE-NOAT')
   check('不 @ 机器人也能禁@成员并显示操作人', noAtMute?.body?.members?.[0]?.member_openid === 'TARGET123456' && noAtReply?.body?.content?.includes('操作人：操作员'), JSON.stringify(noAtReply?.body))
 
+  // 「禁@某人60」这种不带空格的写法：数字可选，默认 60 分钟
+  const muteTrial = async (id, content, memberRole = 'admin') => {
+    const before = sent.length
+    ws.emit({
+      op: 0, s: 13, t: 'GROUP_MESSAGE_CREATE',
+      d: { id, content, group_openid: GROUP, mentions: [{ member_openid: 'TARGET123456', is_you: false }], author: { member_openid: 'ADMIN3', member_role: memberRole } },
+    })
+    await sleep(120)
+    const call = sent.slice(before).filter((item) => item.target.includes('/restrict_chat_setting')).at(-1)
+    const reply = sent.slice(before).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === id)
+    return { call, reply }
+  }
+  const muteAttached = await muteTrial('EV-MUTE-ATTACH', '禁<@TARGET123456>60')
+  check('「禁@成员60」按 60 分钟禁言', muteAttached.call?.body?.members?.[0]?.member_openid === 'TARGET123456'
+    && muteAttached.reply?.body?.content?.includes('60 分钟'), JSON.stringify(muteAttached.reply?.body))
+  const muteDefault = await muteTrial('EV-MUTE-DEFAULT', '禁<@TARGET123456>')
+  check('「禁@成员」默认 60 分钟', muteDefault.reply?.body?.content?.includes('60 分钟'), JSON.stringify(muteDefault.reply?.body))
+  const muteMinutes = await muteTrial('EV-MUTE-MINUTES', '禁言<@TARGET123456>25分钟')
+  check('「禁言@成员25分钟」按 25 分钟禁言', muteMinutes.reply?.body?.content?.includes('25 分钟'), JSON.stringify(muteMinutes.reply?.body))
+  const kickAliasBefore = sent.length
+  ws.emit({
+    op: 0, s: 13, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-KICK-ALIAS', content: '飞<@TARGET123456>', group_openid: GROUP, mentions: [{ member_openid: 'TARGET123456', is_you: false }], author: { member_openid: 'ADMIN3', member_role: 'admin' } },
+  })
+  await sleep(120)
+  check('「飞@成员」也能踢人', sent.slice(kickAliasBefore).some((item) => item.target.includes('/batch_remove_members') && item.body?.member_openids?.includes('TARGET123456')))
+
   ws.emit({
     op: 0, s: 12, t: 'GROUP_JOIN_REQUEST',
     d: { group_openid: GROUP, member_openid: 'MEMBERREQ2', join_request_id: 'JOINREQ654321', username: '另一位' },
