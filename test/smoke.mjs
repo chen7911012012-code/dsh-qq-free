@@ -606,11 +606,11 @@ if (ws) {
   }
   const muteAttached = await muteTrial('EV-MUTE-ATTACH', '禁<@TARGET123456>60')
   check('「禁@成员60」按 60 分钟禁言', muteAttached.call?.body?.members?.[0]?.member_openid === 'TARGET123456'
-    && muteAttached.reply?.body?.content?.includes('60 分钟'), JSON.stringify(muteAttached.reply?.body))
+    && muteAttached.reply?.body?.content?.includes('60 分钟'), JSON.stringify({ reply: muteAttached.reply?.body, call: muteAttached.call?.body }))
   const muteDefault = await muteTrial('EV-MUTE-DEFAULT', '禁<@TARGET123456>')
   check('「禁@成员」默认 60 分钟', muteDefault.reply?.body?.content?.includes('60 分钟'), JSON.stringify(muteDefault.reply?.body))
   const muteMinutes = await muteTrial('EV-MUTE-MINUTES', '禁言<@TARGET123456>25分钟')
-  check('「禁言@成员25分钟」按 25 分钟禁言', muteMinutes.reply?.body?.content?.includes('25 分钟'), JSON.stringify(muteMinutes.reply?.body))
+  check('「禁言@成员25分钟」按 25 分钟禁言', muteMinutes.reply?.body?.content?.includes('25 分钟'), JSON.stringify({ reply: muteMinutes.reply?.body, call: muteMinutes.call?.body }))
   const kickAliasBefore = sent.length
   ws.emit({
     op: 0, s: 13, t: 'GROUP_MESSAGE_CREATE',
