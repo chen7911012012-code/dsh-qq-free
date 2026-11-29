@@ -4398,6 +4398,18 @@ export async function apply(ctx, config) {
       blockedMentions: state.blockedMentions.slice(-100),
       groupBlocks: state.groupBlocks.slice(-200),
       featureBlocks: state.featureBlocks.slice(-500),
+      // 每个群开了哪些功能（新群默认全部关闭；获取信息恒开不在列表里），面板/主网页据此显示和创建分群网页链接
+      groupFeatureStates: state.targets
+        .filter((target) => target.scope === 'group')
+        .map((target) => {
+          const page = state.groupPages.find((item) => item.groupOpenid === target.openid)
+          return {
+            ...groupFeatureSummary(target.openid),
+            groupName: target.name,
+            pageUrl: page ? siteLink(`g/${page.token}`) : '',
+            pageToken: page?.token ?? '',
+          }
+        }),
       announcements: state.announcements.slice(-50),
       pageAnnouncements: state.pageAnnouncements.slice(-50),
       groupChangeRequests: state.groupChangeRequests.slice(-50),
