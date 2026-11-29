@@ -1031,6 +1031,26 @@ const groupToken = result.body.state?.groupPages?.[0]?.token
 check('生成分群网页', result.status === 200 && typeof groupToken === 'string' && groupToken.length === 6)
 const groupPageUrl = result.body.state?.groupPages?.[0]?.url
 check('分群网页链接是固定公网地址（不是相对路径）', groupPageUrl === `${fixedBase}/g/${groupToken}`, groupPageUrl)
+// 主网页也能创建该群的分群网页链接，并直接按「开启」保存群功能
+const remotePageSave = await httpCall(`${remoteBase}/api/groupPages`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { action: 'save', groupOpenid: GROUP, say: true, joinApprove: true, memberManage: true, settings: true },
+})
+check('主网页可创建分群网页链接', remotePageSave.status === 200
+  && (remotePageSave.json().state?.groupPages || []).some((item) => item.groupOpenid === GROUP && String(item.url || '').startsWith(fixedBase)),
+  JSON.stringify((remotePageSave.json().state?.groupPages || []).slice(0, 2)))
+const remoteFeatureSave = await httpCall(`${remoteBase}/api/groupBlock`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { action: 'save', groupOpenid: GROUP, enabled: ['chat'] },
+})
+const remoteFeatureState = (remoteFeatureSave.json().state?.groupFeatureStates || []).find((item) => item.groupOpenid === GROUP)
+check('主网页可开启群功能并显示已开启列表', remoteFeatureSave.status === 200
+  && remoteFeatureState?.enabled?.length === 1
+  && remoteFeatureState?.enabled?.includes('chat'), JSON.stringify(remoteFeatureState))
+check('主网页有群功能开关与创建链接入口', (await httpCall(`${remoteBase}/`)).text.includes('id="featureGroup"')
+  && (await httpCall(`${remoteBase}/`)).text.includes('id="featureSave"')
+  && (await httpCall(`${remoteBase}/`)).text.includes('id="groupFeatureList"'))
+check('分群网页说明获取信息始终开启', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('始终开启'))
 const gpState = await httpCall(`${remoteBase}/gapi/state?token=${encodeURIComponent(groupToken)}`)
 check('分群网页状态可读', gpState.status === 200 && gpState.json().permissions?.say === false)
 // 本地记下一条「只发过言、其实已退群」的记录，打开分群网页时应当自动同步并清理
