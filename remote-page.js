@@ -362,14 +362,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (keepTarget) targets.value = keepTarget
     if (!targets.value && state.targets[0]) targets.value = state.targets[0].id
 
-    var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
-    var mention = $('mention')
-    var keepMention = mention.value
-    mention.innerHTML = '<option value="">不 @ 成员</option>'
-    ;(state.members || []).filter(function (m) { return selected && m.groupOpenid === selected.openid }).forEach(function (m) {
-      option(mention, m.openid, '@' + m.name)
-    })
-    if (keepMention) mention.value = keepMention
+    renderMentionOptions()
 
     var autoTarget = $('autoTarget')
     var keepAuto = autoTarget.value
@@ -727,6 +720,41 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     post('/api/joinVerifySkip', { groupOpenid: groupOpenid, memberOpenid: memberOpenid })
       .then(function (result) { notice($('verifyNotice'), '已跳过 ' + ((result && result.skipped) || 0) + ' 人', 'ok'); loadState(false) })
       .catch(function (e) { notice($('verifyNotice'), e.message, 'err') })
+  }
+
+  // @ 成员下拉：只列当前选中群的成员，支持按名字搜索
+  function renderMentionOptions() {
+    var mention = $('mention')
+    var keepMention = mention.value
+    var targets = $('target')
+    var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
+    var keyword = String($('mentionSearch').value || '').trim().toLowerCase()
+    mention.innerHTML = '<option value="">不 @ 成员</option>'
+    var seen = {}
+    ;(state.members || []).filter(function (m) { return selected && m.groupOpenid === selected.openid }).forEach(function (m) {
+      if (!m.openid || seen[m.openid]) return
+      var label = m.name || ('成员' + String(m.openid).slice(-6))
+      if (keyword.length > 0
+        && String(label).toLowerCase().indexOf(keyword) < 0
+        && String(m.openid).toLowerCase().indexOf(keyword) < 0) return
+      seen[m.openid] = true
+      option(mention, m.openid, '@' + label)
+    })
+    if (keepMention && seen[keepMention]) mention.value = keepMention
+  }
+
+  function syncMembers() {
+    var targets = $('target')
+    var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
+    if (!selected || selected.scope !== 'group') { notice($('sendNotice'), '先在会话目标里选一个群聊', 'err'); return }
+    $('memberSync').disabled = true
+    post('/api/membersSync', { groupOpenid: selected.openid })
+      .then(function (result) {
+        notice($('sendNotice'), '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
+        loadState(false)
+      })
+      .catch(function (e) { notice($('sendNotice'), e.message, 'err') })
+      .finally(function () { $('memberSync').disabled = false })
   }
 
   async function sendText() {
