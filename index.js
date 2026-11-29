@@ -3234,6 +3234,8 @@ export async function apply(ctx, config) {
     },
     async membersSync(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
+      // auto：主网页打开/切换群时自动尝试，服务端节流；没有权限时返回说明而不是报错弹窗。
+      if (body.auto === true) return maybeSyncGroupMembers(groupOpenid)
       return { synced: await syncGroupMembers(groupOpenid) }
     },
     groupWelcome(body) {
