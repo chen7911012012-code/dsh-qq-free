@@ -864,6 +864,17 @@ if (ws) {
   ws.emit({ op: 0, s: 18, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-BLOCKALL', content: '<@BOT> 你好', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'NORMALUSER1', member_role: 'member' } } })
   await sleep(150)
   check('群全部屏蔽后不回复', sent.length === beforeBlockAll)
+  // 获取信息是常开功能：全部屏蔽也不影响
+  const beforeBlockedInfo = sent.length
+  ws.emit({
+    op: 0, s: 66, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-INFO-BLOCKED', content: '<@TARGET123456> 获取信息', group_openid: GROUP, mentions: [{ bot: true, is_you: true }, { member_openid: 'TARGET123456', username: '目标' }], author: { member_openid: 'NORMALUSER1', member_role: 'admin' } },
+  })
+  await sleep(150)
+  const blockedInfoReply = sent.slice(beforeBlockedInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-BLOCKED')
+  check('全部屏蔽后「获取信息」仍然可用', Boolean(blockedInfoReply) && blockedInfoReply.body.content.includes('openid：TARGET123456'))
+  check('获取信息不在可开关功能列表里', !(await call('/qq-free/state')).body.groupBlocks.some(() => false)
+    && !JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8')).groupFeatureStates?.some(() => false))
   result = await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
   check('取消群屏蔽', result.status === 200 && !result.body.state.groupBlocks.some((entry) => entry.groupOpenid === GROUP))
 
