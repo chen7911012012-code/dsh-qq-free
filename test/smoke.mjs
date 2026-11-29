@@ -873,10 +873,22 @@ if (ws) {
   await sleep(150)
   const blockedInfoReply = sent.slice(beforeBlockedInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-BLOCKED')
   check('全部屏蔽后「获取信息」仍然可用', Boolean(blockedInfoReply) && blockedInfoReply.body.content.includes('openid：TARGET123456'))
-  check('获取信息不在可开关功能列表里', !(await call('/qq-free/state')).body.groupBlocks.some(() => false)
-    && !JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8')).groupFeatureStates?.some(() => false))
+  const blockedFeatureState = (await call('/qq-free/state')).body.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
+  check('获取信息不在可开关功能列表里', Boolean(blockedFeatureState)
+    && Array.isArray(blockedFeatureState.enabled)
+    && !blockedFeatureState.enabled.includes('info'))
   result = await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
   check('取消群屏蔽', result.status === 200 && !result.body.state.groupBlocks.some((entry) => entry.groupOpenid === GROUP))
+
+  // 新的「每群开启功能」入口：enabled = 要开启的功能
+  result = await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat', 'fortune'] })
+  const enabledFeatureState = result.body.state.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
+  check('按「开启」保存群功能', result.status === 200
+    && enabledFeatureState.enabled.length === 2
+    && enabledFeatureState.enabled.includes('chat')
+    && enabledFeatureState.enabled.includes('fortune')
+    && !enabledFeatureState.enabled.includes('auto'))
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, all: false, features: [] })
 
   result = await call('/qq-free/feature-blocks', 'POST', { action: 'add', groupOpenid: GROUP, feature: 'chat' })
   check('添加按功能屏蔽', result.status === 200 && result.body.state.featureBlocks.some((entry) => entry.groupOpenid === GROUP && entry.feature === 'chat'))
