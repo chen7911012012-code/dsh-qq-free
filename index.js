@@ -4217,6 +4217,22 @@ export async function apply(ctx, config) {
     return () => clearInterval(timer)
   }, 'qq-free.auto-timer')
 
+  // 后台自动对齐群成员：有「获取群成员列表」权限时，已退群的人最多 15 分钟内从
+  // @ 列表和成员目录里消失；没权限时只试一次并缓存 30 分钟，不会刷接口。
+  ctx.effect(() => {
+    const run = () => {
+      for (const target of state.targets) {
+        if (target.scope !== 'group') continue
+        void maybeSyncGroupMembers(target.openid, { waitMs: 0 }).catch(() => {})
+      }
+    }
+    const first = setTimeout(run, 120_000)
+    const timer = setInterval(run, 15 * 60_000)
+    first.unref?.()
+    timer.unref?.()
+    return () => { clearTimeout(first); clearInterval(timer) }
+  }, 'qq-free.member-sync')
+
   // ── HTTP 路由 ────────────────────────────────────────────────────────────
 
   function snapshot() {
@@ -4277,6 +4293,8 @@ export async function apply(ctx, config) {
         useQa: liveConfig.chatUseQa === true,
         ...chatChannel.status(),
       },
+      // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
+      memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
       welcome: {
         enabled: Boolean(liveConfig.welcomeEnabled),
         text: liveConfig.welcomeText || '',
@@ -4462,6 +4480,23 @@ export async function apply(ctx, config) {
         }
         reloadConfig()
         sendJson(res, 200, snapshot())
+      }),
+    }))
+
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/members-sync',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
+        if (body.auto === true) {
+          const result = await maybeSyncGroupMembers(groupOpenid)
+          sendJson(res, 200, { ok: true, ...result, state: snapshot() })
+          return
+        }
+        const synced = await syncGroupMembers(groupOpenid)
+        sendJson(res, 200, { ok: true, synced, state: snapshot() })
       }),
     }))
 
