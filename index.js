@@ -3242,6 +3242,9 @@ export async function apply(ctx, config) {
     groupBlock(body) {
       return handleGroupBlocks(body)
     },
+    groupPages(body) {
+      return handleGroupPages(body)
+    },
     moderation(body) {
       if (String(body.action ?? 'save') === 'reset') {
         if (typeof body.key === 'string' && body.key.length > 0) delete state.strikes[body.key]
