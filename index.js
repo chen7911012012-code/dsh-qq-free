@@ -3126,6 +3126,11 @@ export async function apply(ctx, config) {
     joinAnswer(body) {
       return handleJoinAnswer(body)
     },
+    joinVerifySkip(body) {
+      const groupOpenid = assertGroupOpenid(body.groupOpenid)
+      const memberOpenid = String(body.memberOpenid ?? '').trim()
+      return { skipped: skipJoinVerification(groupOpenid, memberOpenid) }
+    },
     groupWelcome(body) {
       const action = String(body.action ?? 'save')
       if (action === 'save') {
@@ -3295,6 +3300,14 @@ export async function apply(ctx, config) {
         muteMinutes: Math.max(1, Math.round(Number(liveConfig.moderationMuteMinutes) || 10)),
       },
       pendingJoins: state.pendingJoins.filter((item) => item.groupOpenid === groupOpenid),
+      joinVerifications: state.joinVerifications
+        .filter((item) => item.groupOpenid === groupOpenid)
+        .map((item) => ({
+          memberOpenid: item.memberOpenid,
+          name: item.name,
+          expiresAt: item.expiresAt ?? 0,
+          deferred: item.deferred === true,
+        })),
       members: state.members
         .filter((item) => item.groupOpenid === groupOpenid)
         .slice(-100)
