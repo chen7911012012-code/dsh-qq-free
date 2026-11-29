@@ -3167,7 +3167,7 @@ export async function apply(ctx, config) {
       const memberOpenid = String(body.memberOpenid ?? '').trim()
       return { skipped: skipJoinVerification(groupOpenid, memberOpenid) }
     },
-    membersSync(body) {
+    async membersSync(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       return { synced: await syncGroupMembers(groupOpenid) }
     },
