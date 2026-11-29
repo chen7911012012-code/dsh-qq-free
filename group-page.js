@@ -111,6 +111,9 @@ section{display:none}section.on{display:block}
       <p class="muted">关闭「入群申请处理」后，本群不再记录/通知入群申请；关闭「入群人机验证」后，本群新成员不验证。</p>
       <p class="muted" id="modPolicy">违禁词处罚：加载中…</p>
       <p class="muted" id="pendingRequests">分群网页改动申请：无</p>
+      <p class="muted" style="margin-top:8px">本群申请记录（什么权限、什么时候、处理结果）：</p>
+      <ul class="list" id="requestHistory"></ul>
+      <p class="muted" id="requestHistoryEmpty">还没有申请记录</p>
     </div>
     <div class="card">
       <h2>入群欢迎（本群独立）</h2>
