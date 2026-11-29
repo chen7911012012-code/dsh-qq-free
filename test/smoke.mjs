@@ -1043,6 +1043,13 @@ const forgetMember = await httpCall(`${remoteBase}/gapi/action?token=${encodeURI
 })
 check('分群网页可手动移除本地成员记录', forgetMember.status === 200 && forgetMember.json().removed === 1
   && !(await call('/qq-free/state')).body.members.some((member) => member.groupOpenid === GROUP && member.openid === 'NEWSYNC01'), JSON.stringify(forgetMember.json()))
+// DSH 面板：新增「同步群成员」路由；自动同步没权限时只标记状态，不弹错误
+const autoDenied = await call('/qq-free/members-sync', 'POST', { groupOpenid: GROUP, auto: true })
+const deniedMemberSync = (await call('/qq-free/state')).body.memberSync?.[GROUP] ?? null
+check('无成员接口权限时自动同步只标记不报错', autoDenied.status === 200 && autoDenied.body.denied === true && deniedMemberSync?.denied === true, JSON.stringify(autoDenied.body))
+check('成员同步状态透出到面板与网页', deniedMemberSync !== null && typeof deniedMemberSync.error === 'string' && /接口权限|11253/.test(deniedMemberSync.error), JSON.stringify(deniedMemberSync))
+const panelSync = await call('/qq-free/members-sync', 'POST', { groupOpenid: GROUP })
+check('面板可同步群成员', panelSync.status === 200 && panelSync.body.synced === 3, JSON.stringify(panelSync.body).slice(0, 200))
 
 // 分群网页公告：面板/主网页发布 → 分群网页 overview 展示 → 停用/删除后消失
 const paAdd = await call('/qq-free/page-announcements', 'POST', { action: 'add', text: '分群网页公告测试', mode: 'once', groups: [GROUP] })
