@@ -477,6 +477,13 @@ export async function apply(ctx, config) {
       .filter((item) => item && typeof item.id === 'string' && typeof item.groupOpenid === 'string' && typeof item.kind === 'string')
       .slice(-200)
     : []
+  // 分群网页权限申请的历史记录：什么群、什么时候、申请/处理了什么权限
+  state.groupRequestHistory = Array.isArray(state.groupRequestHistory)
+    ? state.groupRequestHistory
+      .filter((item) => item && typeof item.id === 'string' && typeof item.groupOpenid === 'string'
+        && typeof item.kind === 'string' && typeof item.action === 'string')
+      .slice(-300)
+    : []
   // 分群网页公告：只展示在分群网页上，可选「仅显示一次」
   state.pageAnnouncements = Array.isArray(state.pageAnnouncements)
     ? state.pageAnnouncements
@@ -1989,13 +1996,15 @@ export async function apply(ctx, config) {
     const now = Date.now()
     if (meta && Number(meta.deniedUntil) > now) return { skipped: true, denied: true }
     if (meta && now - Number(meta.at) < MEMBER_SYNC_MIN_INTERVAL) return { skipped: true }
-    memberSyncMeta.set(groupOpenid, { at: now, deniedUntil: 0, error: '' })
+    if (memberSyncBusy.has(groupOpenid)) return { skipped: true, busy: true }
+    memberSyncBusy.add(groupOpenid)
     const task = syncGroupMembers(groupOpenid)
       .then((synced) => ({ synced }))
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
         return { error: message, denied: /11253|无接口访问权限/.test(message) }
       })
+      .finally(() => { memberSyncBusy.delete(groupOpenid) })
     if (!Number.isFinite(waitMs) || waitMs <= 0) return task
     return Promise.race([
       task,
@@ -3732,8 +3741,7 @@ export async function apply(ctx, config) {
   }
 
   /** 分群网页的权限/开关改动只生成申请，等面板或主网页同意后才真正生效。 */
-  function createGroupRequest({ groupOpenid, kind, payload }) {
-    const openid = assertGroupOpenid(groupOpenid)
+  function createGroupRequest({ groupOpenid, kind, payload }) {    const openid = assertGroupOpenid(groupOpenid)
     if (!GROUP_REQUEST_KINDS[kind]) throw new Error('未知的申请类型')
     const previous = state.groupChangeRequests.find((item) => item.groupOpenid === openid && item.kind === kind)
     const entry = {
