@@ -96,6 +96,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
           <input id="mentionSearch" placeholder="搜索成员名字…">
           <button class="ghost sm" id="memberSync">同步群成员</button>
         </div>
+        <p class="muted" id="memberSource"></p>
         <textarea id="text" placeholder="想让它说什么？"></textarea>
         <div class="row">
           <button id="sendBtn">发送到 QQ</button>
@@ -741,6 +742,35 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       option(mention, m.openid, '@' + label)
     })
     if (keepMention && seen[keepMention]) mention.value = keepMention
+    renderMemberSource(selected)
+    autoSyncMembers(selected)
+  }
+
+  // 成员列表来源提示：没有「获取群成员列表」权限时如实说明，避免把发言记录当成在群成员
+  function renderMemberSource(selected) {
+    var el = $('memberSource')
+    if (!el) return
+    var meta = selected && selected.scope === 'group' ? (state.memberSync || {})[selected.openid] : null
+    if (!selected || selected.scope !== 'group') { el.textContent = '选一个群聊后可以同步本群真实成员。'; return }
+    if (meta && meta.denied) {
+      el.textContent = '本应用没有「获取群成员列表」接口权限（11253），列表来自发言与入群记录；申请到权限后打开页面会自动同步并清理已退群的人。'
+      return
+    }
+    if (meta && meta.at) {
+      el.textContent = '已同步 QQ 真实群成员（' + new Date(meta.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
+      return
+    }
+    el.textContent = '成员列表来自发言与入群记录；点「同步群成员」可尝试从 QQ 拉取真实成员。'
+  }
+
+  // 每个群每次打开页面只自动尝试一次，成功就刷新成员下拉
+  var autoSynced = {}
+  function autoSyncMembers(selected) {
+    if (!selected || selected.scope !== 'group' || autoSynced[selected.openid]) return
+    autoSynced[selected.openid] = true
+    post('/api/membersSync', { groupOpenid: selected.openid, auto: true })
+      .then(function (result) { if (result && typeof result.synced === 'number') loadState(true) })
+      .catch(function () {})
   }
 
   function syncMembers() {
