@@ -156,6 +156,16 @@ globalThis.fetch = async (url, init = {}) => {
     if (method === 'POST' && target.endsWith('/files')) {
       return new Response(JSON.stringify({ file_uuid: 'f1', file_info: 'F1', ttl: 300, id: 'IMG-1' }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
+    if (method === 'GET' && /\/v2\/groups\/[^/]+\/members(\?|$)/.test(target)) {
+      return new Response(JSON.stringify({
+        members: [
+          { member_openid: 'ASKER1', username: '提问者', member_role: 'member', joined_at: '2026-11-20T09:00:00+08:00' },
+          { member_openid: 'TARGET123456', username: '目标', member_role: 'member', joined_at: '2026-11-20T09:00:00+08:00' },
+          { member_openid: 'NEWSYNC01', username: '同步新人', member_role: 'member', joined_at: '2026-11-28T09:00:00+08:00' },
+        ],
+        next_cursor: '',
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     if (method === 'GET' && target.includes('/join_request_list')) {
       return new Response(JSON.stringify({
         list: [{ join_request_id: 'J2', member_openid: 'REQ2', username: '另一个人', apply_at: '2026-11-20T09:00:00+08:00', risk_tips: '' }],
@@ -999,9 +1009,20 @@ check('分群网页状态可读', gpState.status === 200 && gpState.json().permi
 const gpOverview = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
 check('分群网页可读完整管理数据', gpOverview.status === 200 && gpOverview.json().ok === true && Array.isArray(gpOverview.json().features))
 const gpPageHtml = await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)
-check('分群网页有 @ 成员选择框和「获取信息」注意事项', gpPageHtml.status === 200 && gpPageHtml.text.includes('id="mention"') && gpPageHtml.text.includes('获取信息') && gpPageHtml.text.includes('刷新成员'))
+check('分群网页有 @ 成员搜索框和同步按钮', gpPageHtml.status === 200 && gpPageHtml.text.includes('id="mention"') && gpPageHtml.text.includes('id="memberSearch"') && gpPageHtml.text.includes('同步群成员'))
 check('网页用 no-cache 校验，升级后刷新即生效', gpPageHtml.headers['cache-control'] === 'no-cache', String(gpPageHtml.headers['cache-control']))
 check('分群网页返回可 @ 的成员列表', (gpOverview.json().members || []).some((member) => member.openid === 'ASKER1' && String(member.name || '').length > 0), JSON.stringify((gpOverview.json().members || []).slice(0, 3)))
+const gpMembersSync = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'members-sync' },
+})
+check('分群网页可同步群成员', gpMembersSync.status === 200 && gpMembersSync.json().synced === 3, JSON.stringify(gpMembersSync.json()))
+const syncedMembers = (await call('/qq-free/state')).body.members.filter((member) => member.groupOpenid === GROUP)
+check('同步后补齐 QQ 真实成员', syncedMembers.some((member) => member.openid === 'NEWSYNC01'))
+check('同步后清理已退群成员', !syncedMembers.some((member) => member.openid === 'BLANKNAME000123'))
+const remoteMembersSync = await httpCall(`${remoteBase}/api/membersSync`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' }, body: { groupOpenid: GROUP },
+})
+check('主网页可同步群成员', remoteMembersSync.status === 200 && remoteMembersSync.json().synced === 3, JSON.stringify(remoteMembersSync.json()))
 
 // 分群网页公告：面板/主网页发布 → 分群网页 overview 展示 → 停用/删除后消失
 const paAdd = await call('/qq-free/page-announcements', 'POST', { action: 'add', text: '分群网页公告测试', mode: 'once', groups: [GROUP] })
