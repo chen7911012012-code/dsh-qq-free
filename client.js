@@ -822,42 +822,54 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', '已取消 @ 屏蔽。')
       }
 
-      async function saveGroupBlock() {
-        if (gbGroup === '') return
-        const result = await run('group-block', () => request('/qq-free/group-blocks', {
+      function selectFeatureGroup(openid) {
+        setGbGroup(openid)
+        const current = (data?.groupFeatureStates ?? []).find((item) => item.groupOpenid === openid)
+        setGbEnabled(Array.isArray(current?.enabled) ? [...current.enabled] : [])
+      }
+
+      async function saveGroupFeatures(enabled = gbEnabled) {
+        if (gbGroup === '') {
+          flash('error', '先在会话目标里选一个群聊')
+          return
+        }
+        const result = await run('group-features', () => request('/qq-free/group-blocks', {
           action: 'save',
           groupOpenid: gbGroup,
-          all: gbAll,
-          features: gbFeatures,
+          enabled,
         }))
-        if (result !== null) flash('ok', '群功能屏蔽已保存。')
+        if (result !== null) {
+          if (enabled.length === 0) flash('ok', '已关闭该群所有功能（获取信息仍然可用）。')
+          else flash('ok', `已开启：${enabled.map((key) => QQ_FEATURE_LABELS[key] || key).join('、')}`)
+        }
       }
 
-      async function addFeatureBlock() {
-        if (fbGroup === '') return
-        const result = await run('feature-block', () => request('/qq-free/feature-blocks', {
-          action: 'add',
-          groupOpenid: fbGroup,
-          feature: fbFeature,
+      async function createGroupLink(groupOpenid) {
+        const result = await run(`group-link-${groupOpenid}`, () => request('/qq-free/group-pages', {
+          action: 'save',
+          groupOpenid,
+          say: true,
+          joinApprove: true,
+          memberManage: true,
+          settings: true,
         }))
-        if (result !== null) flash('ok', '已加入功能屏蔽名单。')
+        if (result === null) return
+        const page = (result.state?.groupPages ?? []).find((item) => item.groupOpenid === groupOpenid)
+        if (page?.url) {
+          try { await navigator.clipboard.writeText(page.url) } catch { /* 复制失败不影响创建 */ }
+          flash('ok', `分群网页链接（已复制）：${page.url}`)
+        } else {
+          flash('ok', '分群网页链接已创建。')
+        }
       }
 
-      async function removeFeatureBlock(entry) {
-        const result = await run(`feature-block-${entry.groupOpenid}-${entry.feature}`, () => request('/qq-free/feature-blocks', {
-          action: 'remove',
-          groupOpenid: entry.groupOpenid,
-          feature: entry.feature,
-        }))
-        if (result !== null) flash('ok', '已从屏蔽名单移除。')
-      }
-
-      async function removeGroupBlock(entry) {
-        const result = await run(`group-block-${entry.groupOpenid}`, () => request('/qq-free/group-blocks', {
-          action: 'remove',
-          groupOpenid: entry.groupOpenid,
-        }))
-        if (result !== null) flash('ok', '已取消该群屏蔽。')
+      async function copyGroupLink(url) {
+        try {
+          await navigator.clipboard.writeText(url)
+          flash('ok', `链接已复制：${url}`)
+        } catch {
+          flash('error', '复制失败，请手动复制链接。')
+        }
       }
 
       async function publishPageAnnouncement() {
