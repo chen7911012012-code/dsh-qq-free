@@ -229,7 +229,8 @@ function renderAnnouncements() {
   box.innerHTML = '';
   const list = (data && data.pageAnnouncements) || [];
   for (const item of list) {
-    const key = 'qqfree-ann-' + item.id;
+    // 「仅显示一次」按页面（token）记，避免在一个分群网页点过之后新建的网页也看不到
+    const key = 'qqfree-ann-' + item.id + ':' + TOKEN;
     if (item.mode !== 'always') {
       try { if (localStorage.getItem(key) === '1') continue; } catch (e) { /* 隐私模式忽略 */ }
     }
@@ -376,6 +377,21 @@ async function load() {
     toast(error.message);
   }
 }
+// 公告自动同步：只刷新公告区域，不重新渲染整页（避免覆盖正在输入的内容）
+async function syncAnnouncements() {
+  if (document.visibilityState === 'hidden' || !data) return;
+  try {
+    const fresh = await api('/gapi/overview?token=' + encodeURIComponent(TOKEN));
+    data.pageAnnouncements = (fresh && fresh.pageAnnouncements) || [];
+    renderAnnouncements();
+  } catch (error) {
+    // 同步失败静默，不影响当前页面
+  }
+}
+setInterval(() => { void syncAnnouncements(); }, 60000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void syncAnnouncements();
+});
 $('sayBtn').onclick = async () => {
   const text = $('sayText').value.trim();
   if (!text) { toast('消息不能为空'); return; }
