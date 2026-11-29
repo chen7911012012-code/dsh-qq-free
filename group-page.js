@@ -130,7 +130,11 @@ section{display:none}section.on{display:block}
       <h2>入群人机验证</h2>
       <p class="muted">打开功能需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭功能立即生效。</p>
       <label class="check"><input type="checkbox" id="verifyOn"> 在本群启用图片验证码验证</label>
-      <div class="row" style="margin-top:8px"><button id="verifyBtn">申请开启/关闭</button><button class="ghost" id="cancelVerifyBtn">取消本次验证</button></div>
+      <div class="row" style="margin-top:8px"><button id="verifyBtn">申请开启/关闭</button><button class="ghost" id="cancelVerifyBtn">全部跳过本次验证</button></div>
+      <div class="split" style="margin-top:10px"></div>
+      <p class="muted">正在验证的新成员（跳过 = 直接放行，不踢人）：</p>
+      <ul class="list" id="verifyList"></ul>
+      <p class="muted" id="verifyEmpty">当前没有正在验证的新成员</p>
     </div>
     <div class="card">
       <h2>沉默低等级成员清理</h2>
@@ -363,6 +367,11 @@ function render() {
     : '';
   allBlockedHint.style.display = allBlocked ? 'block' : 'none';
   $('managerList').innerHTML = (data.managers || []).map((item) => '<li class="item"><div>' + esc(item.name || item.memberOpenid) + '<div class="muted">' + esc(item.memberOpenid) + '</div></div><button class="sm danger" data-manager-del="' + esc(item.memberOpenid) + '">取消</button></li>').join('');
+  const verifying = data.joinVerifications || [];
+  $('verifyList').innerHTML = verifying.map((item) => '<li class="item"><div>' + esc(item.name || item.memberOpenid)
+    + '<div class="muted">' + esc(item.memberOpenid) + (item.deferred === true ? ' · 禁言中，暂缓验证' : '') + '</div></div>'
+    + '<button class="sm" data-verify-skip="' + esc(item.memberOpenid) + '">跳过本次</button></li>').join('');
+  $('verifyEmpty').style.display = verifying.length ? 'none' : 'block';
   $('fortuneOn').checked = data.fortune?.enabled === true;
   const fortunes = data.fortune?.records || [];
   $('fortuneList').innerHTML = fortunes.map((item) => '<li class="item"><div><div>' + esc(item.name || item.memberOpenid) + '</div><div class="muted">' + esc(item.date) + '</div></div><div class="muted">' + esc(item.fortune || '') + '</div></li>').join('');
@@ -531,7 +540,11 @@ $('joinAnswerSave').onclick = () => act('join-answer-save', {
   answer: $('joinAnswerAnswer').value,
 });
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
-$('cancelVerifyBtn').onclick = () => act('join-verify-cancel', {});
+$('verifyList').onclick = (event) => {
+  const button = event.target.closest('button[data-verify-skip]');
+  if (button) act('join-verify-skip', { memberOpenid: button.dataset.verifySkip });
+};
+$('cancelVerifyBtn').onclick = () => act('join-verify-skip', {});
 $('cleanupBtn').onclick = () => act('cleanup-save', { enabled: $('cleanupOn').checked, time: $('cleanupTime').value, days: Number($('cleanupDays').value) || 30 });
 $('managerAdd').onclick = () => act('manager-add', { memberOpenid: $('managerOpenid').value.trim(), name: $('managerName').value.trim() });$('managerList').onclick = (event) => { const button = event.target.closest('button[data-manager-del]'); if (button) act('manager-remove', { memberOpenid: button.dataset.managerDel }); };
 $('infoBtn').onclick = async () => { const result = await act('group-info', {}); if (result && result.text) $('infoText').textContent = result.text; };
