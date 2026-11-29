@@ -1010,8 +1010,13 @@ const groupPageUrl = result.body.state?.groupPages?.[0]?.url
 check('分群网页链接是固定公网地址（不是相对路径）', groupPageUrl === `${fixedBase}/g/${groupToken}`, groupPageUrl)
 const gpState = await httpCall(`${remoteBase}/gapi/state?token=${encodeURIComponent(groupToken)}`)
 check('分群网页状态可读', gpState.status === 200 && gpState.json().permissions?.say === false)
+// 本地记下一条「只发过言、其实已退群」的记录，打开分群网页时应当自动同步并清理
+ws.emit({ op: 0, s: 71, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-GHOST', content: '路过', group_openid: GROUP, mentions: [], author: { member_openid: 'GHOSTLEFT01', member_nickname: '已退群的人', member_role: 'member' } } })
+await sleep(120)
 const gpOverview = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
 check('分群网页可读完整管理数据', gpOverview.status === 200 && gpOverview.json().ok === true && Array.isArray(gpOverview.json().features))
+check('打开分群网页会自动同步并清理已退群记录', !(gpOverview.json().members || []).some((member) => member.openid === 'GHOSTLEFT01'), JSON.stringify((gpOverview.json().members || []).slice(0, 4)))
+check('分群网页透出成员同步状态', gpOverview.json().memberSync !== null && typeof gpOverview.json().memberSync?.at === 'string', JSON.stringify(gpOverview.json().memberSync))
 const gpPageHtml = await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)
 check('分群网页有 @ 成员搜索框和同步按钮', gpPageHtml.status === 200 && gpPageHtml.text.includes('id="mention"') && gpPageHtml.text.includes('id="memberSearch"') && gpPageHtml.text.includes('同步群成员'))
 check('网页用 no-cache 校验，升级后刷新即生效', gpPageHtml.headers['cache-control'] === 'no-cache', String(gpPageHtml.headers['cache-control']))
