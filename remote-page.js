@@ -337,6 +337,12 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   var wgEdit = {}
   var jaEdit = {}
   var $ = function (id) { return document.getElementById(id) }
+  // 群功能开关：不含获取信息（始终开启，不可关闭）
+  var FEATURE_LABELS = {
+    chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
+    joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
+    commands: '群管理命令', moderation: '违禁词',
+  }
   function headers() { return { 'authorization': 'Bearer ' + token, 'content-type': 'application/json' } }
   function notice(el, text, kind) { el.className = 'notice' + (kind ? ' ' + kind : ''); el.textContent = text; el.classList.remove('hidden') }
   function showLogin(message) { $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden'); if (message) notice($('loginNotice'), message, 'err') }
