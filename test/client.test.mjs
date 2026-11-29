@@ -127,5 +127,11 @@ for (const [label, html] of [['分群网页', renderGroupPage('TESTTOKEN')], ['�
   }
 }
 
+// 分群网页公告要能自动同步：定时刷新公告区域，且「仅显示一次」按页面 token 记忆
+const groupPageHtml = renderGroupPage('TESTTOKEN')
+check('分群网页公告会定时同步', groupPageHtml.includes('syncAnnouncements')
+  && groupPageHtml.includes('setInterval(() => { void syncAnnouncements(); }, 60000)'))
+check('公告「仅显示一次」按页面 token 记忆', groupPageHtml.includes("'qqfree-ann-' + item.id + ':' + TOKEN"))
+
 console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)
