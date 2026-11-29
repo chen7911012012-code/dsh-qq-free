@@ -1928,7 +1928,7 @@ window.__ModuleLoader__.load({
                           h('span', { className: 'qqf-target-name' },
                             `${entry.groupName || '未知群'} · ${entry.label || entry.kind} · ${statusText}`),
                           h('span', { className: 'qqf-hint' },
-                            new Date(entry.at).toLocaleString('zh-CN', { hour12: false }))))
+                            `${new Date(entry.at).toLocaleString('zh-CN', { hour12: false })}${entry.detail ? ` · ${entry.detail}` : ''}`)))
                     })))
                 : null),
 
