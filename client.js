@@ -250,10 +250,7 @@ window.__ModuleLoader__.load({
       const [blockMember, setBlockMember] = useState('')
       const [blockName, setBlockName] = useState('')
       const [gbGroup, setGbGroup] = useState('')
-      const [gbAll, setGbAll] = useState(false)
-      const [gbFeatures, setGbFeatures] = useState([])
-      const [fbFeature, setFbFeature] = useState('chat')
-      const [fbGroup, setFbGroup] = useState('')
+      const [gbEnabled, setGbEnabled] = useState([])
       const [annForm, setAnnForm] = useState({ name: '', groups: [], date: '', time: '09:00', text: '', enabled: true })
       const [annImage, setAnnImage] = useState(null)
       // 分群网页公告：只在分群网页上显示，可选「仅显示一次」
