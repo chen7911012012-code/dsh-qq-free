@@ -820,6 +820,125 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       .catch(function () {})
   }
 
+  // ── 群功能开关：新群默认全关（获取信息恒开），在这里勾选开启 ──────────────
+  function currentFeatureGroup() {
+    var select = $('featureGroup')
+    if (!select || !state || !state.groupFeatureStates) return null
+    return state.groupFeatureStates.filter(function (item) { return item.groupOpenid === select.value })[0] || null
+  }
+
+  function renderGroupFeatures() {
+    var select = $('featureGroup')
+    var checks = $('featureChecks')
+    var listEl = $('groupFeatureList')
+    if (!select || !checks || !listEl) return
+    var groups = (state && state.groupFeatureStates) || []
+    var keep = select.value
+    select.innerHTML = ''
+    groups.forEach(function (item) { option(select, item.groupOpenid, item.groupName || item.groupOpenid) })
+    if (keep && groups.some(function (item) { return item.groupOpenid === keep })) select.value = keep
+    var current = currentFeatureGroup()
+
+    checks.innerHTML = ''
+    checks.style.flexDirection = 'row'
+    checks.style.flexWrap = 'wrap'
+    if (!current) {
+      var empty = document.createElement('div'); empty.className = 'muted'; empty.textContent = '还没有群聊目标'
+      checks.appendChild(empty)
+    } else {
+      Object.keys(FEATURE_LABELS).forEach(function (key) {
+        var label = document.createElement('label')
+        label.style.flex = '0 0 auto'
+        var input = document.createElement('input')
+        input.type = 'checkbox'
+        input.checked = (current.enabled || []).indexOf(key) >= 0
+        var span = document.createElement('span'); span.textContent = FEATURE_LABELS[key]
+        label.appendChild(input); label.appendChild(span)
+        checks.appendChild(label)
+      })
+    }
+
+    listEl.innerHTML = ''
+    if (groups.length === 0) {
+      var listEmpty = document.createElement('div'); listEmpty.className = 'muted'; listEmpty.textContent = '还没有群聊目标'
+      listEl.appendChild(listEmpty)
+    }
+    groups.forEach(function (item) {
+      var div = document.createElement('div'); div.className = 'item'
+      var main = document.createElement('div'); main.className = 'item-main'
+      var title = document.createElement('div'); title.className = 'q'
+      title.textContent = item.groupName || item.groupOpenid
+      var names = (item.enabled || []).map(function (key) { return FEATURE_LABELS[key] || key })
+      var desc = document.createElement('div'); desc.className = 'muted'
+      desc.textContent = names.length > 0 ? '已开启：' + names.join('、') : '全部功能关闭（获取信息可用）'
+      main.appendChild(title); main.appendChild(desc)
+      if (item.pageUrl) {
+        var link = document.createElement('div'); link.className = 'mono'; link.textContent = item.pageUrl
+        main.appendChild(link)
+      }
+      var actions = document.createElement('div'); actions.className = 'item-actions'
+      var create = document.createElement('button'); create.className = 'sm'
+      create.textContent = item.pageUrl ? '重新创建链接' : '创建链接'
+      create.onclick = function () { createFeatureLink(item.groupOpenid) }
+      actions.appendChild(create)
+      if (item.pageUrl) {
+        var copy = document.createElement('button'); copy.className = 'sm ghost'; copy.textContent = '复制链接'
+        copy.onclick = function () { copyFeatureLink(item.pageUrl) }
+        actions.appendChild(copy)
+      }
+      div.appendChild(main); div.appendChild(actions); listEl.appendChild(div)
+    })
+  }
+
+  function readFeatureChecks() {
+    var keys = Object.keys(FEATURE_LABELS)
+    var labels = $('featureChecks').querySelectorAll('label')
+    var result = []
+    for (var i = 0; i < labels.length && i < keys.length; i += 1) {
+      var input = labels[i].querySelector('input')
+      if (input && input.checked) result.push(keys[i])
+    }
+    return result
+  }
+
+  async function saveGroupFeatures(enabled) {
+    var current = currentFeatureGroup()
+    if (!current) { notice($('featureNotice'), '先选一个群聊', 'err'); return }
+    try {
+      await post('/api/groupBlock', { action: 'save', groupOpenid: current.groupOpenid, enabled: enabled })
+      notice($('featureNotice'), enabled.length > 0
+        ? '已开启：' + enabled.map(function (key) { return FEATURE_LABELS[key] || key }).join('、')
+        : '已关闭该群全部功能（获取信息仍可用）', 'ok')
+    } catch (err) { notice($('featureNotice'), err.message, 'err') }
+  }
+
+  async function createFeatureLink(groupOpenid) {
+    try {
+      var result = await post('/api/groupPages', {
+        action: 'save', groupOpenid, say: true, joinApprove: true, memberManage: true, settings: true,
+      })
+      var page = ((result.state && result.state.groupPages) || []).filter(function (item) { return item.groupOpenid === groupOpenid })[0]
+      if (page && page.url) {
+        try { await navigator.clipboard.writeText(page.url) } catch (e) { /* 复制失败不影响创建 */ }
+        notice($('featureNotice'), '已创建分群网页链接（已复制）：' + page.url, 'ok')
+      } else {
+        notice($('featureNotice'), '分群网页链接已创建', 'ok')
+      }
+    } catch (err) { notice($('featureNotice'), err.message, 'err') }
+  }
+
+  function copyFeatureLink(url) {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) {
+      notice($('featureNotice'), '当前浏览器不支持自动复制，请手动复制：' + url, 'err')
+      return
+    }
+    navigator.clipboard.writeText(url).then(function () {
+      notice($('featureNotice'), '链接已复制：' + url, 'ok')
+    }, function () {
+      notice($('featureNotice'), '复制失败，请手动复制链接', 'err')
+    })
+  }
+
   function syncMembers() {
     var targets = $('target')
     var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
