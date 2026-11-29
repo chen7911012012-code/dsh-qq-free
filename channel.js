@@ -410,7 +410,12 @@ export function createChatChannel(deps) {
         })
       } catch { /* ignore */ }
     }
-    if (scope === 'group' && typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) return
+    if (scope === 'group' && typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
+      // 群功能全部关闭时，「获取信息」仍然可用（进新群也默认可用，不可关闭）
+      const blockedUnlessInfo = stripMentions(data.content) === '获取信息'
+        && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
+      if (!blockedUnlessInfo) return
+    }
     const id = String(data.id ?? '')
     if (id.length === 0 || !remember(id)) return
 
