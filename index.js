@@ -2032,7 +2032,10 @@ export async function apply(ctx, config) {
         at: new Date().toISOString(),
       })
     }
-    if (fresh.length === 0) throw new Error('群成员列表接口没有返回成员，已保持原列表')
+    if (fresh.length === 0) {
+      markMemberSync(groupOpenid, { error: '群成员列表接口没有返回成员' })
+      throw new Error('群成员列表接口没有返回成员，已保持原列表')
+    }
     // 用真实成员列表替换本地记录：已退群的人会从 @ 列表和成员目录里一起消失
     state.members = state.members.filter((item) => item.groupOpenid !== groupOpenid).concat(fresh).slice(-300)
     for (const key of Object.keys(state.memberActivity)) {
@@ -2040,6 +2043,7 @@ export async function apply(ctx, config) {
       if (groupId === groupOpenid && !openids.has(memberOpenid)) delete state.memberActivity[key]
     }
     persistState()
+    markMemberSync(groupOpenid)
     appendLog({
       at: new Date().toISOString(),
       scope: 'group',
@@ -3386,6 +3390,8 @@ export async function apply(ctx, config) {
     const resolved = resolveGroupPage(token)
     if (resolved.status !== 'ok') throw new Error(resolved.status === 'expired' ? '链接已过期' : '分群网页不存在')
     const groupOpenid = resolved.page.group.openid
+    // 打开分群网页时顺手同步一次真实群成员：有接口权限时已退群的人会自动消失。
+    await maybeSyncGroupMembers(groupOpenid).catch(() => {})
     const block = getGroupBlock(groupOpenid) ?? { all: false, features: [] }
     const welcomeGroups = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
     const verifyGroups = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
@@ -3413,6 +3419,7 @@ export async function apply(ctx, config) {
         .filter((item) => item.groupOpenid === groupOpenid)
         .slice(-100)
         .map((item) => ({ ...item, name: memberDisplayName(item.name, item.openid) })),
+      memberSync: memberSyncInfo(groupOpenid),
       managers: state.groupManagers.filter((item) => item.groupOpenid === groupOpenid),
       announcements: state.announcements.filter((item) => Array.isArray(item.groupOpenids) && item.groupOpenids.includes(groupOpenid)),
       // 只给本分群网页展示的公告；groups 为空表示所有分群网页
