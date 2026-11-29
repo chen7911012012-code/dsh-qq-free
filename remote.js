@@ -217,6 +217,7 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
           pageAnnouncements: state.pageAnnouncements,
           groupChangeRequests: state.groupChangeRequests,
           groupRequestHistory: state.groupRequestHistory,
+          groupFeatureStates: state.groupFeatureStates,
           memberSync: state.memberSync,
           log: state.log,
         })
