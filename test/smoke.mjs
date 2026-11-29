@@ -1033,6 +1033,11 @@ const deniedSync = await httpCall(`${remoteBase}/api/membersSync`, {
 })
 membersDenied = false
 check('没有成员接口权限时给出明确提示', deniedSync.status === 400 && /接口权限/.test(String(deniedSync.json().error ?? '')), JSON.stringify(deniedSync.json()))
+const forgetMember = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'member-forget', memberOpenid: 'NEWSYNC01' },
+})
+check('分群网页可手动移除本地成员记录', forgetMember.status === 200 && forgetMember.json().removed === 1
+  && !(await call('/qq-free/state')).body.members.some((member) => member.groupOpenid === GROUP && member.openid === 'NEWSYNC01'), JSON.stringify(forgetMember.json()))
 
 // 分群网页公告：面板/主网页发布 → 分群网页 overview 展示 → 停用/删除后消失
 const paAdd = await call('/qq-free/page-announcements', 'POST', { action: 'add', text: '分群网页公告测试', mode: 'once', groups: [GROUP] })
