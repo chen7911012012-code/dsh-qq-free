@@ -282,7 +282,7 @@ function render() {
   $('joinList').innerHTML = joins.map((item) => '<li class="item"><div><div>' + esc(item.username || item.memberOpenid) + '</div><div class="muted">' + esc(item.memberOpenid) + '</div></div><div class="row"><button class="sm" data-join="approve" data-id="' + esc(item.memberOpenid) + '">同意</button><button class="sm danger" data-join="decline" data-id="' + esc(item.memberOpenid) + '">拒绝</button></div></li>').join('');
   $('joinEmpty').style.display = joins.length ? 'none' : 'block';
   const members = data.members || [];
-  $('memberList').innerHTML = members.map((item) => '<li class="item"><div><div>' + esc(item.name || item.openid) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button></div></li>').join('');
+  $('memberList').innerHTML = members.map((item) => '<li class="item"><div><div>' + esc(item.name || item.openid) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>').join('');
   $('memberEmpty').style.display = members.length ? 'none' : 'block';
   // 违禁词处罚次数：本页只展示，修改入口只在 DSH 面板 / 主网页
   const policy = data.moderationPolicy || {};
@@ -451,6 +451,7 @@ $('memberList').onclick = (event) => {
   if (button.dataset.mute) act('mute', { memberOpenid: button.dataset.mute, minutes: 60 });
   if (button.dataset.unmute) act('unmute', { memberOpenid: button.dataset.unmute });
   if (button.dataset.kick) { if (confirm('确定踢出这个成员？')) act('kick', { memberOpenid: button.dataset.kick }); }
+  if (button.dataset.memberForget) { if (confirm('只从本地成员记录移除（不踢人），确定？')) act('member-forget', { memberOpenid: button.dataset.memberForget }); }
 };
 $('blockBtn').onclick = () => {
   const allBlocked = data.blocks?.all === true;
