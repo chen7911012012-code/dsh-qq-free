@@ -1288,6 +1288,14 @@ check('分群网页能看到本群申请记录',
 const remoteHistoryState = await httpCall(`${remoteBase}/api/state`, { headers: { authorization: 'Bearer test12' } })
 check('主网页能读到申请记录', Array.isArray(remoteHistoryState.json().groupRequestHistory)
   && remoteHistoryState.json().groupRequestHistory.length > 0, JSON.stringify((remoteHistoryState.json().groupRequestHistory || []).slice(0, 2)))
+// 拒绝同样要留记录
+const gpWelcomeReject = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'welcome-save', enabled: true, text: '会被拒绝的申请' },
+})
+const welcomeReject = await call('/qq-free/group-requests', 'POST', { action: 'reject', id: gpWelcomeReject.json().request.id })
+const welcomeHistoryRejected = ((await call('/qq-free/state')).body.groupRequestHistory || [])
+  .filter((entry) => entry.groupOpenid === GROUP && entry.kind === 'welcome' && entry.action === 'rejected')
+check('拒绝申请也会写进记录', welcomeReject.status === 200 && welcomeHistoryRejected.length === 1, JSON.stringify(welcomeHistoryRejected))
 
 // 入群问答自动通过：分群网页打开要申请，关闭立即生效；主网页可直接保存
 const gpJaReq = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
