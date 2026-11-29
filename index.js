@@ -1958,6 +1958,7 @@ export async function apply(ctx, config) {
   // 官方「获取群成员列表」接口只对白名单机器人开放，没申请到权限时返回 11253。
   // 记录每个群最近一次同步的时间与失败原因：自动同步据此节流，避免反复打接口。
   const memberSyncMeta = new Map()
+  const memberSyncBusy = new Set()
   const MEMBER_SYNC_MIN_INTERVAL = 10 * 60_000
   const MEMBER_SYNC_DENIED_COOLDOWN = 30 * 60_000
 
