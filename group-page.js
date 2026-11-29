@@ -210,6 +210,7 @@ async function act(action, body) {
     void load();
     if (result && result.request) toast('已提交申请，打开功能需要管理员在 DSH 面板 / 主网页同意后生效', true);
     else if (result && result.applied) toast('已关闭，立即生效', true);
+    else if (result && typeof result.skipped === 'number') toast('已跳过 ' + result.skipped + ' 人的本次验证', true);
     else if (result && result.welcome) toast('本群欢迎设置已保存', true);
     else toast('操作成功', true);
     return result;
