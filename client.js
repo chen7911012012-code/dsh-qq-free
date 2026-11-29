@@ -285,6 +285,8 @@ window.__ModuleLoader__.load({
       const [mediaFile, setMediaFile] = useState(null)
       const [mediaCaption, setMediaCaption] = useState('')
       const [replyLogFile, setReplyLogFile] = useState(null)
+      const [memberSyncBusy, setMemberSyncBusy] = useState(false)
+      const autoSyncedGroups = useRef(new Set())
       const noticeTimer = useRef(null)
 
       const flash = useCallback((kind, message) => {
@@ -294,6 +296,38 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => () => { if (noticeTimer.current !== null) clearTimeout(noticeTimer.current) }, [])
+
+      // 面板打开或切换群时自动尝试同步一次真实群成员：有接口权限时已退群的人会立刻消失。
+      // 服务端对同步做了节流；没权限（11253）时只会静默跳过，界面用提示说明原因。
+      useEffect(() => {
+        const target = (data?.targets ?? []).find((item) => item.id === targetId) ?? null
+        if (target === null || target.scope !== 'group') return
+        if (autoSyncedGroups.current.has(target.openid)) return
+        autoSyncedGroups.current.add(target.openid)
+        void request('/qq-free/members-sync', { groupOpenid: target.openid, auto: true })
+          .then((result) => {
+            if (typeof result?.synced === 'number') void reload()
+          })
+          .catch(() => {})
+      }, [data, targetId, reload])
+
+      async function syncMembersNow() {
+        const target = (data?.targets ?? []).find((item) => item.id === targetId) ?? null
+        if (target === null || target.scope !== 'group') {
+          flash('error', '先在会话目标里选一个群聊')
+          return
+        }
+        setMemberSyncBusy(true)
+        try {
+          const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
+          flash('ok', `已同步群成员：${Number(result?.synced) || 0} 人，已退群的人已清理。`)
+          await reload()
+        } catch (err) {
+          flash('error', err instanceof Error ? err.message : String(err))
+        } finally {
+          setMemberSyncBusy(false)
+        }
+      }
 
       const loadQa = useCallback(async () => {
         try {
@@ -484,6 +518,7 @@ window.__ModuleLoader__.load({
       const chatState = data.chat ?? { enabled: false, state: 'stopped' }
       const groupTargets = targets.filter((target) => target.scope === 'group')
       const groupMembers = (data.members ?? []).filter((member) => member.groupOpenid === (currentTarget?.openid ?? ''))
+      const memberSyncState = currentTarget === null ? null : ((data.memberSync ?? {})[currentTarget.openid] ?? null)
       const pendingJoins = (joins.length > 0 ? joins : (data.pendingJoins ?? [])).map((item) => ({
         group_openid: item.group_openid ?? item.groupOpenid ?? adminGroup,
         member_openid: item.member_openid ?? item.memberOpenid ?? '',
@@ -1289,6 +1324,19 @@ window.__ModuleLoader__.load({
                   className: 'qqf-input', value: mentionOpenid, placeholder: '要 @ 的群成员 openid（可选，仅群聊）',
                   onChange: (event) => setMentionOpenid(event.target.value),
                 }),
+              currentTarget !== null && currentTarget.scope === 'group'
+                ? h('div', { className: 'qqf-row' },
+                  h('button', {
+                    className: 'qqf-btn', disabled: memberSyncBusy,
+                    onClick: () => void syncMembersNow(),
+                  }, memberSyncBusy ? '同步中…' : '同步群成员'),
+                  h('span', { className: 'qqf-hint qqf-grow' },
+                    memberSyncState?.denied
+                      ? '没有「获取群成员列表」接口权限（11253），列表来自发言/入群记录；申请到权限后会自动同步。'
+                      : memberSyncState?.at
+                        ? `上次同步：${new Date(memberSyncState.at).toLocaleString('zh-CN', { hour12: false })}`
+                        : '成员列表来自发言与入群记录；申请到接口权限后，已退群的人会自动清理。'))
+                : null,
               h('textarea', {
                 className: 'qqf-textarea', value: text, maxLength: data.limits.maxText,
                 readOnly: busy === 'send',
