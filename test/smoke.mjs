@@ -28,6 +28,7 @@ const cleanups = []
 const sections = []
 let llmFail = false
 let llmEmpty = false
+let membersDenied = false
 let groupMuted = false
 
 class MockWebSocket {
@@ -157,6 +158,9 @@ globalThis.fetch = async (url, init = {}) => {
       return new Response(JSON.stringify({ file_uuid: 'f1', file_info: 'F1', ttl: 300, id: 'IMG-1' }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     if (method === 'GET' && /\/v2\/groups\/[^/]+\/members(\?|$)/.test(target)) {
+      if (membersDenied) {
+        return new Response(JSON.stringify({ code: 11253, message: '应用无接口访问权限' }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }
       return new Response(JSON.stringify({
         members: [
           { member_openid: 'ASKER1', username: '提问者', member_role: 'member', joined_at: '2026-11-20T09:00:00+08:00' },
@@ -1023,6 +1027,12 @@ const remoteMembersSync = await httpCall(`${remoteBase}/api/membersSync`, {
   method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' }, body: { groupOpenid: GROUP },
 })
 check('主网页可同步群成员', remoteMembersSync.status === 200 && remoteMembersSync.json().synced === 3, JSON.stringify(remoteMembersSync.json()))
+membersDenied = true
+const deniedSync = await httpCall(`${remoteBase}/api/membersSync`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' }, body: { groupOpenid: GROUP },
+})
+membersDenied = false
+check('没有成员接口权限时给出明确提示', deniedSync.status === 400 && /接口权限/.test(String(deniedSync.json().error ?? '')), JSON.stringify(deniedSync.json()))
 
 // 分群网页公告：面板/主网页发布 → 分群网页 overview 展示 → 停用/删除后消失
 const paAdd = await call('/qq-free/page-announcements', 'POST', { action: 'add', text: '分群网页公告测试', mode: 'once', groups: [GROUP] })
