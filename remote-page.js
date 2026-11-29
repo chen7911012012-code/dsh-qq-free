@@ -624,6 +624,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       }
     }
 
+    renderGroupFeatures()
+
     var targetList = $('targetList'); targetList.innerHTML = ''
     state.targets.forEach(function (t) {
       var div = document.createElement('div'); div.className = 'item'
