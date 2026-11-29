@@ -3551,6 +3551,23 @@ export async function apply(ctx, config) {
     if (action === 'members-sync') {
       return { synced: await syncGroupMembers(groupOpenid) }
     }
+    if (action === 'member-forget') {
+      const memberOpenid = assertMemberOpenid(body.memberOpenid)
+      const before = state.members.length
+      state.members = state.members.filter((item) => !(item.groupOpenid === groupOpenid && item.openid === memberOpenid))
+      delete state.memberActivity[`${groupOpenid}:${memberOpenid}`]
+      persistState()
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: groupOpenid,
+        name: '成员管理',
+        text: `从本地成员记录移除 ${memberOpenid}`,
+        ok: true,
+        kind: 'members-sync',
+      })
+      return { removed: before - state.members.length }
+    }
     if (action === 'join-verify-save') {
       return requestOrApplyToggle(groupOpenid, 'joinVerify', body.enabled === true)
     }
