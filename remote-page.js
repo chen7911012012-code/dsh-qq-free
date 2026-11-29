@@ -254,6 +254,13 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">正在人机验证的新成员</strong>
+        <div class="muted">跳过本次 = 直接放行，不踢人；「整群跳过」会放行该群所有正在验证的人。</div>
+        <div class="list" id="verifyList"></div>
+        <div class="notice hidden" id="verifyNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">会话目标</strong>
         <div class="row">
           <select id="targetScope"><option value="group">群聊</option><option value="c2c">私聊</option></select>
@@ -682,6 +689,40 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       del.onclick = function () { post('/api/pageAnnouncements', { action: 'remove', id: a.id }).then(function () { notice($('paNotice'), '已删除', 'ok') }).catch(function (e) { notice($('paNotice'), e.message, 'err') }) }
       actions.appendChild(toggle); actions.appendChild(del); div.appendChild(main); div.appendChild(actions); paList.appendChild(div)
     })
+
+    var verifyList = $('verifyList'); verifyList.innerHTML = ''
+    var verifications = state.joinVerifications || []
+    if (verifications.length === 0) {
+      var verifyEmpty = document.createElement('div'); verifyEmpty.className = 'muted'
+      verifyEmpty.textContent = '当前没有正在验证的新成员'
+      verifyList.appendChild(verifyEmpty)
+    }
+    var seenGroups = {}
+    verifications.forEach(function (v) {
+      if (seenGroups[v.groupOpenid]) return
+      seenGroups[v.groupOpenid] = true
+      var target = (state.targets || []).filter(function (x) { return x.openid === v.groupOpenid })[0]
+      var members = verifications.filter(function (x) { return x.groupOpenid === v.groupOpenid })
+      var head = document.createElement('div'); head.className = 'muted'
+      head.textContent = (target ? target.name : v.groupOpenid) + ' · ' + members.length + ' 人'
+      var skipAll = document.createElement('button'); skipAll.className = 'sm ghost'; skipAll.textContent = '整群跳过'
+      skipAll.onclick = function () { skipVerify(v.groupOpenid, '') }
+      verifyList.appendChild(head); verifyList.appendChild(skipAll)
+      members.forEach(function (m) {
+        var item = document.createElement('div'); item.className = 'item'
+        var name = document.createElement('div'); name.className = 'item-main'
+        name.textContent = (m.name || m.memberOpenid) + (m.deferred === true ? ' · 禁言中，暂缓验证' : '')
+        var btn = document.createElement('button'); btn.className = 'sm'; btn.textContent = '跳过本次'
+        btn.onclick = function () { skipVerify(m.groupOpenid, m.memberOpenid) }
+        item.appendChild(name); item.appendChild(btn); verifyList.appendChild(item)
+      })
+    })
+  }
+
+  function skipVerify(groupOpenid, memberOpenid) {
+    post('/api/joinVerifySkip', { groupOpenid: groupOpenid, memberOpenid: memberOpenid })
+      .then(function (result) { notice($('verifyNotice'), '已跳过 ' + ((result && result.skipped) || 0) + ' 人', 'ok'); loadState(false) })
+      .catch(function (e) { notice($('verifyNotice'), e.message, 'err') })
   }
 
   async function sendText() {
