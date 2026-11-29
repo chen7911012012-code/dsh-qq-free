@@ -3440,6 +3440,10 @@ export async function apply(ctx, config) {
           && (!Array.isArray(item.groups) || item.groups.length === 0 || item.groups.includes(groupOpenid)))
         .slice(-5),
       pendingRequests: state.groupChangeRequests.filter((item) => item.groupOpenid === groupOpenid),
+      requestHistory: state.groupRequestHistory
+        .filter((item) => item.groupOpenid === groupOpenid)
+        .slice(-20)
+        .reverse(),
       joinAnswer: state.joinAnswers[groupOpenid] ?? { enabled: false, question: '', answer: '' },
       welcome: {
         ...getGroupWelcome(groupOpenid),
