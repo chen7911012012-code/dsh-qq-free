@@ -254,6 +254,21 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">群功能开关</strong>
+        <div class="muted">新进群默认全部功能关闭；「获取信息」始终开启、不可关闭。勾选保存即开启（这里直接生效，分群网页里开启需要提交申请）。</div>
+        <label>选择群聊<select id="featureGroup"></select></label>
+        <div id="featureChecks" class="list"></div>
+        <div class="muted">常开：获取信息（群主/管理员在群里 @某人 获取信息）</div>
+        <div class="row">
+          <button id="featureSave">保存该群功能</button>
+          <button class="sm danger" id="featureAllOff">关闭全部功能</button>
+        </div>
+        <div class="notice hidden" id="featureNotice"></div>
+        <div class="muted" style="margin-top:10px">各群已开启功能 / 分群网页链接</div>
+        <div class="list" id="groupFeatureList"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">入群问答自动通过</strong>
         <div class="muted">入群申请里填写的答案与这里的答案一致就直接同意，不用人工审批；比较时忽略空格、大小写、全角半角。</div>
         <div class="list" id="joinAnswerList"></div>
