@@ -1289,13 +1289,14 @@ const remoteHistoryState = await httpCall(`${remoteBase}/api/state`, { headers: 
 check('主网页能读到申请记录', Array.isArray(remoteHistoryState.json().groupRequestHistory)
   && remoteHistoryState.json().groupRequestHistory.length > 0, JSON.stringify((remoteHistoryState.json().groupRequestHistory || []).slice(0, 2)))
 // 拒绝同样要留记录
-const gpWelcomeReject = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'welcome-save', enabled: true, text: '会被拒绝的申请' },
+const gpCleanupReject = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'cleanup-save', enabled: true, time: '04:30', days: 45 },
 })
-const welcomeReject = await call('/qq-free/group-requests', 'POST', { action: 'reject', id: gpWelcomeReject.json().request.id })
-const welcomeHistoryRejected = ((await call('/qq-free/state')).body.groupRequestHistory || [])
-  .filter((entry) => entry.groupOpenid === GROUP && entry.kind === 'welcome' && entry.action === 'rejected')
-check('拒绝申请也会写进记录', welcomeReject.status === 200 && welcomeHistoryRejected.length === 1, JSON.stringify(welcomeHistoryRejected))
+const cleanupReject = await call('/qq-free/group-requests', 'POST', { action: 'reject', id: gpCleanupReject.json().request.id })
+const cleanupHistoryRejected = ((await call('/qq-free/state')).body.groupRequestHistory || [])
+  .filter((entry) => entry.groupOpenid === GROUP && entry.kind === 'cleanup' && entry.action === 'rejected')
+check('拒绝申请也会写进记录', cleanupReject.status === 200 && cleanupHistoryRejected.length === 1
+  && /04:30/.test(String(cleanupHistoryRejected[0]?.detail || '')), JSON.stringify(cleanupHistoryRejected))
 
 // 入群问答自动通过：分群网页打开要申请，关闭立即生效；主网页可直接保存
 const gpJaReq = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
