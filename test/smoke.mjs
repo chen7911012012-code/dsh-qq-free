@@ -228,7 +228,7 @@ await module.apply(ctx, {
   quietHoursStart: '23:00',
   quietHoursEnd: '08:00',
 })
-check('注册了 34 条 HTTP 路由', routes.size === 34, [...routes.keys()].join(', '))
+check('注册了 35 条 HTTP 路由', routes.size === 35, [...routes.keys()].join(', '))
 check('注册了 3 个工具', tools.length === 3)
 const qaGuidance = sections.find((section) => section.name === 'qq-free:qa-guidance')
 const qaLibrary = sections.find((section) => section.name === 'qq-free:qa-library')
