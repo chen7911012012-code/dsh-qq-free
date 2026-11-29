@@ -401,5 +401,29 @@
     }
   ],
   "lastError": "",
-  "dataDir": "C:\\Users\\Administrator\\.dsh\\qq-free"
+  "dataDir": "C:\\Users\\Administrator\\.dsh\\qq-free",
+  "groupRequestHistory": [
+    {
+      "id": "hist-test-1",
+      "requestId": "OP000000000000000000000000000001",
+      "groupOpenid": "OP000000000000000000000000000001",
+      "groupName": "成员",
+      "kind": "features",
+      "label": "打开功能",
+      "action": "requested",
+      "at": "2026-11-27T15:30:39.061Z",
+      "requestedAt": "2026-11-27T15:30:39.061Z"
+    },
+    {
+      "id": "hist-test-2",
+      "requestId": "OP000000000000000000000000000001",
+      "groupOpenid": "OP000000000000000000000000000001",
+      "groupName": "成员",
+      "kind": "features",
+      "label": "打开功能",
+      "action": "approved",
+      "at": "2026-11-27T15:31:02.000Z",
+      "requestedAt": "2026-11-27T15:30:39.061Z"
+    }
+  ]
 }
