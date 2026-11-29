@@ -1688,6 +1688,27 @@ export async function apply(ctx, config) {
     verificationTimers.delete(key)
   }
 
+  /** 跳过本次人机验证：直接放行（不踢人），memberOpenid 为空表示本群全部跳过。 */
+  function skipJoinVerification(groupOpenid, memberOpenid = '') {
+    const target = String(memberOpenid ?? '').trim()
+    const entries = state.joinVerifications.filter((item) => item.groupOpenid === groupOpenid
+      && (target.length === 0 || item.memberOpenid === target))
+    for (const entry of entries) {
+      clearVerification(entry)
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: groupOpenid,
+        name: '入群验证',
+        text: `跳过 ${entry.name || entry.memberOpenid} 的本次人机验证（不踢人）`,
+        ok: true,
+        kind: 'join-verify',
+      })
+    }
+    persistState()
+    return entries.length
+  }
+
   async function kickUnverified(entry, notice) {
     if (entry.deferred === true) return
     clearVerification(entry)
@@ -3460,6 +3481,10 @@ export async function apply(ctx, config) {
         count += 1
       }
       return { cancelled: count }
+    }
+    if (action === 'join-verify-skip') {
+      const memberOpenid = String(body.memberOpenid ?? '').trim()
+      return { skipped: skipJoinVerification(groupOpenid, memberOpenid) }
     }
     if (action === 'join-verify-save') {
       return requestOrApplyToggle(groupOpenid, 'joinVerify', body.enabled === true)
