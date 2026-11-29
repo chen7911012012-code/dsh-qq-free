@@ -66,9 +66,10 @@ section{display:none}section.on{display:block}
     <div class="card">
       <h2>机器人发言</h2>
       <label class="muted" for="mention">@ 群成员（可选）</label>
+      <input id="memberSearch" placeholder="搜索成员名字…">
       <select id="mention"><option value="">不 @ 成员</option></select>
-      <div class="row" style="margin-top:8px"><button class="ghost sm" id="memberRefresh">刷新成员</button></div>
-      <p class="muted" id="mentionHint">注意事项：如果这里没有要 @ 的群成员，说明机器人还没记录到他。请先在群里 @机器人 发送「获取信息」，让机器人记录成员，再回到本页点「刷新成员」；群友在群里说过话后也会自动被记录。</p>
+      <div class="row" style="margin-top:8px"><button class="ghost sm" id="memberRefresh">同步群成员（清理已退群）</button></div>
+      <p class="muted" id="mentionHint">列表里没有要 @ 的人时，点「同步群成员」从 QQ 拉取本群真实成员；已经退群的人会从列表里清理掉。</p>
       <textarea id="sayText" placeholder="要发送到本群的内容…"></textarea>
       <div class="row" style="margin-top:8px"><button id="sayBtn">发送</button></div>
     </div>
@@ -315,22 +316,30 @@ function render() {
   $('pendingRequests').textContent = pending.length > 0
     ? '分群网页改动申请：' + pending.map(describeRequest).join('、') + '（等待管理员在 DSH 面板 / 主网页同意）'
     : '分群网页改动申请：无';
-  // @ 成员下拉：只列本群已知成员，按 openid 去重，保留当前选择
-  const mention = $('mention');
-  const keepMention = mention.value;
-  mention.innerHTML = '<option value="">不 @ 成员</option>';
-  const mentioned = new Set();
-  for (const item of members) {
-    const openid = String(item.openid || '');
-    if (openid.length === 0 || mentioned.has(openid)) continue;
-    mentioned.add(openid);
-    const label = item.name && String(item.name).trim().length > 0 ? item.name : ('成员' + openid.slice(-6));
-    const option = document.createElement('option');
-    option.value = openid;
-    option.textContent = '@' + label;
-    mention.appendChild(option);
+  // @ 成员下拉：只列本群已知成员，按 openid 去重，支持按名字搜索，保留当前选择
+  function renderMentionOptions() {
+    const mention = $('mention');
+    const keep = mention.value;
+    const keyword = String($('memberSearch').value || '').trim().toLowerCase();
+    const list = (data && data.members) || [];
+    mention.innerHTML = '<option value="">不 @ 成员</option>';
+    const seen = new Set();
+    for (const item of list) {
+      const openid = String(item.openid || '');
+      if (openid.length === 0 || seen.has(openid)) continue;
+      const label = item.name && String(item.name).trim().length > 0 ? item.name : ('成员' + openid.slice(-6));
+      if (keyword.length > 0
+        && String(label).toLowerCase().indexOf(keyword) < 0
+        && openid.toLowerCase().indexOf(keyword) < 0) continue;
+      seen.add(openid);
+      const option = document.createElement('option');
+      option.value = openid;
+      option.textContent = '@' + label;
+      mention.appendChild(option);
+    }
+    if (keep.length > 0 && seen.has(keep)) mention.value = keep;
   }
-  if (keepMention.length > 0 && mentioned.has(keepMention)) mention.value = keepMention;
+  renderMentionOptions();
   const allBlocked = data.blocks?.all === true;
   const canSay = p.say === true && !allBlocked;
   for (const id of ['mediaFile', 'mediaCaption', 'mediaBtn']) {
@@ -415,7 +424,22 @@ $('sayBtn').onclick = async () => {
     $('sayText').readOnly = false;
   }
 };
-$('memberRefresh').onclick = () => { void load(); toast('已刷新成员列表', true); };
+$('memberRefresh').onclick = async () => {
+  $('memberRefresh').disabled = true;
+  try {
+    const result = await api('/gapi/action?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      body: JSON.stringify({ action: 'members-sync' }),
+    });
+    await load();
+    toast('已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
+  } catch (error) {
+    toast(error.status === 403 ? '你无权限' : error.message);
+  } finally {
+    $('memberRefresh').disabled = false;
+  }
+};
+$('memberSearch').oninput = () => renderMentionOptions();
 $('genBtn').onclick = () => act('generate', { topic: $('topic').value, mention: $('mention').value || '' });$('joinList').onclick = (event) => {
   const button = event.target.closest('button[data-join]');
   if (!button) return;
