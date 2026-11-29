@@ -1955,14 +1955,66 @@ export async function apply(ctx, config) {
     return members
   }
 
+  // 官方「获取群成员列表」接口只对白名单机器人开放，没申请到权限时返回 11253。
+  // 记录每个群最近一次同步的时间与失败原因：自动同步据此节流，避免反复打接口。
+  const memberSyncMeta = new Map()
+  const MEMBER_SYNC_MIN_INTERVAL = 10 * 60_000
+  const MEMBER_SYNC_DENIED_COOLDOWN = 30 * 60_000
+
+  function markMemberSync(groupOpenid, { error = '', denied = false } = {}) {
+    memberSyncMeta.set(groupOpenid, {
+      at: Date.now(),
+      deniedUntil: denied ? Date.now() + MEMBER_SYNC_DENIED_COOLDOWN : 0,
+      error,
+    })
+  }
+
+  function memberSyncInfo(groupOpenid) {
+    const meta = memberSyncMeta.get(groupOpenid)
+    if (!meta) return null
+    return {
+      at: meta.at > 0 ? new Date(meta.at).toISOString() : null,
+      denied: Number(meta.deniedUntil) > Date.now(),
+      error: meta.error || '',
+    }
+  }
+
+  /**
+   * 自动同步群成员：有接口权限时用真实成员列表替换本地记录（已退群的人会一起消失），
+   * 没有权限（11253）或刚同步过则跳过，不会反复打官方接口。
+   */
+  async function maybeSyncGroupMembers(groupOpenid, { waitMs = 8000 } = {}) {
+    const meta = memberSyncMeta.get(groupOpenid)
+    const now = Date.now()
+    if (meta && Number(meta.deniedUntil) > now) return { skipped: true, denied: true }
+    if (meta && now - Number(meta.at) < MEMBER_SYNC_MIN_INTERVAL) return { skipped: true }
+    memberSyncMeta.set(groupOpenid, { at: now, deniedUntil: 0, error: '' })
+    const task = syncGroupMembers(groupOpenid)
+      .then((synced) => ({ synced }))
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error)
+        return { error: message, denied: /11253|无接口访问权限/.test(message) }
+      })
+    if (!Number.isFinite(waitMs) || waitMs <= 0) return task
+    return Promise.race([
+      task,
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ pending: true }), waitMs)
+        timer.unref?.()
+      }),
+    ])
+  }
+
   async function syncGroupMembers(groupOpenid) {
     let list = []
     try {
       list = await listGroupMembers(groupOpenid)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if (/11253|无接口访问权限/.test(message)) {
-        throw new Error('当前机器人应用没有「获取群成员列表」接口权限（11253），无法从 QQ 同步成员；请在 QQ 开放平台为该应用申请群成员相关权限后重试')
+      const denied = /11253|无接口访问权限/.test(message)
+      markMemberSync(groupOpenid, { error: message, denied })
+      if (denied) {
+        throw new Error('当前机器人应用没有「获取群成员列表」接口权限（11253），无法从 QQ 同步成员；该接口仅白名单机器人可用，请联系平台运营申请权限后重试')
       }
       throw error
     }
