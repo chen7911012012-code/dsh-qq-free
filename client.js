@@ -2626,94 +2626,61 @@ window.__ModuleLoader__.load({
                 : h('p', { className: 'qqf-empty' }, '还没有今日运势记录。')),
 
             h(Card, {
-              title: '群功能屏蔽',
+              title: '群功能开关',
               wide: true,
-              hint: '按群屏蔽指定功能，或一键屏蔽全部功能。新群默认全部屏蔽，需要在面板里打开；全部屏蔽后该群的聊天、自动发言、命令、违禁词、欢迎、入群通知、入群验证、获取信息都不再响应。',
+              hint: '新进群默认全部功能关闭（「获取信息」始终开启，不可关闭）。勾选并保存即开启：这里直接生效；分群网页里的开启会提交申请，管理员同意后生效。',
             },
               h('div', { className: 'qqf-row' },
                 h('select', {
                   className: 'qqf-select qqf-grow', value: gbGroup,
-                  onChange: (event) => setGbGroup(event.target.value),
+                  onChange: (event) => selectFeatureGroup(event.target.value),
                 },
                   h('option', { value: '' }, '选择群聊…'),
-                  groupTargets.map((target) => h('option', { key: target.id, value: target.openid }, target.name))),
-                h('label', { className: 'qqf-row' },
-                  h('input', {
-                    type: 'checkbox', checked: gbAll,
-                    onChange: (event) => setGbAll(event.target.checked),
-                  }),
-                  h('span', null, '屏蔽全部功能'))),
+                  groupTargets.map((target) => h('option', { key: target.id, value: target.openid }, target.name)))),
+              h('p', { className: 'qqf-hint' }, '常开：获取信息（群主/管理员在群里 @某人 获取信息），任何群都不受功能开关影响。'),
+              gbGroup === ''
+                ? h('p', { className: 'qqf-empty' }, '先选一个群聊，再勾选要开启的功能。')
+                : h('div', { className: 'qqf-row' },
+                  Object.keys(QQ_FEATURE_LABELS).map((key) => h('label', { key, className: 'qqf-row' },
+                    h('input', {
+                      type: 'checkbox', checked: gbEnabled.includes(key),
+                      onChange: (event) => setGbEnabled((current) => event.target.checked
+                        ? [...new Set([...current, key])]
+                        : current.filter((item) => item !== key)),
+                    }),
+                    h('span', null, QQ_FEATURE_LABELS[key])))),
               h('div', { className: 'qqf-row' },
-                [
-                  ['chat', 'AI 聊天'],
-                  ['auto', '自主发言'],
-                  ['welcome', '入群欢迎'],
-                  ['joinNotice', '入群申请通知'],
-                  ['joinRequest', '入群申请处理'],
-                  ['joinVerify', '入群人机验证'],
-                  ['fortune', '今日运势'],
-                  ['commands', '群管理命令'],
-                  ['moderation', '违禁词'],
-                  ['info', '获取信息'],
-                ].map(([key, label]) => h('label', { key, className: 'qqf-row' },
-                  h('input', {
-                    type: 'checkbox', disabled: gbAll, checked: gbFeatures.includes(key),
-                    onChange: (event) => setGbFeatures((current) => event.target.checked
-                      ? [...new Set([...current, key])]
-                      : current.filter((item) => item !== key)),
-                  }),
-                  h('span', null, label)))),
-              h('button', {
-                className: 'qqf-btn', disabled: busy !== '' || gbGroup === '',
-                onClick: () => void saveGroupBlock(),
-              }, busy === 'group-block' ? '保存中…' : '保存群屏蔽'),
-              data.groupBlocks && data.groupBlocks.length > 0
-                ? h('ul', { className: 'qqf-targets' },
-                  data.groupBlocks.map((entry) => h('li', { key: entry.groupOpenid, className: 'qqf-target' },
-                    h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' },
-                        groupTargets.find((target) => target.openid === entry.groupOpenid)?.name || entry.groupOpenid),
-                      h('span', { className: 'qqf-mono' },
-                        entry.all ? '全部功能' : (entry.features.length > 0 ? entry.features.join(' / ') : '未选择功能'))),
-                    h('button', {
-                      className: 'qqf-btn qqf-btn--sm qqf-btn--danger', disabled: busy !== '',
-                      onClick: () => void removeGroupBlock(entry),
-                    }, '取消'))))
-                : h('p', { className: 'qqf-empty' }, '还没有群功能屏蔽。')),
-
-            h(Card, {
-              title: '功能屏蔽名单',
-              wide: true,
-              hint: '在指定群单独屏蔽某个功能；例如只在某个群关闭签到/运势/AI 聊天。已被群功能屏蔽覆盖的功能无需重复添加。',
-            },
-              h('div', { className: 'qqf-row' },
-                h('select', {
-                  className: 'qqf-select', value: fbFeature,
-                  onChange: (event) => setFbFeature(event.target.value),
-                },
-                  [['chat', 'AI 聊天'], ['auto', '自主发言'], ['welcome', '入群欢迎'], ['joinNotice', '入群申请通知'], ['joinRequest', '入群申请处理'], ['joinVerify', '入群人机验证'], ['fortune', '今日运势'], ['commands', '群管理命令'], ['moderation', '违禁词'], ['info', '获取信息']]
-                    .map(([key, label]) => h('option', { key, value: key }, label))),
-                h('select', {
-                  className: 'qqf-select qqf-grow', value: fbGroup,
-                  onChange: (event) => setFbGroup(event.target.value),
-                },
-                  h('option', { value: '' }, '选择群聊…'),
-                  groupTargets.map((target) => h('option', { key: target.id, value: target.openid }, target.name))),
                 h('button', {
-                  className: 'qqf-btn', disabled: busy !== '' || fbGroup === '',
-                  onClick: () => void addFeatureBlock(),
-                }, busy === 'feature-block' ? '添加中…' : '添加屏蔽')),
-              data.featureBlocks && data.featureBlocks.length > 0
+                  className: 'qqf-btn', disabled: busy !== '' || gbGroup === '',
+                  onClick: () => void saveGroupFeatures(),
+                }, busy === 'group-features' ? '保存中…' : '保存该群功能'),
+                h('button', {
+                  className: 'qqf-btn qqf-btn--danger', disabled: busy !== '' || gbGroup === '',
+                  onClick: () => void saveGroupFeatures([]),
+                }, '关闭该群全部功能')),
+              data.groupFeatureStates && data.groupFeatureStates.length > 0
                 ? h('ul', { className: 'qqf-targets' },
-                  data.featureBlocks.map((entry) => h('li', { key: `${entry.groupOpenid}-${entry.feature}`, className: 'qqf-target' },
-                    h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' }, entry.feature),
-                      h('span', { className: 'qqf-mono' }, groupTargets.find((target) => target.openid === entry.groupOpenid)?.name || entry.groupOpenid)),
-                    h('button', {
-                      className: 'qqf-btn qqf-btn--sm qqf-btn--danger', disabled: busy !== '',
-                      onClick: () => void removeFeatureBlock(entry),
-                    }, '取消'))))
-                : h('p', { className: 'qqf-empty' }, '还没有按功能屏蔽的群。')),
+                  data.groupFeatureStates.map((entry) => {
+                    const enabledLabels = (entry.enabled || []).map((key) => QQ_FEATURE_LABELS[key] || key)
+                    const summary = enabledLabels.length > 0 ? `已开启：${enabledLabels.join('、')}` : '全部功能关闭（获取信息可用）'
+                    return h('li', { key: entry.groupOpenid, className: 'qqf-target' },
+                      h('div', { className: 'qqf-target-main' },
+                        h('span', { className: 'qqf-target-name' }, entry.groupName || entry.groupOpenid),
+                        h('span', { className: 'qqf-hint' }, summary),
+                        entry.pageUrl ? h('span', { className: 'qqf-mono' }, entry.pageUrl) : null),
+                      h('div', { className: 'qqf-row' },
+                        h('button', {
+                          className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                          onClick: () => void createGroupLink(entry.groupOpenid),
+                        }, entry.pageUrl ? '重新创建链接' : '创建链接'),
+                        entry.pageUrl
+                          ? h('button', {
+                            className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                            onClick: () => void copyGroupLink(entry.pageUrl),
+                          }, '复制链接')
+                          : null))
+                  }))
+                : h('p', { className: 'qqf-empty' }, '还没有群聊目标。')),
 
             h(Card, {
               title: 'DeepSeek 试聊',
