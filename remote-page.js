@@ -92,6 +92,10 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <label>@ 群成员（仅单选群聊时有效）
           <select id="mention"><option value="">不 @ 成员</option></select>
         </label>
+        <div class="row">
+          <input id="mentionSearch" placeholder="搜索成员名字…">
+          <button class="ghost sm" id="memberSync">同步群成员</button>
+        </div>
         <textarea id="text" placeholder="想让它说什么？"></textarea>
         <div class="row">
           <button id="sendBtn">发送到 QQ</button>
