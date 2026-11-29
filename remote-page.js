@@ -863,6 +863,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   $('genBtn').onclick = generate
   $('mediaBtn').onclick = sendMedia
   $('target').onchange = render
+  $('mentionSearch').oninput = renderMentionOptions
+  $('memberSync').onclick = syncMembers
 
   $('autoSave').onclick = function () {
     post('/api/auto', { enabled: $('autoEnabled').checked, targetId: $('autoTarget').value, intervalMinutes: Number($('autoInterval').value), topics: $('autoTopics').value })
