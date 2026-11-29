@@ -571,9 +571,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       main.appendChild(q); main.appendChild(meta)
       var actions = document.createElement('div'); actions.className = 'item-actions'
       var ok = document.createElement('button'); ok.className = 'sm'; ok.textContent = '同意'
-      ok.onclick = function () { post('/api/groupRequests', { action: 'approve', id: req.id }).then(function () { notice($('requestNotice'), '已同意，设置已生效', 'ok') }).catch(function (e) { notice($('requestNotice'), e.message, 'err') }) }
+      ok.onclick = function () { post('/api/groupRequests', { action: 'approve', id: req.id }).then(function () { notice($('requestNotice'), '已同意，设置已生效', 'ok'); loadState(true) }).catch(function (e) { notice($('requestNotice'), e.message, 'err') }) }
       var no = document.createElement('button'); no.className = 'sm danger'; no.textContent = '拒绝'
-      no.onclick = function () { post('/api/groupRequests', { action: 'reject', id: req.id }).then(function () { notice($('requestNotice'), '已拒绝', 'ok') }).catch(function (e) { notice($('requestNotice'), e.message, 'err') }) }
+      no.onclick = function () { post('/api/groupRequests', { action: 'reject', id: req.id }).then(function () { notice($('requestNotice'), '已拒绝', 'ok'); loadState(true) }).catch(function (e) { notice($('requestNotice'), e.message, 'err') }) }
       actions.appendChild(ok); actions.appendChild(no); div.appendChild(main); div.appendChild(actions); requestList.appendChild(div)
     })
     if ((state.groupChangeRequests || []).length === 0) {
