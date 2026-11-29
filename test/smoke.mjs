@@ -1034,7 +1034,7 @@ check('分群网页链接是固定公网地址（不是相对路径）', groupPa
 // 主网页也能创建该群的分群网页链接，并直接按「开启」保存群功能
 const remotePageSave = await httpCall(`${remoteBase}/api/groupPages`, {
   method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
-  body: { action: 'save', groupOpenid: GROUP, say: true, joinApprove: true, memberManage: true, settings: true },
+  body: { action: 'save', groupOpenid: GROUP, say: false, joinApprove: true, memberManage: true, settings: true },
 })
 check('主网页可创建分群网页链接', remotePageSave.status === 200
   && (remotePageSave.json().state?.groupPages || []).some((item) => item.groupOpenid === GROUP && String(item.url || '').startsWith(fixedBase)),
@@ -1185,6 +1185,8 @@ check('发送图片时 @ 成员 openid 非法会报错', gpBadMediaMention.statu
 await call('/qq-free/config', 'POST', { dailyLimit: 10 })
 const mainStill = await httpCall(`${remoteBase}/api/state`, { headers: { authorization: 'Bearer test12' } })
 check('主网页不受分群权限限制', mainStill.status === 200)
+// 先把群功能恢复到全部开启，再验证分群网页「关闭功能立即生效」
+await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, all: false, features: [] })
 const gpChatBlock = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'save-blocks', all: false, features: ['chat'] },
 })
