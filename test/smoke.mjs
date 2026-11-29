@@ -1148,6 +1148,28 @@ check('分群网页开启人机验证只生成申请', gpVerifyReq.status === 20
   && !(beforeApprove.body.joinVerify.groups || []).includes(GROUP))
 const verifyApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpVerifyReq.json().request.id })
 check('同意后本群生效人机验证', verifyApprove.status === 200 && (verifyApprove.body.state.joinVerify.groups || []).includes(GROUP))
+
+// 跳过本次人机验证：分群网页、主网页都能直接放行，不踢人
+ws.emit({ op: 0, s: 45, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYGP1', username: '新人验证一', member_role: 'member', timestamp: new Date().toISOString() } })
+await sleep(200)
+const gpVerifyOverview = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
+check('分群网页能看到正在验证的成员', (gpVerifyOverview.json().joinVerifications || []).some((item) => item.memberOpenid === 'VERIFYGP1'))
+const beforeGpSkip = sent.length
+const gpSkip = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'join-verify-skip', memberOpenid: 'VERIFYGP1' },
+})
+check('分群网页跳过本次人机验证', gpSkip.status === 200 && gpSkip.json().skipped === 1, JSON.stringify(gpSkip.json()))
+check('跳过后不再对该成员验证', !(await call('/qq-free/state')).body.joinVerifications.some((item) => item.memberOpenid === 'VERIFYGP1'))
+check('跳过验证不踢人', !sent.slice(beforeGpSkip).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFYGP1')))
+ws.emit({ op: 0, s: 46, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYGP2', username: '新人验证二', member_role: 'member', timestamp: new Date().toISOString() } })
+await sleep(200)
+const remoteSkip = await httpCall(`${remoteBase}/api/joinVerifySkip`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { groupOpenid: GROUP, memberOpenid: 'VERIFYGP2' },
+})
+check('主网页跳过本次人机验证', remoteSkip.status === 200 && remoteSkip.json().skipped === 1, JSON.stringify(remoteSkip.json()))
+await call('/qq-free/join-verify/cancel', 'POST', {})
+
 const verifyDisable = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'join-verify-save', enabled: false },
 })
