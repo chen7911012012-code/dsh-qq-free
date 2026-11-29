@@ -331,7 +331,7 @@ function render() {
   $('requestHistory').innerHTML = requestHistory.map((entry) => {
     const status = entry.action === 'approved' ? '已同意' : entry.action === 'rejected' ? '已拒绝' : '待管理员处理';
     return '<li class="item"><div><div>' + esc(entry.label || entry.kind) + ' · ' + status + '</div><div class="muted">'
-      + esc(new Date(entry.at).toLocaleString('zh-CN', { hour12: false })) + '</div></div></li>';
+      + esc(new Date(entry.at).toLocaleString('zh-CN', { hour12: false }) + (entry.detail ? ' · ' + entry.detail : '')) + '</div></div></li>';
   }).join('');
   $('requestHistoryEmpty').style.display = requestHistory.length ? 'none' : 'block';
   // @ 成员下拉：只列本群已知成员，按 openid 去重，支持按名字搜索，保留当前选择
