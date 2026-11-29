@@ -2603,7 +2603,8 @@ export async function apply(ctx, config) {
     })
   }
 
-  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'commands', 'moderation', 'info']
+  // 群功能开关：新进群默认全部关闭；「获取信息」是常开功能，不在这个列表里。
+  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'commands', 'moderation']
 
   function getGroupBlock(groupOpenid) {
     return state.groupBlocks.find((item) => item.groupOpenid === groupOpenid) ?? null
