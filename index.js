@@ -2690,7 +2690,6 @@ export async function apply(ctx, config) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
     if (!/^获取信息$/.test(text)) return null
-    if (isGroupFeatureBlocked(groupOpenid, 'info')) return null
     const role = String(data.author?.member_role ?? '')
     const askerOpenid = String(data.author?.member_openid ?? '')
     if (role !== 'admin' && role !== 'owner' && !isOwnerMember(askerOpenid)) {
