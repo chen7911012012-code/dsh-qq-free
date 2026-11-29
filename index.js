@@ -3730,6 +3730,26 @@ export async function apply(ctx, config) {
     return GROUP_REQUEST_KINDS[kind] || String(kind ?? '未知申请')
   }
 
+  const GROUP_FEATURE_NAMES = {
+    chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
+    joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
+    commands: '群管理命令', moderation: '违禁词', info: '获取信息',
+  }
+
+  /** 申请内容摘要：具体申请开了什么、带什么参数，写进申请记录里方便回查。 */
+  function describeGroupRequest(request) {
+    const payload = request.payload !== null && typeof request.payload === 'object' ? request.payload : {}
+    if (request.kind === 'features') {
+      const names = (Array.isArray(payload.unblock) ? payload.unblock : []).map((key) => GROUP_FEATURE_NAMES[key] || key)
+      return `打开：${names.join('、') || '无'}`
+    }
+    if (request.kind === 'welcome') return `开启入群欢迎，文案：${String(payload.text ?? '').trim() || '（空）'}`
+    if (request.kind === 'manager') return `代管：${String(payload.name ?? '').trim() || String(payload.memberOpenid ?? '').slice(-6)}`
+    if (request.kind === 'joinAnswer') return `问题：${payload.question || '（未填写）'} · 答案：${payload.answer || ''}`
+    if (request.kind === 'cleanup') return `开启清理 · ${payload.time || '03:00'} · 未发言 ${payload.days || 30} 天`
+    return '开启'
+  }
+
   /** 申请记录：谁（分群网页）在什么时候、为哪个群、申请了什么权限，以及同意/拒绝结果。 */
   function recordGroupRequestEvent(request, action) {
     state.groupRequestHistory.push({
@@ -3739,6 +3759,7 @@ export async function apply(ctx, config) {
       groupName: request.groupName || state.targets.find((item) => item.scope === 'group' && item.openid === request.groupOpenid)?.name || '',
       kind: request.kind,
       label: groupRequestLabel(request.kind),
+      detail: String(describeGroupRequest(request)).slice(0, 500),
       action,
       at: new Date().toISOString(),
       requestedAt: request.requestedAt ?? '',
