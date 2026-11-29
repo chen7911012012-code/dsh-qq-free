@@ -1956,7 +1956,16 @@ export async function apply(ctx, config) {
   }
 
   async function syncGroupMembers(groupOpenid) {
-    const list = await listGroupMembers(groupOpenid)
+    let list = []
+    try {
+      list = await listGroupMembers(groupOpenid)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/11253|无接口访问权限/.test(message)) {
+        throw new Error('当前机器人应用没有「获取群成员列表」接口权限（11253），无法从 QQ 同步成员；请在 QQ 开放平台为该应用申请群成员相关权限后重试')
+      }
+      throw error
+    }
     const openids = new Set()
     const fresh = []
     for (const member of list) {
