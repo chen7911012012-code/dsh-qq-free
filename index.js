@@ -2648,14 +2648,38 @@ export async function apply(ctx, config) {
     return { list: state.featureBlocks, features: GROUP_FEATURES }
   }
 
+  function groupFeatureSummary(groupOpenid) {
+    const block = getGroupBlock(groupOpenid)
+    const blockedAll = block !== null && block.all === true
+    const blocked = new Set(blockedAll
+      ? GROUP_FEATURES
+      : (Array.isArray(block?.features) ? block.features : []))
+    for (const item of state.featureBlocks) {
+      if (item.groupOpenid === groupOpenid) blocked.add(item.feature)
+    }
+    return {
+      groupOpenid,
+      enabled: GROUP_FEATURES.filter((feature) => !blocked.has(feature)),
+      blockedAll,
+      defaultBlocked: block?.defaultBlocked === true,
+    }
+  }
+
   function handleGroupBlocks(body) {
     const action = String(body.action ?? 'list')
     if (action === 'save') {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
-      const all = body.all === true
-      const features = Array.isArray(body.features)
-        ? [...new Set(body.features.map((item) => String(item)))].filter((item) => GROUP_FEATURES.includes(item))
+      // enabled：[要开启的功能]；兼容旧的 all/features：[要屏蔽的功能]
+      const usingEnabled = Array.isArray(body.enabled)
+      const enabled = usingEnabled
+        ? [...new Set(body.enabled.map((item) => String(item)))].filter((item) => GROUP_FEATURES.includes(item))
         : []
+      const all = usingEnabled ? false : body.all === true
+      const features = usingEnabled
+        ? GROUP_FEATURES.filter((item) => !enabled.includes(item))
+        : (Array.isArray(body.features)
+          ? [...new Set(body.features.map((item) => String(item)))].filter((item) => GROUP_FEATURES.includes(item))
+          : [])
       const existing = getGroupBlock(groupOpenid)
       if (existing) {
         existing.all = all
@@ -2664,6 +2688,8 @@ export async function apply(ctx, config) {
       } else {
         state.groupBlocks.push({ groupOpenid, all, features, updatedAt: new Date().toISOString() })
       }
+      // 旧的「功能屏蔽名单」与群功能开关重复：按群设置时一并清掉，避免两套设置打架。
+      state.featureBlocks = state.featureBlocks.filter((item) => item.groupOpenid !== groupOpenid)
       if (features.includes('joinVerify')) {
         for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
           clearVerification(entry)
@@ -2673,7 +2699,7 @@ export async function apply(ctx, config) {
         state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
       }
       persistState()
-      return { saved: true, groupOpenid, all, features }
+      return { saved: true, groupOpenid, all, features, enabled: usingEnabled ? enabled : undefined }
     }
     if (action === 'remove') {
       const groupOpenid = String(body.groupOpenid ?? '')
