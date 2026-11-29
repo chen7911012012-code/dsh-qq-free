@@ -248,6 +248,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <strong style="font-size:14px">分群网页申请</strong>
         <div class="muted">分群网页改「功能开关 / 人机验证 / 沉默清理 / 今日运势」会先提交申请，这里同意后才生效。</div>
         <div class="list" id="groupRequestsList"></div>
+        <div class="muted" style="margin-top:10px">最近申请记录（哪个群、什么时候、申请了什么权限、处理结果）</div>
+        <div class="list" id="groupRequestHistory"></div>
         <div class="notice hidden" id="requestNotice"></div>
       </div>
 
@@ -577,6 +579,28 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if ((state.groupChangeRequests || []).length === 0) {
       var empty = document.createElement('div'); empty.className = 'muted'; empty.textContent = '没有待处理的申请'
       requestList.appendChild(empty)
+    }
+
+    // 申请记录：什么群、什么时候、申请了什么权限、处理结果
+    var historyList = $('groupRequestHistory')
+    if (historyList) {
+      historyList.innerHTML = ''
+      var history = (state.groupRequestHistory || []).slice(0, 12)
+      if (history.length === 0) {
+        var historyEmpty = document.createElement('div'); historyEmpty.className = 'muted'; historyEmpty.textContent = '还没有申请记录'
+        historyList.appendChild(historyEmpty)
+      } else {
+        history.forEach(function (evt) {
+          var div = document.createElement('div'); div.className = 'item'
+          var main = document.createElement('div'); main.className = 'item-main'
+          var q = document.createElement('div'); q.className = 'q'
+          var status = evt.action === 'approved' ? '已同意' : evt.action === 'rejected' ? '已拒绝' : '待处理'
+          q.textContent = (evt.groupName || '未知群') + ' · ' + (evt.label || evt.kind) + ' · ' + status
+          var meta = document.createElement('div'); meta.className = 'muted'
+          meta.textContent = new Date(evt.at).toLocaleString('zh-CN', { hour12: false })
+          main.appendChild(q); main.appendChild(meta); div.appendChild(main); historyList.appendChild(div)
+        })
+      }
     }
 
     var targetList = $('targetList'); targetList.innerHTML = ''
