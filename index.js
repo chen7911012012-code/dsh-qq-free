@@ -3722,6 +3722,26 @@ export async function apply(ctx, config) {
     joinAnswer: '打开入群问答自动通过',
   }
 
+  function groupRequestLabel(kind) {
+    return GROUP_REQUEST_KINDS[kind] || String(kind ?? '未知申请')
+  }
+
+  /** 申请记录：谁（分群网页）在什么时候、为哪个群、申请了什么权限，以及同意/拒绝结果。 */
+  function recordGroupRequestEvent(request, action) {
+    state.groupRequestHistory.push({
+      id: `hist-${Date.now().toString(36)}-${randomInt(1000, 9999).toString(36)}`,
+      requestId: request.id,
+      groupOpenid: request.groupOpenid,
+      groupName: request.groupName || state.targets.find((item) => item.scope === 'group' && item.openid === request.groupOpenid)?.name || '',
+      kind: request.kind,
+      label: groupRequestLabel(request.kind),
+      action,
+      at: new Date().toISOString(),
+      requestedAt: request.requestedAt ?? '',
+    })
+    if (state.groupRequestHistory.length > 300) state.groupRequestHistory = state.groupRequestHistory.slice(-300)
+  }
+
   /** 打开某类功能 → 生成申请；关闭 → 直接生效。 */
   function requestOrApplyToggle(groupOpenid, kind, enabled) {
     if (enabled === true) {
@@ -3756,6 +3776,7 @@ export async function apply(ctx, config) {
     state.groupChangeRequests = state.groupChangeRequests.filter((item) => !(item.groupOpenid === openid && item.kind === kind))
     state.groupChangeRequests.push(entry)
     if (state.groupChangeRequests.length > 200) state.groupChangeRequests = state.groupChangeRequests.slice(-200)
+    recordGroupRequestEvent(entry, 'requested')
     persistState()
     appendLog({
       at: new Date().toISOString(), scope: 'group', openid,
@@ -3844,6 +3865,7 @@ export async function apply(ctx, config) {
     if (!request) throw new Error('申请不存在或已处理')
     if (approve === true) applyGroupRequest(request)
     state.groupChangeRequests = state.groupChangeRequests.filter((item) => item.id !== request.id)
+    recordGroupRequestEvent(request, approve === true ? 'approved' : 'rejected')
     persistState()
     appendLog({
       at: new Date().toISOString(), scope: 'group', openid: request.groupOpenid,
@@ -4326,6 +4348,8 @@ export async function apply(ctx, config) {
       announcements: state.announcements.slice(-50),
       pageAnnouncements: state.pageAnnouncements.slice(-50),
       groupChangeRequests: state.groupChangeRequests.slice(-50),
+      // 分群网页权限申请记录（最新在前），界面用来显示「什么群·什么时候·申请了什么·结果」
+      groupRequestHistory: state.groupRequestHistory.slice(-50).reverse(),
       groupManagers: state.groupManagers.slice(-200),
       groupPages: state.groupPages.map((item) => ({
         ...item,
