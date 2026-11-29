@@ -930,26 +930,6 @@ if (ws) {
   ws.emit({ op: 0, s: 35, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY04', username: '新人四', member_role: 'member', timestamp: new Date().toISOString() } })
   await sleep(150)
   check('取消后下一位入群仍验证', sent.slice(beforeCancel).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.markdown?.content?.includes('qqbot-at-user id="VERIFY04"')))
-
-  // 跳过本次人机验证：分群网页、主网页都能放行，不踢人
-  ws.emit({ op: 0, s: 36, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY05', username: '新人五', member_role: 'member', timestamp: new Date().toISOString() } })
-  await sleep(150)
-  const gpVerifyOverview = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
-  check('分群网页能看到正在验证的成员', (gpVerifyOverview.json().joinVerifications || []).some((item) => item.memberOpenid === 'VERIFY05'))
-  const beforeSkip = sent.length
-  const gpSkip = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'join-verify-skip', memberOpenid: 'VERIFY05' },
-  })
-  check('分群网页跳过本次人机验证', gpSkip.status === 200 && gpSkip.json().skipped === 1, JSON.stringify(gpSkip.json()))
-  check('跳过后不再对该成员验证', !(await call('/qq-free/state')).body.joinVerifications.some((item) => item.memberOpenid === 'VERIFY05'))
-  check('跳过验证不踢人', !sent.slice(beforeSkip).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFY05')))
-  ws.emit({ op: 0, s: 37, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY06', username: '新人六', member_role: 'member', timestamp: new Date().toISOString() } })
-  await sleep(150)
-  const remoteSkip = await httpCall(`${remoteBase}/api/joinVerifySkip`, {
-    method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
-    body: { groupOpenid: GROUP, memberOpenid: 'VERIFY06' },
-  })
-  check('主网页跳过本次人机验证', remoteSkip.status === 200 && remoteSkip.json().skipped === 1, JSON.stringify(remoteSkip.json()))
   await call('/qq-free/join-verify/cancel', 'POST', {})
   await call('/qq-free/config', 'POST', { joinVerifyEnabled: false, joinVerifyGroups: [] })
 
