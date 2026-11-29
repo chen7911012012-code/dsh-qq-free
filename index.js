@@ -1955,6 +1955,42 @@ export async function apply(ctx, config) {
     return members
   }
 
+  async function syncGroupMembers(groupOpenid) {
+    const list = await listGroupMembers(groupOpenid)
+    const openids = new Set()
+    const fresh = []
+    for (const member of list) {
+      const openid = String(member.member_openid ?? '')
+      if (openid.length === 0 || openids.has(openid)) continue
+      openids.add(openid)
+      fresh.push({
+        groupOpenid,
+        openid,
+        name: String(member.username ?? member.member_nickname ?? '').trim() || `成员${openid.slice(-6)}`,
+        role: String(member.member_role ?? 'member'),
+        at: new Date().toISOString(),
+      })
+    }
+    if (fresh.length === 0) throw new Error('群成员列表接口没有返回成员，已保持原列表')
+    // 用真实成员列表替换本地记录：已退群的人会从 @ 列表和成员目录里一起消失
+    state.members = state.members.filter((item) => item.groupOpenid !== groupOpenid).concat(fresh).slice(-300)
+    for (const key of Object.keys(state.memberActivity)) {
+      const [groupId, memberOpenid] = key.split(':')
+      if (groupId === groupOpenid && !openids.has(memberOpenid)) delete state.memberActivity[key]
+    }
+    persistState()
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: groupOpenid,
+      name: '成员同步',
+      text: `从 QQ 同步群成员 ${fresh.length} 人（已清理退群成员）`,
+      ok: true,
+      kind: 'members-sync',
+    })
+    return fresh.length
+  }
+
   function localMemberRoster(groupOpenid) {
     const roster = new Map()
     for (const member of state.members) {
@@ -3131,6 +3167,10 @@ export async function apply(ctx, config) {
       const memberOpenid = String(body.memberOpenid ?? '').trim()
       return { skipped: skipJoinVerification(groupOpenid, memberOpenid) }
     },
+    membersSync(body) {
+      const groupOpenid = assertGroupOpenid(body.groupOpenid)
+      return { synced: await syncGroupMembers(groupOpenid) }
+    },
     groupWelcome(body) {
       const action = String(body.action ?? 'save')
       if (action === 'save') {
@@ -3498,6 +3538,9 @@ export async function apply(ctx, config) {
     if (action === 'join-verify-skip') {
       const memberOpenid = String(body.memberOpenid ?? '').trim()
       return { skipped: skipJoinVerification(groupOpenid, memberOpenid) }
+    }
+    if (action === 'members-sync') {
+      return { synced: await syncGroupMembers(groupOpenid) }
     }
     if (action === 'join-verify-save') {
       return requestOrApplyToggle(groupOpenid, 'joinVerify', body.enabled === true)
