@@ -1914,7 +1914,23 @@ window.__ModuleLoader__.load({
                           onClick: () => void decideGroupRequest(entry, false),
                         }, '拒绝')))
                   }))
-                : h('p', { className: 'qqf-empty' }, '没有待处理的申请。')),
+                : h('p', { className: 'qqf-empty' }, '没有待处理的申请。'),
+              data.groupRequestHistory && data.groupRequestHistory.length > 0
+                ? h('div', { style: { marginTop: '12px' } },
+                  h('p', { className: 'qqf-hint' }, '最近申请记录：哪个群、什么时候提交了什么权限申请，以及处理结果。'),
+                  h('ul', { className: 'qqf-targets' },
+                    data.groupRequestHistory.slice(0, 12).map((entry) => {
+                      const statusText = entry.action === 'approved'
+                        ? '已同意'
+                        : entry.action === 'rejected' ? '已拒绝' : '待处理'
+                      return h('li', { key: entry.id, className: 'qqf-target' },
+                        h('div', { className: 'qqf-target-main' },
+                          h('span', { className: 'qqf-target-name' },
+                            `${entry.groupName || '未知群'} · ${entry.label || entry.kind} · ${statusText}`),
+                          h('span', { className: 'qqf-hint' },
+                            new Date(entry.at).toLocaleString('zh-CN', { hour12: false }))))
+                    })))
+                : null),
 
             h(Card, {
               title: 'GitHub 更新',
