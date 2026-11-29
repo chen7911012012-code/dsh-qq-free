@@ -1269,6 +1269,24 @@ const gpWelcomeOn = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIC
 check('分群网页打开本群欢迎需要申请', Boolean(gpWelcomeOn.json().request) && gpWelcomeOn.json().request.kind === 'welcome')
 const welcomeApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpWelcomeOn.json().request.id })
 check('同意后本群欢迎打开', welcomeApprove.status === 200 && welcomeApprove.body.state.welcome.perGroup[GROUP]?.enabled === true)
+// 申请记录：什么群、什么时候、申请了什么权限、处理结果
+const requestHistory = (await call('/qq-free/state')).body.groupRequestHistory || []
+const welcomeHistory = requestHistory.filter((entry) => entry.groupOpenid === GROUP && entry.kind === 'welcome')
+check('分群网页申请会留下记录：群 / 时间 / 权限',
+  welcomeHistory.some((entry) => entry.action === 'requested'
+    && entry.groupOpenid === GROUP
+    && entry.kind === 'welcome'
+    && /欢迎/.test(String(entry.label || ''))
+    && !Number.isNaN(Date.parse(String(entry.at || '')))),
+  JSON.stringify(welcomeHistory))
+check('审批后记录里写明处理结果', welcomeHistory.some((entry) => entry.action === 'approved'), JSON.stringify(welcomeHistory))
+const gpHistoryOverview = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
+check('分群网页能看到本群申请记录',
+  (gpHistoryOverview.json().requestHistory || []).some((entry) => entry.kind === 'welcome' && entry.action === 'approved'),
+  JSON.stringify((gpHistoryOverview.json().requestHistory || []).slice(0, 3)))
+const remoteHistoryState = await httpCall(`${remoteBase}/api/state`, { headers: { authorization: 'Bearer test12' } })
+check('主网页能读到申请记录', Array.isArray(remoteHistoryState.json().groupRequestHistory)
+  && remoteHistoryState.json().groupRequestHistory.length > 0, JSON.stringify((remoteHistoryState.json().groupRequestHistory || []).slice(0, 2)))
 
 // 入群问答自动通过：分群网页打开要申请，关闭立即生效；主网页可直接保存
 const gpJaReq = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
