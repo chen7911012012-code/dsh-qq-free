@@ -597,7 +597,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
           var status = evt.action === 'approved' ? '已同意' : evt.action === 'rejected' ? '已拒绝' : '待处理'
           q.textContent = (evt.groupName || '未知群') + ' · ' + (evt.label || evt.kind) + ' · ' + status
           var meta = document.createElement('div'); meta.className = 'muted'
-          meta.textContent = new Date(evt.at).toLocaleString('zh-CN', { hour12: false })
+          meta.textContent = new Date(evt.at).toLocaleString('zh-CN', { hour12: false }) + (evt.detail ? ' · ' + evt.detail : '')
           main.appendChild(q); main.appendChild(meta); div.appendChild(main); historyList.appendChild(div)
         })
       }
