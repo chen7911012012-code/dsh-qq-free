@@ -1277,6 +1277,7 @@ check('分群网页申请会留下记录：群 / 时间 / 权限',
     && entry.groupOpenid === GROUP
     && entry.kind === 'welcome'
     && /欢迎/.test(String(entry.label || ''))
+    && /文案/.test(String(entry.detail || ''))
     && !Number.isNaN(Date.parse(String(entry.at || '')))),
   JSON.stringify(welcomeHistory))
 check('审批后记录里写明处理结果', welcomeHistory.some((entry) => entry.action === 'approved'), JSON.stringify(welcomeHistory))
