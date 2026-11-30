@@ -378,6 +378,14 @@ function render() {
   $('welcomeOn').checked = allBlocked ? false : data.welcome?.enabled === true;
   $('welcomeText').value = data.welcome?.text || '';
   $('verifyOn').checked = allBlocked ? false : data.joinVerify?.enabled === true;
+  const verifyFailHint = $('verifyFailHint');
+  if (verifyFailHint) {
+    const failAction = data.joinVerify?.failAction === 'mute' ? 'mute' : 'kick';
+    const muteMinutes = Number(data.joinVerify?.muteMinutes) || 60;
+    verifyFailHint.textContent = failAction === 'mute'
+      ? '验证失败处理：禁言 ' + muteMinutes + ' 分钟（由管理员在 DSH 面板设置）'
+      : '验证失败处理：踢出本群（由管理员在 DSH 面板设置）';
+  }
   // 入群问答自动通过（本群）
   const joinAnswer = data.joinAnswer || {};
   $('joinAnswerOn').checked = allBlocked ? false : joinAnswer.enabled === true;
