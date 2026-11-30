@@ -408,6 +408,11 @@ if (ws) {
   await sleep(120)
   const namedAfterMention = (await call('/qq-free/state')).body.members.find((member) => member.openid === 'BLANKNAME000123')
   check('被 @ 到时用 mention 里的昵称补全名字', namedAfterMention?.name === '被补全的名字', JSON.stringify(namedAfterMention))
+  // 后续事件没带昵称时，不能把已经知道的名字覆盖成空
+  ws.emit({ op: 0, s: 45, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-NAME3', content: '随便说一句', group_openid: GROUP, mentions: [], author: { member_openid: 'BLANKNAME000123', member_nickname: '', member_role: 'member' } } })
+  await sleep(120)
+  const keptName = (await call('/qq-free/state')).body.members.find((member) => member.openid === 'BLANKNAME000123')
+  check('没带昵称的事件不会清掉已知名字', keptName?.name === '被补全的名字', JSON.stringify(keptName))
   // 成员进/退群日志用名字，不用 32 位 openid
   ws.emit({ op: 0, s: 43, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'LOGNAME0000000001', username: '日志新人', member_role: 'member', timestamp: new Date().toISOString() } })
   await sleep(150)
@@ -997,6 +1002,16 @@ if (ws) {
   const muteNoKick = !sent.slice(beforeMutePunish).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFYMUTE1'))
   check('验证失败按设置禁言自定义时长', Boolean(verifyMuteCall) && verifyMuteCall.body.members?.[0]?.op === 'add' && Boolean(muteReply) && muteNoKick,
     JSON.stringify({ muteCall: verifyMuteCall?.body, reply: muteReply?.body?.content }))
+  // 主网页也能改验证失败处理（直接生效）
+  const remoteJvSave = await httpCall(`${remoteBase}/api/joinVerifySettings`, {
+    method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+    body: { failAction: 'mute', muteMinutes: 45 },
+  })
+  check('主网页可保存验证失败处理', remoteJvSave.status === 200
+    && remoteJvSave.json().joinVerify?.failAction === 'mute'
+    && remoteJvSave.json().joinVerify?.muteMinutes === 45, JSON.stringify(remoteJvSave.json()))
+  const remotePageHtml2 = (await httpCall(`${remoteBase}/`)).text
+  check('主网页有验证失败处理控件', remotePageHtml2.includes('id="jvFailAction"') && remotePageHtml2.includes('id="jvFailSave"'))
   await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
 
   const beforeCancel = sent.length
