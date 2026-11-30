@@ -959,6 +959,30 @@ if (ws) {
   const wrongKickIndex = sent.findIndex((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFY02'))
   check('验证失败两次后撤回并踢出', badRecall && wrongReplyIndex >= 0 && wrongKickIndex > wrongReplyIndex && sent[wrongReplyIndex]?.body?.content?.includes('验证失败 2 次'))
 
+  // 验证失败处理可选：禁言自定义时长（默认踢出）
+  result = await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'mute', joinVerifyMuteMinutes: 30 })
+  check('保存验证失败处理为禁言', result.status === 200
+    && result.body.state.joinVerify.failAction === 'mute'
+    && result.body.state.joinVerify.muteMinutes === 30)
+  const beforeMutePunish = sent.length
+  ws.emit({ op: 0, s: 36, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYMUTE1', username: '禁言测试', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(200)
+  const muteCode = readVerifyCode('VERIFYMUTE1')
+  const muteWrong = muteCode === '000000' ? '111111' : '000000'
+  ws.emit({ op: 0, s: 37, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MUTE-1', content: '随便说说', group_openid: GROUP, mentions: [], author: { member_openid: 'VERIFYMUTE1', member_role: 'member' } } })
+  await sleep(150)
+  ws.emit({ op: 0, s: 38, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MUTE-2', content: `<@BOT> ${muteWrong}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFYMUTE1', member_role: 'member' } } })
+  await sleep(250)
+  const muteCall = sent.slice(beforeMutePunish).find((item) => item.method === 'POST'
+    && item.target.endsWith(`/v2/groups/${GROUP}/restrict_chat_setting`)
+    && JSON.stringify(item.body).includes('VERIFYMUTE1'))
+  const muteReply = sent.slice(beforeMutePunish).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)
+    && String(item.body?.content ?? '').includes('禁言 30 分钟'))
+  const muteNoKick = !sent.slice(beforeMutePunish).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFYMUTE1'))
+  check('验证失败按设置禁言自定义时长', Boolean(muteCall) && muteCall.body.members?.[0]?.op === 'add' && Boolean(muteReply) && muteNoKick,
+    JSON.stringify({ muteCall: muteCall?.body, reply: muteReply?.body?.content }))
+  await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
+
   const beforeCancel = sent.length
   ws.emit({ op: 0, s: 34, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY03', username: '新人三', member_role: 'member', timestamp: new Date().toISOString() } })
   await sleep(150)
