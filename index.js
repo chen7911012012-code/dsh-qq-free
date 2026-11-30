@@ -3415,7 +3415,7 @@ export async function apply(ctx, config) {
         candidates += 1
         const realName = String(member.card ?? '').trim() || String(member.nickname ?? '').trim()
         if (realName.length === 0 || String(record.name ?? '').trim().length > 0) continue
-        record.name = memberDisplayName(realName, record.openid)
+        record.name = realName.slice(0, 80)
         updated += 1
       }
       persistState()
