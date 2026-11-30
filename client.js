@@ -444,6 +444,9 @@ window.__ModuleLoader__.load({
             time: data.inactiveCleanup.time || '03:00',
             days: data.inactiveCleanup.days || 30,
             maxLevel: data.inactiveCleanup.maxLevel ?? 1,
+            mode: data.inactiveCleanup.mode || 'daily',
+            everyDays: data.inactiveCleanup.everyDays || 7,
+            monthDay: data.inactiveCleanup.monthDay || 1,
           })
         }
         if (fortuneForm === null && data.fortune) {
@@ -1071,6 +1074,9 @@ window.__ModuleLoader__.load({
           inactiveCleanupTime: cleanupForm.time,
           inactiveCleanupDays: Number(cleanupForm.days) || 30,
           inactiveCleanupMaxLevel: Number(cleanupForm.maxLevel) || 1,
+          inactiveCleanupMode: ['every', 'monthly'].includes(cleanupForm.mode) ? cleanupForm.mode : 'daily',
+          inactiveCleanupEveryDays: Number(cleanupForm.everyDays) || 7,
+          inactiveCleanupMonthDay: Number(cleanupForm.monthDay) || 1,
         }))
         if (result !== null) flash('ok', '沉默成员清理设置已保存。')
       }
@@ -2620,6 +2626,29 @@ window.__ModuleLoader__.load({
                     className: 'qqf-input', type: 'number', min: 0, max: 100, value: cleanupForm?.maxLevel ?? 1,
                     onChange: (event) => setCleanupForm({ ...cleanupForm, maxLevel: event.target.value }),
                   }))),
+              h('div', { className: 'qqf-row' },
+                h('label', { className: 'qqf-field' }, h('span', null, '清理频率'),
+                  h('select', {
+                    className: 'qqf-select', value: cleanupForm?.mode ?? 'daily',
+                    onChange: (event) => setCleanupForm({ ...cleanupForm, mode: event.target.value }),
+                  },
+                    h('option', { value: 'daily' }, '每天'),
+                    h('option', { value: 'every' }, '每隔几天'),
+                    h('option', { value: 'monthly' }, '每月固定日期'))),
+                (cleanupForm?.mode ?? 'daily') === 'every'
+                  ? h('label', { className: 'qqf-field' }, h('span', null, '隔几天清理一次'),
+                    h('input', {
+                      className: 'qqf-input', type: 'number', min: 1, max: 365, value: cleanupForm?.everyDays ?? 7,
+                      onChange: (event) => setCleanupForm({ ...cleanupForm, everyDays: event.target.value }),
+                    }))
+                  : null,
+                (cleanupForm?.mode ?? 'daily') === 'monthly'
+                  ? h('label', { className: 'qqf-field' }, h('span', null, '每月几号清理'),
+                    h('input', {
+                      className: 'qqf-input', type: 'number', min: 1, max: 31, value: cleanupForm?.monthDay ?? 1,
+                      onChange: (event) => setCleanupForm({ ...cleanupForm, monthDay: event.target.value }),
+                    }))
+                  : null),
               h('div', { className: 'qqf-row' },
                 h('button', { className: 'qqf-btn', disabled: busy !== '', onClick: () => void saveCleanup() },
                   busy === 'cleanup' ? '保存中…' : '保存清理设置'),
