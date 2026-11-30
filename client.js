@@ -1873,7 +1873,7 @@ window.__ModuleLoader__.load({
                 : h('ul', { className: 'qqf-qa-list' },
                   pendingJoins.map((entry) => h('li', { key: `${entry.join_request_id}-${entry.member_openid}`, className: 'qqf-qa-item' },
                     h('div', { className: 'qqf-qa-main' },
-                      h('div', { className: 'qqf-qa-q' }, entry.username || entry.member_openid),
+                      h('div', { className: 'qqf-qa-q' }, memberLabel(entry.username, entry.member_openid)),
                       h('div', { className: 'qqf-mono' },
                         `成员 openid：${entry.member_openid}`),
                       h('div', { className: 'qqf-mono' },
