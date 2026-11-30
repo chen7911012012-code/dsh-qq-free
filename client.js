@@ -288,6 +288,8 @@ window.__ModuleLoader__.load({
       const [wgForms, setWgForms] = useState(null)
       // 每个群的入群问答自动通过
       const [jaForms, setJaForms] = useState(null)
+      // 每个群的「按 QQ 等级自动同意」
+      const [jlForms, setJlForms] = useState(null)
       const [ownerId, setOwnerId] = useState(null)
       const [gmGroup, setGmGroup] = useState('')
       const [gmMember, setGmMember] = useState('')
@@ -514,6 +516,17 @@ window.__ModuleLoader__.load({
             }
           }
           setJaForms(rows)
+        }
+        if (jlForms === null && data.joinLevelRules) {
+          const rows = {}
+          for (const target of (data.targets || []).filter((item) => item.scope === 'group')) {
+            const rule = data.joinLevelRules[target.openid]
+            rows[target.openid] = {
+              enabled: rule?.enabled === true,
+              minLevel: Number(rule?.minLevel) || 30,
+            }
+          }
+          setJlForms(rows)
         }
         if (adminGroup === '') {
           const firstGroup = (data.targets || []).find((target) => target.scope === 'group')
@@ -1231,6 +1244,17 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', `已保存「${target.name}」的入群问答。`)
       }
 
+      async function saveJoinLevel(target) {
+        const row = jlForms?.[target.openid] ?? { enabled: false, minLevel: 30 }
+        const result = await run(`join-level-${target.openid}`, () => request('/qq-free/join-level', {
+          action: 'save',
+          groupOpenid: target.openid,
+          enabled: row.enabled === true,
+          minLevel: Number(row.minLevel) || 30,
+        }))
+        if (result !== null) flash('ok', `已保存「${target.name}」的等级自动同意设置。`)
+      }
+
       async function saveGroupWelcome(target) {
         const row = wgForms?.[target.openid] ?? { enabled: false, text: '' }
         const result = await run(`group-welcome-${target.openid}`, () => request('/qq-free/welcome-group', {
@@ -1925,6 +1949,35 @@ window.__ModuleLoader__.load({
                   })),
 
               h('div', { className: 'qqf-split' }),
+              h('p', { className: 'qqf-hint' }, '按 QQ 资料卡等级自动同意（每群独立）：申请人 QQ 等级 ≥ 设置值才自动同意；如果本群同时开了入群问答自动通过，还要求答案正确。QQ 等级由 NapCat 同步。'),
+              groupTargets.length === 0
+                ? h('p', { className: 'qqf-empty' }, '还没有群目标。')
+                : h('ul', { className: 'qqf-targets' },
+                  groupTargets.map((target) => {
+                    const row = jlForms?.[target.openid] ?? { enabled: false, minLevel: 30 }
+                    return h('li', { key: target.id, className: 'qqf-target' },
+                      h('div', { className: 'qqf-target-main' },
+                        h('span', { className: 'qqf-target-name' }, target.name),
+                        h('label', { className: 'qqf-row' },
+                          h('input', {
+                            type: 'checkbox', checked: row.enabled === true,
+                            onChange: (event) => setJlForms({ ...jlForms, [target.openid]: { ...row, enabled: event.target.checked } }),
+                          }),
+                          h('span', null, '启用本群等级自动同意')),
+                        h('label', { className: 'qqf-row' },
+                          h('span', null, 'QQ 等级 ≥'),
+                          h('input', {
+                            className: 'qqf-input', type: 'number', min: 1, max: 300, value: row.minLevel ?? 30,
+                            onChange: (event) => setJlForms({ ...jlForms, [target.openid]: { ...row, minLevel: Number(event.target.value) || 30 } }),
+                          }))),
+                      h('div', { className: 'qqf-row' },
+                        h('button', {
+                          className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                          onClick: () => void saveJoinLevel(target),
+                        }, busy === `join-level-${target.openid}` ? '保存中…' : '保存本群')))
+                  })),
+
+              h('div', { className: 'qqf-split' }),
               h('div', { className: 'qqf-row' },
                 h('select', {
                   className: 'qqf-select qqf-grow', value: adminGroup, 'aria-label': '管理群',
@@ -2027,6 +2080,7 @@ window.__ModuleLoader__.load({
                       welcome: '打开入群欢迎',
                       manager: '添加代管',
                       joinAnswer: '打开入群问答自动通过',
+        joinLevel: '按 QQ 等级自动同意入群',
                       joinVerifyFail: '修改入群验证失败处理',
                     }[entry.kind] || '未知申请'
                     const groupTarget = (data.targets || []).find((target) => target.openid === entry.groupOpenid)
