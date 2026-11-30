@@ -95,6 +95,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <div class="row">
           <input id="mentionSearch" placeholder="搜索成员名字…">
           <button class="ghost sm" id="memberSync">同步群成员</button>
+          <button class="ghost sm" id="memberClear">清空成员记录</button>
         </div>
         <p class="muted" id="memberSource"></p>
         <textarea id="text" placeholder="想让它说什么？"></textarea>
@@ -942,8 +943,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   function syncMembers() {
     var targets = $('target')
     var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
-    if (!selected || selected.scope !== 'group') { notice($('sendNotice'), '先在会话目标里选一个群聊', 'err'); return }
-    $('memberSync').disabled = true
+    if (!selected || selected.scope !== 'group') { notice($('sendNotice'), '先在会话目标里选一个群聊', 'err'); return }    $('memberSync').disabled = true
     post('/api/membersSync', { groupOpenid: selected.openid })
       .then(function (result) {
         notice($('sendNotice'), '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
