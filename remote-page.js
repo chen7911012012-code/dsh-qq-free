@@ -1218,7 +1218,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   $('sendBtn').onclick = sendText
   $('genBtn').onclick = generate
   $('mediaBtn').onclick = sendMedia
-  $('target').onchange = render
+  $('target').onchange = function () { memberRoster = []; renderMemberRoster(); render() }
   $('mentionSearch').oninput = renderMentionOptions
   $('mention').onfocus = loadMentionMembers
   $('mention').onmousedown = loadMentionMembers
