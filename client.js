@@ -365,7 +365,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
           flash('ok', result?.viaNapcat
-            ? `已同步全部 ${Number(result?.groupsSynced) || 0} 个群：NapCat 共 ${Number(result?.totalNapcatMembers) || 0} 人，本群 ${Number(result?.napcatMembers) || 0} 人，本次补全 ${Number(result?.synced) || 0} 项${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}。`
+            ? `已同步全部 ${Number(result?.groupsSynced) || 0} 个群：NapCat 共 ${Number(result?.totalNapcatMembers) || 0} 人，本群 ${Number(result?.napcatMembers) || 0} 人，本次补全 ${Number(result?.synced) || 0} 项；QQ等级正在后台补全，稍后刷新名单可见。${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}`
             : `已同步群成员：${Number(result?.synced) || 0} 人。`)
           mentionLoadedGroup.current = ''
           setMentionMembers([])
@@ -2625,6 +2625,8 @@ window.__ModuleLoader__.load({
               h('p', { className: 'qqf-hint' },
                 `状态：${data.napcat?.connected === true ? '已连接' : (data.napcat?.running === true ? '连接中/未连接' : '未启用')}`
                 + (data.napcat?.loginNickname ? ` · 登录：${data.napcat.loginNickname}` : '')
+                + (data.napcat?.levelSync?.running === true ? ` · QQ等级补全中 ${data.napcat.levelSync.done}/${data.napcat.levelSync.total}` : '')
+                + (data.napcat?.levelsCached ? ` · 已缓存 ${data.napcat.levelsCached} 个 QQ 等级` : '')
                 + (data.napcat?.lastError ? ` · ${data.napcat.lastError}` : '')),
               h('div', { className: 'qqf-row' },
                 h('select', {
