@@ -3741,7 +3741,7 @@ export async function apply(ctx, config) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       // auto：主网页打开/切换群时自动尝试，服务端节流；没有权限时返回说明而不是报错弹窗。
       if (body.auto === true) return maybeSyncGroupMembers(groupOpenid)
-      return { synced: await syncGroupMembers(groupOpenid) }
+      return syncMembersSmart(groupOpenid)
     },
     groupWelcome(body) {
       const action = String(body.action ?? 'save')
@@ -4126,7 +4126,7 @@ export async function apply(ctx, config) {
       return { skipped: skipJoinVerification(groupOpenid, memberOpenid) }
     }
     if (action === 'members-sync') {
-      return { synced: await syncGroupMembers(groupOpenid) }
+      return syncMembersSmart(groupOpenid)
     }
     if (action === 'members-list') {
       return { members: groupMemberList(groupOpenid) }
@@ -5101,8 +5101,8 @@ export async function apply(ctx, config) {
           sendJson(res, 200, { ok: true, ...result, state: snapshot() })
           return
         }
-        const synced = await syncGroupMembers(groupOpenid)
-        sendJson(res, 200, { ok: true, synced, state: snapshot() })
+        const result = await syncMembersSmart(groupOpenid)
+        sendJson(res, 200, { ok: true, ...result, state: snapshot() })
       }),
     }))
 
