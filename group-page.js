@@ -69,7 +69,7 @@ section{display:none}section.on{display:block}
       <input id="memberSearch" placeholder="搜索成员名字…">
       <select id="mention"><option value="">不 @ 成员</option></select>
       <div class="row" style="margin-top:8px"><button class="ghost sm" id="memberRefresh">同步群成员（清理已退群）</button></div>
-      <p class="muted" id="mentionHint">打开本页时会自动从 QQ 同步一次真实成员，已退群的人会从列表里清理掉；没有「获取群成员列表」接口权限时，列表来自发言与入群记录，可按「移除记录」手动清理。</p>
+      <p class="muted" id="mentionHint">成员名单由发言、入群、退群事件自动更新；有「获取群成员列表」接口权限时可点「同步群成员」从 QQ 拉取真实名单。</p>
       <textarea id="sayText" placeholder="要发送到本群的内容…"></textarea>
       <div class="row" style="margin-top:8px"><button id="sayBtn">发送</button></div>
     </div>
@@ -94,7 +94,7 @@ section{display:none}section.on{display:block}
   <section id="tab-members">
     <div class="card"><h2>已知成员</h2><p class="muted" id="memberSource"></p><ul class="list" id="memberList"></ul><p class="muted" id="memberEmpty">还没有成员记录</p>
       <div class="row" style="margin-top:8px"><button class="ghost sm" id="memberClear">清空本群成员记录（不踢人）</button></div>
-      <p class="muted">「获取群成员列表」接口有权限时会自动同步真实成员；没权限时记录来自发言/入群事件，已退群的人可能残留，可点每行的「移除记录」或上面的「清空」。</p>
+      <p class="muted">成员名单由发言、入群、退群事件自动更新；没有「获取群成员列表」权限时记录可能包含已退群的人，可点每行的「移除记录」或上面的「清空」。</p>
     </div>
   </section>
   <section id="tab-settings">
@@ -297,18 +297,18 @@ function render() {
     ['say','发言',p.say],['joinApprove','审批',p.joinApprove],['memberManage','成员',p.memberManage],['settings','设置',p.settings],
   ].map(([key,label,on]) => '<span class="badge ' + (on ? '' : 'off') + '">' + label + (on ? ' 可用' : ' 无权限') + '</span>').join('');
   const joins = data.pendingJoins || [];
-  $('joinList').innerHTML = joins.map((item) => '<li class="item"><div><div>' + esc(item.username || item.memberOpenid) + '</div><div class="muted">' + esc(item.memberOpenid) + '</div></div><div class="row"><button class="sm" data-join="approve" data-id="' + esc(item.memberOpenid) + '">同意</button><button class="sm danger" data-join="decline" data-id="' + esc(item.memberOpenid) + '">拒绝</button></div></li>').join('');
+  $('joinList').innerHTML = joins.map((item) => '<li class="item"><div><div>' + esc(memberLabel(item.username, item.memberOpenid)) + '</div><div class="muted">' + esc(item.memberOpenid) + '</div></div><div class="row"><button class="sm" data-join="approve" data-id="' + esc(item.memberOpenid) + '">同意</button><button class="sm danger" data-join="decline" data-id="' + esc(item.memberOpenid) + '">拒绝</button></div></li>').join('');
   $('joinEmpty').style.display = joins.length ? 'none' : 'block';
   const members = data.members || [];
   $('memberList').innerHTML = members.map((item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>').join('');
   $('memberEmpty').style.display = members.length ? 'none' : 'block';
-  // 成员列表可信度：有「获取群成员列表」权限时打开页面会自动同步；没有权限时如实说明来源
+  // 成员列表可信度：成员名单靠发言/入群/退群事件同步；同步接口需要白名单权限
   const memberSync = data.memberSync || null;
   const memberSyncHint = memberSync && memberSync.denied
-    ? '本机器人应用没有「获取群成员列表」接口权限（11253），下面是本地记录（发言/入群/同步）。已退群的人可点「移除记录」清掉；申请到接口权限后本页打开即自动同步真实成员。'
+    ? '本机器人应用没有「获取群成员列表」接口权限（11253），下面是本地记录（发言/入群/退群事件）。已退群的人可点「移除记录」清掉。'
     : memberSync && memberSync.at
       ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
-      : '成员列表来自发言与入群记录，可能包含已退群的人；点「同步群成员」可尝试从 QQ 拉取真实成员。';
+      : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试从 QQ 拉取真实成员。';
   $('memberSource').textContent = memberSyncHint;
   // 违禁词处罚次数：本页只展示，修改入口只在 DSH 面板 / 主网页
   const policy = data.moderationPolicy || {};
