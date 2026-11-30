@@ -1513,6 +1513,33 @@ export async function apply(ctx, config) {
     return { list: state.joinAnswers }
   }
 
+  /** 按 QQ 资料卡等级的入群规则：达到阈值（≥ minLevel）才自动同意。 */
+  function getJoinLevelRule(groupOpenid) {
+    const rule = state.joinLevelRules[groupOpenid]
+    if (!rule || rule.enabled !== true) return null
+    return { enabled: true, minLevel: Math.max(1, Math.min(300, Number(rule.minLevel) || 30)) }
+  }
+
+  function saveJoinLevelRule({ groupOpenid, enabled, minLevel }) {
+    const openid = assertGroupOpenid(groupOpenid)
+    const rule = {
+      enabled: enabled === true,
+      minLevel: Math.max(1, Math.min(300, Math.round(Number(minLevel) || 30))),
+      updatedAt: new Date().toISOString(),
+    }
+    state.joinLevelRules[openid] = rule
+    persistState()
+    return rule
+  }
+
+  function handleJoinLevel(body) {
+    const action = String(body.action ?? 'save')
+    if (action === 'save') {
+      return { joinLevel: saveJoinLevelRule({ groupOpenid: body.groupOpenid, enabled: body.enabled, minLevel: body.minLevel }) }
+    }
+    return { list: state.joinLevelRules }
+  }
+
   function joinAnswersMatch(rule, entry) {    const expected = normalizeAnswer(rule.answer)
     if (expected.length === 0) return false
     const candidates = [entry.verifyMessage]
@@ -1586,9 +1613,20 @@ export async function apply(ctx, config) {
       receivedAt: new Date().toISOString(),
     }
     if (entry.groupOpenid.length === 0 || entry.memberOpenid.length === 0) return
-    // 配置了入群问答的群：申请人答案一致就直接同意
-    const rule = getJoinAnswerRule(entry.groupOpenid)
-    if (rule && joinAnswersMatch(rule, entry)) {
+    // 先补 QQ号/资料卡等级：等级门槛和入群问答都要用到
+    await enrichJoinRequest(entry).catch(() => {})
+    const levelRule = getJoinLevelRule(entry.groupOpenid)
+    const answerRule = getJoinAnswerRule(entry.groupOpenid)
+    const answerOk = answerRule !== null && joinAnswersMatch(answerRule, entry)
+    const levelOk = levelRule !== null
+      && Number.isFinite(Number(entry.qqLevel)) && Number(entry.qqLevel) > 0
+      && Number(entry.qqLevel) >= levelRule.minLevel
+    // 开了等级门槛：必须先达到等级；如果同时开了问答自动通过，还要答案正确。
+    // 没开等级门槛：保持原来的「答案正确就直接同意」。
+    const autoApprove = levelRule !== null
+      ? (levelOk && (answerRule === null || answerOk))
+      : answerOk
+    if (autoApprove) {
       try {
         await autoApproveJoinRequest(entry)
         return
@@ -1596,7 +1634,6 @@ export async function apply(ctx, config) {
         logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    await enrichJoinRequest(entry).catch(() => {})
     queueJoinRequest(entry)
   }
 
@@ -5305,6 +5342,7 @@ export async function apply(ctx, config) {
         .slice(0, 100),
       joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true })),
       joinAnswers: state.joinAnswers,
+      joinLevelRules: state.joinLevelRules,
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true,
         groups: Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [],
