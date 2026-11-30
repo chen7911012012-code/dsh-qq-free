@@ -2985,33 +2985,6 @@ export async function apply(ctx, config) {
     let metaQq = String(meta?.qq ?? record?.qq ?? '').trim()
     let metaLevel = meta?.level ?? record?.level
     let metaQqLevel = meta?.qqLevel ?? record?.qqLevel
-    // NapCat 成员匹配不到时，用 NapCat 群消息事件按「同群 + 相同内容 + 时间接近」反查 QQ 号
-    if (metaQq.length === 0 && String(data.content ?? '').length > 0) {
-      const resolved = await napcatQqFromMessage(groupOpenid, data.content, data.timestamp ?? data.time ?? '').catch(() => '')
-      if (resolved.length > 0) {
-        metaQq = resolved
-        try {
-          const groups = await napcatClient.listGroups()
-          const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-          const groupId = groupTarget ? napcatGroupIdFor(groupTarget, groups) : ''
-          if (groupId.length > 0) {
-            const detail = await napcatClient.getMemberInfo(groupId, resolved)
-            const level = Number(detail?.level)
-            const qqLevel = Number(detail?.qq_level)
-            if (Number.isFinite(level)) metaLevel = level
-            if (Number.isFinite(qqLevel) && qqLevel > 0) metaQqLevel = qqLevel
-          }
-        } catch {
-          // 详情失败就只显示 QQ 号
-        }
-        if (record) {
-          record.qq = resolved
-          if (Number.isFinite(Number(metaLevel))) record.level = Number(metaLevel)
-          if (Number.isFinite(Number(metaQqLevel)) && Number(metaQqLevel) > 0) record.qqLevel = Number(metaQqLevel)
-          persistState()
-        }
-      }
-    }
     const qq = metaQq
     const levelValue = Number(metaLevel)
     const qqLevelValue = Number(metaQqLevel)
@@ -3417,7 +3390,10 @@ export async function apply(ctx, config) {
     onMemberRemove: (data) => handleMemberRemove(data),
     onJoinRequest: (data) => recordJoinRequest(data),
     onGroupCommand: (data) => handleGroupCommand(data),
-    onMemberSeen: (data) => rememberMember(data),
+    onMemberSeen: (data) => {
+      rememberMember(data)
+      if (String(data.content ?? '').length > 0) void bindMemberFromMessage(data).catch(() => {})
+    },
     onGroupModeration: (data) => handleGroupModeration(data),
     onMemberBlocked: (data) => isMemberBlocked(data.groupOpenid, data.memberOpenid),
     onMentionBlocked: (data) => isMentionBlocked(data.groupOpenid, data.mentions),
@@ -3813,6 +3789,45 @@ export async function apply(ctx, config) {
       && (seconds <= 0 || Math.abs(item.time - seconds) <= 15))
     if (candidates.length === 0) return ''
     return String(candidates[candidates.length - 1].userId ?? '')
+  }
+
+  /** 成员发言时自动把 openid 绑到 NapCat 的 QQ 号/等级（只在内存里补，不发消息）。 */
+  async function bindMemberFromMessage(data) {
+    if (napcatClient.status().connected !== true) return
+    if (String(data.content ?? '').trim().length === 0) return
+    const record = state.members.find((item) => item.groupOpenid === data.groupOpenid && item.openid === data.memberOpenid)
+    if (!record || String(record.qq ?? '').length > 0) return
+    const qq = await napcatQqFromMessage(data.groupOpenid, data.content, data.timestamp).catch(() => '')
+    if (!/^\d{5,}$/.test(qq)) return
+    record.qq = qq
+    try {
+      const groups = await napcatGroups()
+      const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === data.groupOpenid)
+      const groupId = groupTarget ? napcatGroupIdFor(groupTarget, groups) : ''
+      if (groupId.length > 0) {
+        const info = await napcatClient.getMemberInfo(groupId, qq)
+        const level = Number(info?.level)
+        const qqLevel = Number(info?.qq_level)
+        if (Number.isFinite(level)) record.level = level
+        if (Number.isFinite(qqLevel) && qqLevel > 0) record.qqLevel = qqLevel
+        if (String(record.name ?? '').trim().length === 0) {
+          const name = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
+          if (name.length > 0) record.name = name.slice(0, 80)
+        }
+      }
+    } catch {
+      // 群成员详情失败时继续尝试资料卡
+    }
+    if (!(Number(record.qqLevel) > 0)) {
+      try {
+        const stranger = await napcatClient.getStrangerInfo(qq)
+        const value = Number(stranger?.qqLevel ?? stranger?.level)
+        if (Number.isFinite(value) && value > 0) record.qqLevel = value
+      } catch {
+        // 忽略
+      }
+    }
+    persistState()
   }
 
   async function napcatMemberMeta(groupOpenid, memberOpenid, hintName = '') {
