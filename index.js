@@ -3791,7 +3791,7 @@ export async function apply(ctx, config) {
     },
     async napcatRoster(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
-      const members = await napcatRosterFor(groupOpenid, { force: true })
+      const members = await napcatRosterFor(groupOpenid, { force: true, levels: true })
       if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
       return { members }
     },
@@ -4245,6 +4245,15 @@ export async function apply(ctx, config) {
     }
     if (action === 'members-sync') {
       return syncMembersSmart(groupOpenid)
+    }
+    if (action === 'napcat-levels') {
+      const members = await napcatRosterFor(groupOpenid, { force: true, levels: true })
+      if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
+      return {
+        ok: true,
+        count: members.length,
+        withLevel: members.filter((member) => member.qqLevel !== null).length,
+      }
     }
     if (action === 'members-list') {
       return { members: groupMemberList(groupOpenid) }
@@ -5255,7 +5264,7 @@ export async function apply(ctx, config) {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
         const groupOpenid = assertGroupOpenid(body.groupOpenid)
-        const members = await napcatRosterFor(groupOpenid, { force: true })
+        const members = await napcatRosterFor(groupOpenid, { force: true, levels: true })
         if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
         sendJson(res, 200, { ok: true, members })
       }),
