@@ -3413,7 +3413,36 @@ export async function apply(ctx, config) {
   // ── NapCat / OneBot 只读成员同步 ────────────────────────────────────────
   // 只读群列表和群成员昵称，用来补全官方 openid 拿不到的昵称；收到的事件一律忽略，
   // 不回复、不转发任何消息。NapCat 必须用电脑版 QQ 扫码登录。
-  const napcatClient = createNapCatClient({ getConfig: () => liveConfig, logger })
+  // NapCat 事件缓存：只记录群消息/入群申请用于「openid → QQ号」补全，绝不回复任何消息
+  const napcatEventCache = { messages: [], requests: [] }
+  function handleNapCatEvent(event) {
+    try {
+      if (event?.post_type === 'message' && event.message_type === 'group') {
+        napcatEventCache.messages.push({
+          groupId: String(event.group_id ?? ''),
+          userId: String(event.user_id ?? ''),
+          nickname: String(event.sender?.card ?? '').trim() || String(event.sender?.nickname ?? event.sender?.nick ?? '').trim(),
+          text: String(event.raw_message ?? '').trim(),
+          time: Number(event.time ?? 0),
+          at: Date.now(),
+        })
+        if (napcatEventCache.messages.length > 500) napcatEventCache.messages.splice(0, napcatEventCache.messages.length - 500)
+      } else if (event?.post_type === 'request' && event.request_type === 'group') {
+        napcatEventCache.requests.push({
+          groupId: String(event.group_id ?? ''),
+          userId: String(event.user_id ?? ''),
+          nickname: String(event.sender?.nickname ?? event.sender?.card ?? '').trim(),
+          comment: String(event.comment ?? ''),
+          at: Date.now(),
+        })
+        if (napcatEventCache.requests.length > 200) napcatEventCache.requests.splice(0, napcatEventCache.requests.length - 200)
+      }
+    } catch {
+      // 忽略格式异常的事件
+    }
+  }
+
+  const napcatClient = createNapCatClient({ getConfig: () => liveConfig, logger, onEvent: handleNapCatEvent })
 
   function applyNapCatState() {
     if (liveConfig.napcatSyncEnabled === true) napcatClient.start()
