@@ -288,6 +288,8 @@ window.__ModuleLoader__.load({
       const [jvGroups, setJvGroups] = useState([])
       const [jvFailAction, setJvFailAction] = useState('kick')
       const [jvMuteMinutes, setJvMuteMinutes] = useState(60)
+      const [napcatEnabled, setNapcatEnabled] = useState(null)
+      const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
       const [cleanupForm, setCleanupForm] = useState(null)
       const [gpForm, setGpForm] = useState({ groupOpenid: '', expiresAt: '', token: '', say: true, joinApprove: true, memberManage: true, settings: true })
       const [fortuneForm, setFortuneForm] = useState(null)
@@ -430,6 +432,10 @@ window.__ModuleLoader__.load({
           setJvGroups(Array.isArray(data.joinVerify.groups) ? data.joinVerify.groups : [])
           setJvFailAction(data.joinVerify.failAction === 'mute' ? 'mute' : 'kick')
           setJvMuteMinutes(Number(data.joinVerify.muteMinutes) || 60)
+        }
+        if (napcatEnabled === null && data.napcat) {
+          setNapcatEnabled(data.napcat.enabled === true)
+          setNapcatUrl(String(data.napcat.wsUrl || data.napcat.url || 'ws://127.0.0.1:3001'))
         }
         if (cleanupForm === null && data.inactiveCleanup) {
           setCleanupForm({
@@ -1035,6 +1041,26 @@ window.__ModuleLoader__.load({
           joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number(jvMuteMinutes) || 60)),
         }))
         if (result !== null) flash('ok', '入群验证设置已保存。')
+      }
+
+      async function saveNapcat() {
+        const url = String(napcatUrl || '').trim()
+        if (!/^wss?:\/\//i.test(url)) {
+          flash('error', 'NapCat 地址要以 ws:// 或 wss:// 开头')
+          return
+        }
+        const result = await run('napcat', () => request('/qq-free/config', {
+          napcatSyncEnabled: napcatEnabled === true,
+          napcatWsUrl: url,
+        }))
+        if (result !== null) flash('ok', 'NapCat 同步设置已保存。')
+      }
+
+      async function syncNapcatNames() {
+        const result = await run('napcat-sync', () => request('/qq-free/napcat-sync', {}))
+        if (result === null) return
+        const unmatched = Array.isArray(result.unmatched) ? result.unmatched.length : 0
+        flash('ok', `已用 NapCat 补全 ${result.updated ?? 0} 个成员昵称${unmatched > 0 ? `（${unmatched} 个群未匹配）` : ''}。`)
       }
 
       async function saveCleanup() {
@@ -2525,6 +2551,33 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'qqf-target-name' }, memberLabel(entry.name, entry.memberOpenid)),
                       h('span', { className: 'qqf-mono' }, `${entry.groupOpenid} · ${entry.deferred ? '等待禁言结束/下次发言' : `到期 ${new Date(entry.expiresAt).toLocaleTimeString('zh-CN', { hour12: false })}`}`)))))
                 : h('p', { className: 'qqf-empty' }, '当前没有待验证的新成员。')),
+
+            h(Card, {
+              title: 'NapCat 成员同步（只读）',
+              wide: true,
+              hint: '只用来读取群成员昵称，绝不回复任何消息。需要电脑版 QQ 扫码登录 NapCat，并在 NapCat 里开启 OneBot v11 WebSocket（默认 127.0.0.1:3001）。官方入群事件不带昵称，NapCat 按入群时间匹配后补全真实昵称。',
+            },
+              h('label', { className: 'qqf-row' },
+                h('input', {
+                  type: 'checkbox', checked: napcatEnabled === true,
+                  onChange: (event) => setNapcatEnabled(event.target.checked),
+                }),
+                h('span', null, '启用 NapCat 只读同步')),
+              h('input', {
+                className: 'qqf-input', value: napcatUrl, placeholder: 'ws://127.0.0.1:3001',
+                onChange: (event) => setNapcatUrl(event.target.value),
+              }),
+              h('div', { className: 'qqf-row' },
+                h('button', { className: 'qqf-btn', disabled: busy !== '', onClick: () => void saveNapcat() },
+                  busy === 'napcat' ? '保存中…' : '保存 NapCat 设置'),
+                h('button', {
+                  className: 'qqf-btn', disabled: busy !== '' || data.napcat?.connected !== true,
+                  onClick: () => void syncNapcatNames(),
+                }, busy === 'napcat-sync' ? '同步中…' : '同步成员昵称')),
+              h('p', { className: 'qqf-hint' },
+                `状态：${data.napcat?.connected === true ? '已连接' : (data.napcat?.running === true ? '连接中/未连接' : '未启用')}`
+                + (data.napcat?.loginNickname ? ` · 登录：${data.napcat.loginNickname}` : '')
+                + (data.napcat?.lastError ? ` · ${data.napcat.lastError}` : '')),
 
             h(Card, {
               title: '沉默低等级成员清理',
