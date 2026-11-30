@@ -470,7 +470,7 @@ if (ws) {
   check('申请头像已上传', Boolean(avatarUpload) && avatarUpload.body.url === 'https://example.com/avatar.png' && avatarUpload.body.srv_send_msg === true, JSON.stringify(avatarUpload?.body))
   check('入群申请通知已发到对应群', Boolean(joinNotice) && joinNotice.body.content.includes('申请人'), JSON.stringify(joinNotice?.body))
   check('通知含申请时间与验证答案', Boolean(joinNotice) && joinNotice.body.content.includes('申请时间') && joinNotice.body.content.includes('回答：想交流'), JSON.stringify(joinNotice?.body))
-  check('通知只显示成员 openid，不显示群 openid', Boolean(joinNotice) && joinNotice.body.content.includes('成员 openid：') && !joinNotice.body.content.includes('群 openid：'), JSON.stringify(joinNotice?.body))
+  check('入群申请通知显示等级和 QQ 号，不显示 openid', Boolean(joinNotice) && joinNotice.body.content.includes('等级：') && joinNotice.body.content.includes('QQ号：') && !joinNotice.body.content.includes('成员 openid：') && !joinNotice.body.content.includes('群 openid：'), JSON.stringify(joinNotice?.body))
   check('通知不再出现 <@...> 或申请号', Boolean(joinNotice) && !joinNotice.body.content.includes('<@') && !joinNotice.body.content.includes('申请号'), JSON.stringify(joinNotice?.body))
   check('入群申请已记录', (await call('/qq-free/state')).body.pendingJoins.length === 1)
 
@@ -856,7 +856,7 @@ if (ws) {
   })
   await sleep(150)
   const infoReply = sent.slice(beforeInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO')
-  check('@某人 获取信息显示 openid 和入群时间', Boolean(infoReply) && infoReply.body.content.includes('openid：TARGET123456') && infoReply.body.content.includes('入群时间'))
+  check('@某人 获取信息显示等级、QQ号和入群时间', Boolean(infoReply) && infoReply.body.content.includes('等级：') && infoReply.body.content.includes('QQ号：') && infoReply.body.content.includes('入群时间'), JSON.stringify(infoReply?.body))
 
   const beforeInfoDenied = sent.length
   ws.emit({
@@ -893,7 +893,7 @@ if (ws) {
   })
   await sleep(150)
   const blockedInfoReply = sent.slice(beforeBlockedInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-BLOCKED')
-  check('全部屏蔽后「获取信息」仍然可用', Boolean(blockedInfoReply) && blockedInfoReply.body.content.includes('openid：TARGET123456'))
+  check('全部屏蔽后「获取信息」仍然可用', Boolean(blockedInfoReply) && blockedInfoReply.body.content.includes('等级：') && blockedInfoReply.body.content.includes('入群时间'))
   const blockedFeatureState = (await call('/qq-free/state')).body.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
   check('获取信息不在可开关功能列表里', Boolean(blockedFeatureState)
     && Array.isArray(blockedFeatureState.enabled)
@@ -1033,6 +1033,18 @@ if (ws) {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
   })
   check('保存沉默清理设置', result.status === 200 && result.body.state.inactiveCleanup.enabled === true)
+  // 清理排期：每隔几天 / 每月几号 + 等级阈值
+  result = await call('/qq-free/config', 'POST', {
+    inactiveCleanupMode: 'every', inactiveCleanupEveryDays: 3, inactiveCleanupMonthDay: 15, inactiveCleanupMaxLevel: 2,
+  })
+  check('沉默清理可设置每隔几天', result.status === 200
+    && result.body.state.inactiveCleanup.mode === 'every'
+    && result.body.state.inactiveCleanup.everyDays === 3
+    && result.body.state.inactiveCleanup.maxLevel === 2, JSON.stringify(result.body.state.inactiveCleanup))
+  result = await call('/qq-free/config', 'POST', { inactiveCleanupMode: 'monthly' })
+  check('沉默清理可设置每月几号', result.status === 200 && result.body.state.inactiveCleanup.mode === 'monthly'
+    && result.body.state.inactiveCleanup.monthDay === 15, JSON.stringify(result.body.state.inactiveCleanup))
+  await call('/qq-free/config', 'POST', { inactiveCleanupMode: 'daily' })
   result = await call('/qq-free/inactive-cleanup', 'POST', { action: 'run' })
   check('沉默清理立即检查不报错', result.status === 200 && Array.isArray(result.body.results))
   await call('/qq-free/config', 'POST', { inactiveCleanupEnabled: false, inactiveCleanupGroups: [] })
