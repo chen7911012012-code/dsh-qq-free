@@ -722,8 +722,15 @@ export function createChatChannel(deps) {
       if (running) return status
       running = true
       attempt = 0
-      sessionId = null
-      seq = 0
+      // 上次进程留下的网关 session：先 RESUME，尽量补收掉线期间的成员退群等事件
+      let saved = null
+      try {
+        saved = typeof getGatewaySession === 'function' ? getGatewaySession() : null
+      } catch {
+        saved = null
+      }
+      sessionId = saved !== null && typeof saved.sessionId === 'string' && saved.sessionId.length > 0 ? saved.sessionId : null
+      seq = saved !== null && Number.isFinite(Number(saved.seq)) ? Math.max(0, Number(saved.seq)) : 0
       setStatus({ state: 'connecting', since: new Date().toISOString(), lastError: '' })
       void connect()
       return status
