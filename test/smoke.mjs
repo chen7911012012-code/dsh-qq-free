@@ -1103,6 +1103,24 @@ const napcatSyncFail = await call('/qq-free/napcat-sync', 'POST', {})
 check('NapCat 未连接时给出明确提示', napcatSyncFail.status === 400
   && /NapCat 未连接/.test(String(napcatSyncFail.body.error ?? '')), JSON.stringify(napcatSyncFail.body))
 check('主网页有 NapCat 同步入口', remotePageHtml2.includes('id="napcatSyncBtn"') && remotePageHtml2.includes('id="napcatStatus"'))
+// 主网页也能设置低等级清理（直接生效；分群网页改动需要申请）
+const remoteCleanupSave = await httpCall(`${remoteBase}/api/cleanupSettings`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: {
+    enabled: true, groups: [GROUP], mode: 'every', time: '04:20', everyDays: 5,
+    monthDay: 9, days: 3, maxLevel: 2,
+  },
+})
+const cleanupState = remoteCleanupSave.json().inactiveCleanup || {}
+check('主网页可设置低等级清理排期', remoteCleanupSave.status === 200
+  && cleanupState.enabled === true
+  && cleanupState.mode === 'every'
+  && cleanupState.everyDays === 5
+  && cleanupState.maxLevel === 2
+  && cleanupState.days === 3, JSON.stringify(cleanupState))
+check('主网页有低等级清理设置控件', remotePageHtml2.includes('id="clEnabled"')
+  && remotePageHtml2.includes('id="clMode"') && remotePageHtml2.includes('id="clSave"'))
+await call('/qq-free/config', 'POST', { inactiveCleanupEnabled: false, inactiveCleanupGroups: [] })
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
 
 result = await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: false, expiresAt: '' })
