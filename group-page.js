@@ -135,6 +135,16 @@ section{display:none}section.on{display:block}
       <div class="row" style="margin-top:8px"><button id="joinAnswerSave">保存本群问答</button></div>
     </div>
     <div class="card">
+      <h2>按 QQ 等级自动同意入群（本群）</h2>
+      <p class="muted">申请人 QQ 资料卡等级 ≥ 设置值才自动同意；如果本群同时开了入群问答，还必须答案正确。打开与修改都需要申请。</p>
+      <label class="check"><input type="checkbox" id="joinLevelOn"> 启用本群等级自动同意</label>
+      <div class="row" style="margin-top:8px">
+        <span class="muted">QQ 等级 ≥</span>
+        <input id="joinLevelMin" type="number" min="1" max="300" value="30" style="max-width:120px">
+        <button id="joinLevelSave">保存本群等级设置</button>
+      </div>
+    </div>
+    <div class="card">
       <h2>入群人机验证</h2>
       <p class="muted">打开功能需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭功能立即生效。</p>
       <label class="check"><input type="checkbox" id="verifyOn"> 在本群启用图片验证码验证</label>
