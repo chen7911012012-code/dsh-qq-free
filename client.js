@@ -32,6 +32,14 @@ window.__ModuleLoader__.load({
       moderation: '违禁词',
     }
 
+    // 成员显示名：没有昵称（或旧数据把 openid 当昵称）时退回「成员<尾号>」，不显示 32 位 openid
+    function memberLabel(name, openid) {
+      const label = String(name ?? '').trim()
+      const id = String(openid ?? '')
+      if (label.length > 0 && label !== id) return label
+      return id.length >= 6 ? `成员${id.slice(-6)}` : '成员'
+    }
+
     const CSS = `
 .qqf-page {
   height: 100%; min-height: 0; overflow: auto; box-sizing: border-box;
@@ -2346,7 +2354,7 @@ window.__ModuleLoader__.load({
                   h('ul', { className: 'qqf-targets' },
                     data.moderation.strikes.map((entry) => h('li', { key: entry.key, className: 'qqf-target' },
                       h('div', { className: 'qqf-target-main' },
-                        h('span', { className: 'qqf-target-name' }, `${entry.name || entry.memberOpenid} · ${entry.count} 次`),
+                        h('span', { className: 'qqf-target-name' }, `${memberLabel(entry.name, entry.memberOpenid)} · ${entry.count} 次`),
                         h('span', { className: 'qqf-mono' }, `${entry.key} · ${entry.lastWord || ''}`)),
                       h('button', {
                         className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
@@ -2383,7 +2391,7 @@ window.__ModuleLoader__.load({
                 ? h('ul', { className: 'qqf-targets' },
                   data.blockedMembers.map((entry) => h('li', { key: `${entry.groupOpenid}-${entry.memberOpenid}`, className: 'qqf-target' },
                     h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' }, entry.name || entry.memberOpenid),
+                      h('span', { className: 'qqf-target-name' }, memberLabel(entry.name, entry.memberOpenid)),
                       h('span', { className: 'qqf-mono' }, `${entry.groupOpenid} · ${entry.memberOpenid}`)),
                     h('button', {
                       className: 'qqf-btn qqf-btn--sm qqf-btn--danger', disabled: busy !== '',
@@ -2409,7 +2417,7 @@ window.__ModuleLoader__.load({
                 ? h('ul', { className: 'qqf-targets' },
                   data.blockedMentions.map((entry) => h('li', { key: `${entry.groupOpenid}-${entry.memberOpenid}`, className: 'qqf-target' },
                     h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' }, entry.name || entry.memberOpenid),
+                      h('span', { className: 'qqf-target-name' }, memberLabel(entry.name, entry.memberOpenid)),
                       h('span', { className: 'qqf-mono' }, `${entry.groupOpenid} · ${entry.memberOpenid}`)),
                     h('button', {
                       className: 'qqf-btn qqf-btn--sm qqf-btn--danger', disabled: busy !== '',
@@ -2458,7 +2466,7 @@ window.__ModuleLoader__.load({
                 ? h('ul', { className: 'qqf-targets' },
                   data.groupManagers.map((entry) => h('li', { key: `${entry.groupOpenid}-${entry.memberOpenid}`, className: 'qqf-target' },
                     h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' }, entry.name || entry.memberOpenid),
+                      h('span', { className: 'qqf-target-name' }, memberLabel(entry.name, entry.memberOpenid)),
                       h('span', { className: 'qqf-mono' }, `${entry.groupOpenid} · ${entry.memberOpenid}`)),
                     h('button', {
                       className: 'qqf-btn qqf-btn--sm qqf-btn--danger', disabled: busy !== '',
@@ -2511,7 +2519,7 @@ window.__ModuleLoader__.load({
                 ? h('ul', { className: 'qqf-targets' },
                   data.joinVerifications.map((entry) => h('li', { key: `${entry.groupOpenid}-${entry.memberOpenid}`, className: 'qqf-target' },
                     h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' }, entry.name || entry.memberOpenid),
+                      h('span', { className: 'qqf-target-name' }, memberLabel(entry.name, entry.memberOpenid)),
                       h('span', { className: 'qqf-mono' }, `${entry.groupOpenid} · ${entry.deferred ? '等待禁言结束/下次发言' : `到期 ${new Date(entry.expiresAt).toLocaleTimeString('zh-CN', { hour12: false })}`}`)))))
                 : h('p', { className: 'qqf-empty' }, '当前没有待验证的新成员。')),
 
@@ -2679,7 +2687,7 @@ window.__ModuleLoader__.load({
                 ? h('ul', { className: 'qqf-targets' },
                   data.fortunes.slice(0, 20).map((entry) => h('li', { key: `${entry.groupOpenid}-${entry.memberOpenid}`, className: 'qqf-target' },
                     h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' }, `${entry.name || entry.memberOpenid} · ${entry.date || ''}`),
+                      h('span', { className: 'qqf-target-name' }, `${memberLabel(entry.name, entry.memberOpenid)} · ${entry.date || ''}`),
                       h('span', { className: 'qqf-mono' }, `${groupTargets.find((target) => target.openid === entry.groupOpenid)?.name || entry.groupOpenid}${entry.imagePath ? ' · 含图片' : ''}`),
                       entry.fortune ? h('span', { className: 'qqf-mono' }, `今日运势：${entry.fortune}`) : null))))
                 : h('p', { className: 'qqf-empty' }, '还没有今日运势记录。')),
