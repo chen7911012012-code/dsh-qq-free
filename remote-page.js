@@ -960,11 +960,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     list.forEach(function (m) {
       if (!m.openid || seen[m.openid]) return
       var label = m.name || ('成员' + String(m.openid).slice(-6))
-      if (keyword.length > 0
-        && String(label).toLowerCase().indexOf(keyword) < 0
-        && String(m.openid).toLowerCase().indexOf(keyword) < 0) return
+      var extra = (m.qq ? ' · QQ ' + m.qq : '') + (m.level != null ? ' · 本群Lv ' + m.level : '')
+      var haystack = (label + ' ' + (m.name || '') + ' ' + (m.qq || '') + ' ' + m.openid + ' ' + extra).toLowerCase()
+      if (keyword.length > 0 && haystack.indexOf(keyword) < 0) return
       seen[m.openid] = true
-      option(mention, m.openid, '@' + label)
+      option(mention, m.openid, '@' + label + extra)
     })
     if (keepMention && seen[keepMention]) mention.value = keepMention
     renderMemberSource(selected)
@@ -1269,6 +1269,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   $('mediaBtn').onclick = sendMedia
   $('target').onchange = function () { memberRoster = []; renderMemberRoster(); render() }
   $('mentionSearch').oninput = renderMentionOptions
+  $('mentionSearch').onfocus = loadMentionMembers
   $('mention').onfocus = loadMentionMembers
   $('mention').onmousedown = loadMentionMembers
   $('memberSync').onclick = syncMembers
