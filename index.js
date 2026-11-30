@@ -3506,7 +3506,7 @@ export async function apply(ctx, config) {
     if (napcatStatus.connected !== true) {
       throw new Error('NapCat 未连接：请先在电脑上用 QQ 扫码登录 NapCat，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
     }
-    const groups = await napcatClient.listGroups()
+    const groups = await napcatGroups()
     const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
     let updated = 0
     let enriched = 0
@@ -3621,7 +3621,7 @@ export async function apply(ctx, config) {
     if (napcatClient.status().connected !== true) return null
     const cached = napcatRosterCache.get(groupOpenid)
     if (cached && !force) return applyKnownLevels(cached.members)
-    const groups = await napcatClient.listGroups()
+    const groups = await napcatGroups()
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     const groupId = target ? napcatGroupIdFor(target, groups) : ''
     if (groupId.length === 0) return null
@@ -3761,7 +3761,7 @@ export async function apply(ctx, config) {
   let napcatGroupsCache = { at: 0, groups: [] }
   async function napcatGroups() {
     if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
-    const groups = await napcatClient.listGroups()
+    const groups = await napcatGroups()
     napcatGroupsCache = { at: Date.now(), groups }
     return groups
   }
@@ -3834,7 +3834,7 @@ export async function apply(ctx, config) {
     const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
     const fallback = record ? { qq: record.qq, level: record.level, qqLevel: record.qqLevel, name: record.name } : null
     if (napcatClient.status().connected !== true) return fallback
-    const groups = await napcatClient.listGroups()
+    const groups = await napcatGroups()
     const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     const groupId = groupTarget ? napcatGroupIdFor(groupTarget, groups) : ''
     if (groupId.length === 0) return fallback
