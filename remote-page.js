@@ -1061,7 +1061,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         mentionMembers = {}
         mentionLoading = {}
         notice($('sendNotice'), result && result.viaNapcat
-          ? '已用 NapCat 同步：更新昵称/QQ号/等级 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+          ? '已用 NapCat 同步：NapCat 群成员 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
           : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
         loadState(false)
       })
