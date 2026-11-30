@@ -953,6 +953,22 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       .finally(function () { $('memberSync').disabled = false })
   }
 
+  // 只清空本地成员记录，不影响群成员；成员再发言会自动重新记录
+  function clearMemberRecords() {
+    var targets = $('target')
+    var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
+    if (!selected || selected.scope !== 'group') { notice($('sendNotice'), '先在会话目标里选一个群聊', 'err'); return }
+    if (!confirm('只清空该群的本地成员记录（不踢人、不影响群成员），确定？')) return
+    $('memberClear').disabled = true
+    post('/api/groupAdmin', { action: 'members-clear', groupOpenid: selected.openid })
+      .then(function (result) {
+        notice($('sendNotice'), '已清空本群成员记录 ' + ((result && result.cleared) || 0) + ' 条', 'ok')
+        loadState(true)
+      })
+      .catch(function (e) { notice($('sendNotice'), e.message, 'err') })
+      .finally(function () { $('memberClear').disabled = false })
+  }
+
   async function sendText() {
     var text = $('text').value.trim(); if (!text) return
     $('sendBtn').disabled = true
@@ -1061,6 +1077,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   $('target').onchange = render
   $('mentionSearch').oninput = renderMentionOptions
   $('memberSync').onclick = syncMembers
+  $('memberClear').onclick = clearMemberRecords
   $('featureGroup').onchange = renderGroupFeatures
   $('featureSave').onclick = function () { saveGroupFeatures(readFeatureChecks()) }
   $('featureAllOff').onclick = function () { saveGroupFeatures([]) }
