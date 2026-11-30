@@ -3522,6 +3522,27 @@ export async function apply(ctx, config) {
   }
 
   /**
+   * 「同步群成员」统一入口：NapCat 已连接时用只读 NapCat（补昵称/QQ号/等级，不再打 11253 接口）；
+   * NapCat 未连接时才退回官方成员列表接口。
+   */
+  async function syncMembersSmart(groupOpenid) {
+    if (napcatClient.status().connected === true) {
+      const result = await syncMemberNamesFromNapCat()
+      const mapped = (result.mapped || []).find((item) => item.groupOpenid === groupOpenid)
+      return {
+        synced: (result.updated || 0) + (result.enriched || 0),
+        updated: result.updated || 0,
+        enriched: result.enriched || 0,
+        viaNapcat: true,
+        matchedGroup: Boolean(mapped),
+        groupName: mapped?.groupName ?? '',
+      }
+    }
+    const synced = await syncGroupMembers(groupOpenid)
+    return { synced, viaNapcat: false }
+  }
+
+  /**
    * 查某个成员的 QQ号 / 群等级：优先用本地 NapCat 同步结果，缺失时按群名+入群时间/唯一昵称
    * 现查一次并写回成员记录。只读，不发消息。
    */
