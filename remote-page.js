@@ -299,6 +299,30 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">沉默低等级成员清理</strong>
+        <div class="muted">清理长时间未发言、且 QQ 群等级 ≤ 阈值的成员；等级优先用 NapCat 同步到的真实等级。分群网页修改需要提交申请。</div>
+        <label class="row"><input type="checkbox" id="clEnabled" style="flex:0 0 auto"> <span>启用清理</span></label>
+        <div class="muted">生效群（可多选）</div>
+        <div id="clGroups" class="list"></div>
+        <div class="row">
+          <select id="clMode">
+            <option value="daily">每天</option>
+            <option value="every">每隔几天</option>
+            <option value="monthly">每月固定日期</option>
+          </select>
+          <input id="clTime" type="time">
+          <input id="clEveryDays" type="number" min="1" max="365" placeholder="隔几天">
+          <input id="clMonthDay" type="number" min="1" max="31" placeholder="每月几号">
+        </div>
+        <div class="row">
+          <input id="clDays" type="number" min="1" max="3650" placeholder="未发言天数">
+          <input id="clMaxLevel" type="number" min="0" max="100" placeholder="清理等级 ≤">
+          <button id="clSave">保存清理设置</button>
+        </div>
+        <div class="notice hidden" id="clNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">正在人机验证的新成员</strong>
         <div class="muted">跳过本次 = 直接放行，不踢人；「整群跳过」会放行该群所有正在验证的人。</div>
         <div class="list" id="verifyList"></div>
@@ -783,6 +807,35 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       $('napcatSyncBtn').disabled = nc.connected !== true
     }
 
+    // 沉默低等级成员清理设置
+    if ($('clGroups')) {
+      var cl = state.inactiveCleanup || {}
+      var groupTargets = (state.targets || []).filter(function (t) { return t.scope === 'group' })
+      var clg = $('clGroups')
+      var signature = groupTargets.map(function (t) { return t.id }).join(',')
+      var enabledGroups = Array.isArray(cl.groups) ? cl.groups : []
+      if (clg.dataset.built !== signature) {
+        clg.innerHTML = ''
+        groupTargets.forEach(function (t) {
+          var label = document.createElement('label'); label.className = 'row'
+          var cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.clGroup = t.openid
+          var span = document.createElement('span'); span.textContent = t.name
+          label.appendChild(cb); label.appendChild(span); clg.appendChild(label)
+        })
+        clg.dataset.built = signature
+      }
+      clg.querySelectorAll('input[data-cl-group]').forEach(function (cb) {
+        if (document.activeElement !== cb) cb.checked = enabledGroups.indexOf(cb.dataset.clGroup) >= 0
+      })
+      if (document.activeElement !== $('clEnabled')) $('clEnabled').checked = cl.enabled === true
+      if (document.activeElement !== $('clMode')) $('clMode').value = cl.mode || 'daily'
+      if (document.activeElement !== $('clTime')) $('clTime').value = cl.time || '03:00'
+      if (document.activeElement !== $('clEveryDays')) $('clEveryDays').value = cl.everyDays || 7
+      if (document.activeElement !== $('clMonthDay')) $('clMonthDay').value = cl.monthDay || 1
+      if (document.activeElement !== $('clDays')) $('clDays').value = cl.days || 30
+      if (document.activeElement !== $('clMaxLevel')) $('clMaxLevel').value = cl.maxLevel ?? 1
+    }
+
     var verifyList = $('verifyList'); verifyList.innerHTML = ''
     var verifications = state.joinVerifications || []
     if (verifications.length === 0) {
@@ -1003,7 +1056,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       .then(function (result) {
         mentionMembers = {}
         mentionLoading = {}
-        notice($('sendNotice'), '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
+        notice($('sendNotice'), result && result.viaNapcat
+          ? '已用 NapCat 同步：更新昵称/QQ号/等级 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+          : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
         loadState(false)
       })
       .catch(function (e) { notice($('sendNotice'), e.message, 'err') })
