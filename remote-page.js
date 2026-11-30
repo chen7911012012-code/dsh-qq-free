@@ -954,6 +954,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (!selected || selected.scope !== 'group') { notice($('sendNotice'), '先在会话目标里选一个群聊', 'err'); return }    $('memberSync').disabled = true
     post('/api/membersSync', { groupOpenid: selected.openid })
       .then(function (result) {
+        mentionMembers = {}
+        mentionLoading = {}
         notice($('sendNotice'), '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
         loadState(false)
       })
@@ -970,6 +972,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     $('memberClear').disabled = true
     post('/api/groupAdmin', { action: 'members-clear', groupOpenid: selected.openid })
       .then(function (result) {
+        mentionMembers = {}
+        mentionLoading = {}
         notice($('sendNotice'), '已清空本群成员记录 ' + ((result && result.cleared) || 0) + ' 条', 'ok')
         loadState(true)
       })
