@@ -228,7 +228,7 @@ await module.apply(ctx, {
   quietHoursStart: '23:00',
   quietHoursEnd: '08:00',
 })
-check('注册了 35 条 HTTP 路由', routes.size === 35, [...routes.keys()].join(', '))
+check('注册了 36 条 HTTP 路由', routes.size === 36, [...routes.keys()].join(', '))
 check('注册了 3 个工具', tools.length === 3)
 const qaGuidance = sections.find((section) => section.name === 'qq-free:qa-guidance')
 const qaLibrary = sections.find((section) => section.name === 'qq-free:qa-library')
@@ -1406,6 +1406,21 @@ await sleep(120)
 check('清空后成员发言会重新记录', (await call('/qq-free/state')).body.members.some((member) => member.groupOpenid === GROUP && member.openid === 'ASKER1'))
 const panelMemberClear = await call('/qq-free/group-admin', 'POST', { action: 'members-clear', groupOpenid: GROUP })
 check('面板可清空本群成员记录', panelMemberClear.status === 200 && panelMemberClear.body.cleared >= 1)
+
+// 新人入群立即进成员列表；@ 成员数据点击后才拉取
+ws.emit({ op: 0, s: 92, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'JOINONLY1', username: '刚入群的人', member_role: 'member', timestamp: new Date().toISOString() } })
+await sleep(200)
+check('新人入群后立即进成员列表', (await call('/qq-free/state')).body.members
+  .some((member) => member.groupOpenid === GROUP && member.openid === 'JOINONLY1' && String(member.name || '').length > 0))
+const panelMembersList = await call('/qq-free/group-members', 'POST', { groupOpenid: GROUP })
+check('面板点击后拉取群成员', panelMembersList.status === 200
+  && panelMembersList.body.members.some((member) => member.openid === 'JOINONLY1'))
+const remoteMembersList = await httpCall(`${remoteBase}/api/groupMembers`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { groupOpenid: GROUP },
+})
+check('主网页点击后拉取群成员', remoteMembersList.status === 200
+  && (remoteMembersList.json().members || []).some((member) => member.openid === 'JOINONLY1'))
 
 await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: true, expiresAt: '2020-01-01T00:00:00.000Z' })
 const gpExpired = await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)
