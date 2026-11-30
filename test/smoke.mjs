@@ -400,6 +400,22 @@ if (ws) {
   check('空白昵称不会显示成空白名', Boolean(blankMember) && blankMember.name.trim().length > 0, JSON.stringify(blankMember))
   check('空白昵称回退到 openid 尾号', blankMember?.name === '成员000123', JSON.stringify(blankMember))
   check('昵称里的双向/零宽字符被清掉', bidiMember?.name === '上传-Komorebi~喵', JSON.stringify(bidiMember))
+  // 昵称缺失时不把 32 位 openid 当名字；之后被 @ 到（mention 带昵称）时补全名字
+  const blankRaw = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8'))
+    .members.find((member) => member.openid === 'BLANKNAME000123')
+  check('缺昵称时不把 openid 存成名字', Boolean(blankRaw) && blankRaw.name === '', JSON.stringify(blankRaw))
+  ws.emit({ op: 0, s: 42, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MENTION-NAME', content: '<@BLANKNAME000123> 你好', group_openid: GROUP, mentions: [{ member_openid: 'BLANKNAME000123', member_nickname: '被补全的名字' }], author: { member_openid: 'NORMALUSER1', member_nickname: '路人甲', member_role: 'member' } } })
+  await sleep(120)
+  const namedAfterMention = (await call('/qq-free/state')).body.members.find((member) => member.openid === 'BLANKNAME000123')
+  check('被 @ 到时用 mention 里的昵称补全名字', namedAfterMention?.name === '被补全的名字', JSON.stringify(namedAfterMention))
+  // 成员进/退群日志用名字，不用 32 位 openid
+  ws.emit({ op: 0, s: 43, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'LOGNAME0000000001', username: '日志新人', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(150)
+  ws.emit({ op: 0, s: 44, t: 'GROUP_MEMBER_REMOVE', d: { group_openid: GROUP, member_openid: 'LOGNAME0000000001' } })
+  await sleep(120)
+  const memberLogs = (await call('/qq-free/state')).body.log.filter((entry) => entry.kind === 'member-add' || entry.kind === 'member-remove')
+  check('成员变动日志显示名字而不是 openid', memberLogs.some((entry) => entry.text.includes('日志新人') && !entry.text.includes('LOGNAME0000000001'))
+    && memberLogs.some((entry) => entry.kind === 'member-remove' && entry.text.includes('日志新人')), JSON.stringify(memberLogs.slice(-3)))
 
   const chatState = (await call('/qq-free/state')).body
   check('问答写入对话记录', chatState.chatLog.some((entry) => entry.question.includes('你好') && entry.answer.length > 0))
