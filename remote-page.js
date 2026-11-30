@@ -888,7 +888,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       + memberRoster.slice(0, 100).map(function (m) {
         return '<div class="row" style="border-bottom:1px solid var(--line,#eee);padding:4px 0">'
           + '<span style="flex:1">' + esc(m.name || ('QQ ' + m.qq)) + '</span>'
-          + '<span class="muted">QQ ' + esc(m.qq || '未知') + ' · 等级 ' + (m.level == null ? '未知' : 'Lv ' + esc(m.level))
+          + '<span class="muted">QQ ' + esc(m.qq || '未知') + ' · QQ等级 ' + (m.qqLevel ? 'Lv ' + esc(m.qqLevel) : '未知（列表接口不返回）') + ' · 本群等级 ' + (m.level == null ? '未知' : 'Lv ' + esc(m.level))
           + (m.joinAt ? ' · 入群 ' + esc(new Date(m.joinAt).toLocaleString('zh-CN', { hour12: false })) : '') + '</span></div>'
       }).join('')
   }
