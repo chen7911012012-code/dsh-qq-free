@@ -3076,6 +3076,24 @@ export async function apply(ctx, config) {
 
   // ── QQ AI 对话通道 ───────────────────────────────────────────────────────
 
+  /** 网关会话用于重启后 RESUME：能补收掉线期间的事件（退群事件错过就永久丢失）。 */
+  function readGatewaySession() {
+    const saved = state.gatewaySession
+    if (!saved || typeof saved !== 'object' || typeof saved.sessionId !== 'string' || saved.sessionId.length === 0) return null
+    const savedAt = Date.parse(String(saved.savedAt ?? ''))
+    if (!Number.isFinite(savedAt) || Date.now() - savedAt > 6 * 60 * 60_000) return null
+    return { sessionId: saved.sessionId, seq: Math.max(0, Number(saved.seq) || 0) }
+  }
+
+  function storeGatewaySession(session) {
+    state.gatewaySession = {
+      sessionId: session !== null && typeof session === 'object' && typeof session.sessionId === 'string' ? session.sessionId : '',
+      seq: Math.max(0, Number(session !== null && typeof session === 'object' ? session.seq : 0) || 0),
+      savedAt: new Date().toISOString(),
+    }
+    persistState()
+  }
+
   const chatChannel = createChatChannel({
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
@@ -3126,6 +3144,8 @@ export async function apply(ctx, config) {
     onFortune: (data) => handleFortune(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
+    getGatewaySession: () => readGatewaySession(),
+    saveGatewaySession: (session) => storeGatewaySession(session),
     logger,
   })
 
