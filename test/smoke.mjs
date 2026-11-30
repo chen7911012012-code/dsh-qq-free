@@ -1053,13 +1053,20 @@ check('主网页有群功能开关与创建链接入口', (await httpCall(`${rem
 check('分群网页说明获取信息始终开启', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('始终开启'))
 const gpState = await httpCall(`${remoteBase}/gapi/state?token=${encodeURIComponent(groupToken)}`)
 check('分群网页状态可读', gpState.status === 200 && gpState.json().permissions?.say === false)
-// 本地记下一条「只发过言、其实已退群」的记录，打开分群网页时应当自动同步并清理
+// 不再自动调用成员接口：打开分群网页不会自动同步（等用户手动点）
 ws.emit({ op: 0, s: 71, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-GHOST', content: '路过', group_openid: GROUP, mentions: [], author: { member_openid: 'GHOSTLEFT01', member_nickname: '已退群的人', member_role: 'member' } } })
 await sleep(120)
 const gpOverview = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
 check('分群网页可读完整管理数据', gpOverview.status === 200 && gpOverview.json().ok === true && Array.isArray(gpOverview.json().features))
-check('打开分群网页会自动同步并清理已退群记录', !(gpOverview.json().members || []).some((member) => member.openid === 'GHOSTLEFT01'), JSON.stringify((gpOverview.json().members || []).slice(0, 4)))
-check('分群网页透出成员同步状态', gpOverview.json().memberSync !== null && typeof gpOverview.json().memberSync?.at === 'string', JSON.stringify(gpOverview.json().memberSync))
+check('打开分群网页不再自动调用成员接口', (gpOverview.json().members || []).some((member) => member.openid === 'GHOSTLEFT01'), JSON.stringify((gpOverview.json().members || []).slice(0, 4)))
+check('未手动同步时没有同步记录', gpOverview.json().memberSync === null, JSON.stringify(gpOverview.json().memberSync))
+// @ 群成员数据改为点击后再拉取
+const gpMembersList = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'members-list' },
+})
+check('分群网页点击后才拉取群成员', gpMembersList.status === 200
+  && (gpMembersList.json().members || []).some((member) => member.openid === 'ASKER1' && String(member.name || '').length > 0),
+  JSON.stringify((gpMembersList.json().members || []).slice(0, 3)))
 const gpPageHtml = await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)
 check('分群网页有 @ 成员搜索框和同步按钮', gpPageHtml.status === 200 && gpPageHtml.text.includes('id="mention"') && gpPageHtml.text.includes('id="memberSearch"') && gpPageHtml.text.includes('同步群成员'))
 check('网页用 no-cache 校验，升级后刷新即生效', gpPageHtml.headers['cache-control'] === 'no-cache', String(gpPageHtml.headers['cache-control']))
