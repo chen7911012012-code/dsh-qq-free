@@ -1094,7 +1094,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         mentionMembers = {}
         mentionLoading = {}
         notice($('sendNotice'), result && result.viaNapcat
-          ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+          ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项；QQ等级正在后台补全，稍后刷新名单可见' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
           : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
         loadMemberRoster(selected.openid)
         loadState(false)
