@@ -159,8 +159,18 @@ section{display:none}section.on{display:block}
       <p class="muted">打开需要提交申请，管理员同意后生效；关闭立即生效。</p>
       <label class="check"><input type="checkbox" id="cleanupOn"> 在本群启用</label>
       <div class="row" style="margin-top:8px">
+        <select id="cleanupMode" style="max-width:160px">
+          <option value="daily">每天</option>
+          <option value="every">每隔几天</option>
+          <option value="monthly">每月固定日期</option>
+        </select>
+        <input id="cleanupEveryDays" type="number" min="1" max="365" placeholder="隔几天" style="max-width:110px">
+        <input id="cleanupMonthDay" type="number" min="1" max="31" placeholder="每月几号" style="max-width:110px">
+      </div>
+      <div class="row" style="margin-top:8px">
         <input id="cleanupTime" type="time" style="max-width:150px">
         <input id="cleanupDays" type="number" min="1" placeholder="未发言天数" style="max-width:150px">
+        <input id="cleanupMaxLevel" type="number" min="0" max="100" placeholder="等级低于" style="max-width:110px">
         <button id="cleanupBtn">保存清理设置</button>
       </div>
     </div>
@@ -319,6 +329,10 @@ function render() {
       ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
       : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试从 QQ 拉取真实成员。';
   $('memberSource').textContent = memberSyncHint;
+  const unnamed = Number(data.unnamedMembers) || 0;
+  if (unnamed > 0) {
+    $('memberSource').textContent += '（其中 ' + unnamed + ' 位还没有昵称：官方入群事件不带昵称，等他们发言/被 @，或拿到「获取群成员列表」权限同步后就会显示真实名字）';
+  }
   // 违禁词处罚次数：本页只展示，修改入口只在 DSH 面板 / 主网页
   const policy = data.moderationPolicy || {};
   const muteAfter = Number(policy.muteAfter) || 0;
