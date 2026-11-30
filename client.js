@@ -1359,12 +1359,15 @@ window.__ModuleLoader__.load({
               hint: '不需要 @，直接以机器人身份推送。官方平台对主动消息有频率与配额限制，超限会返回平台错误。',
             },
               h(TargetSelect, { targets, boards: data.boards, value: targetId, onChange: setTargetId, ariaLabel: '发送目标' }),
-              groupMembers.length > 0
+              currentTarget !== null && currentTarget.scope === 'group'
                 ? h('select', {
                   className: 'qqf-select', value: mentionOpenid, 'aria-label': '要 @ 的群成员',
+                  // 点击（聚焦）后才向服务端拉取该群成员
+                  onFocus: () => void loadMentionMembers(currentTarget.openid),
+                  onMouseDown: () => void loadMentionMembers(currentTarget.openid),
                   onChange: (event) => setMentionOpenid(event.target.value),
                 },
-                  h('option', { value: '' }, '不 @ 成员'),
+                  h('option', { value: '' }, groupMembers.length > 0 ? '不 @ 成员' : '点击加载群成员…'),
                   groupMembers.map((member) => h('option', { key: member.openid, value: member.openid }, `@${member.name}`)))
                 : h('input', {
                   className: 'qqf-input', value: mentionOpenid, placeholder: '要 @ 的群成员 openid（可选，仅群聊）',
@@ -1382,10 +1385,10 @@ window.__ModuleLoader__.load({
                   }, '清空成员记录'),
                   h('span', { className: 'qqf-hint qqf-grow' },
                     memberSyncState?.denied
-                      ? '没有「获取群成员列表」接口权限（11253），列表来自发言/入群记录；申请到权限后会自动同步。'
+                      ? '没有「获取群成员列表」接口权限（11253），列表来自发言/入群记录；可点「同步群成员」重试。'
                       : memberSyncState?.at
                         ? `上次同步：${new Date(memberSyncState.at).toLocaleString('zh-CN', { hour12: false })}`
-                        : '成员列表来自发言与入群记录；申请到接口权限后，已退群的人会自动清理。'))
+                        : '成员列表来自发言与入群记录；新成员入群、退群事件会自动更新。'))
                 : null,
               h('textarea', {
                 className: 'qqf-textarea', value: text, maxLength: data.limits.maxText,
