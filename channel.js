@@ -453,6 +453,22 @@ export function createChatChannel(deps) {
       }
     }
 
+    // 消息里 @ 到的人通常带昵称：顺手补进成员目录，缺名的成员能慢慢补全
+    if (scope === 'group' && typeof onMemberSeen === 'function') {
+      const mentions = Array.isArray(data.mentions) ? data.mentions : []
+      for (const mention of mentions) {
+        if (!mention || mention.is_you === true || mention.bot === true) continue
+        const mentionOpenid = String(mention.member_openid ?? mention.user_openid ?? mention.id ?? '')
+        const mentionName = String(mention.member_nickname ?? mention.username ?? '').trim()
+        if (mentionOpenid.length === 0 || mentionOpenid === asker || mentionName.length === 0) continue
+        try {
+          onMemberSeen({ groupOpenid: openid, memberOpenid: mentionOpenid, username: mentionName })
+        } catch {
+          // ignore
+        }
+      }
+    }
+
     // 入群人机验证：未验证成员的所有消息都先交给验证逻辑
     if (scope === 'group' && typeof onVerifyCode === 'function') {
       let verifyResult = null
