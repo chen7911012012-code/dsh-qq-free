@@ -344,8 +344,8 @@ function render() {
     const mention = $('mention');
     const keep = mention.value;
     const keyword = String($('memberSearch').value || '').trim().toLowerCase();
-    const list = (data && data.members) || [];
-    mention.innerHTML = '<option value="">不 @ 成员</option>';
+    const list = groupMentionMembers;
+    mention.innerHTML = '<option value="">' + (list.length > 0 ? '不 @ 成员' : '点击加载群成员…') + '</option>';
     const seen = new Set();
     for (const item of list) {
       const openid = String(item.openid || '');
@@ -361,6 +361,24 @@ function render() {
       mention.appendChild(option);
     }
     if (keep.length > 0 && seen.has(keep)) mention.value = keep;
+  }
+  // @ 成员数据：点击下拉框后才向服务端拉取
+  let groupMentionMembers = [];
+  let groupMentionLoaded = false;
+  async function loadGroupMembers() {
+    if (groupMentionLoaded) return;
+    groupMentionLoaded = true;
+    try {
+      const result = await api('/gapi/action?token=' + encodeURIComponent(TOKEN), {
+        method: 'POST',
+        body: JSON.stringify({ action: 'members-list' }),
+      });
+      groupMentionMembers = Array.isArray(result.members) ? result.members : [];
+      renderMentionOptions();
+    } catch (error) {
+      groupMentionLoaded = false;
+      toast(error.status === 403 ? '你无权限' : error.message);
+    }
   }
   renderMentionOptions();
   const allBlocked = data.blocks?.all === true;
