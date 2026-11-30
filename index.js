@@ -3473,6 +3473,8 @@ export async function apply(ctx, config) {
         if (qq.length > 0 && String(record.qq ?? '') !== qq) { record.qq = qq; changed = true }
         const level = Number(member.level)
         if (Number.isFinite(level) && record.level !== level) { record.level = level; changed = true }
+        const qqLevel = Number(member.qq_level)
+        if (Number.isFinite(qqLevel) && qqLevel > 0 && record.qqLevel !== qqLevel) { record.qqLevel = qqLevel; changed = true }
         if (changed) enriched += 1
       }
       const matched = new Set()
