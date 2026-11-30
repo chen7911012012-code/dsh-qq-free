@@ -535,6 +535,12 @@ if (ws) {
   // 入群问答自动通过：答案一致直接同意，不一致继续人工
   result = await call('/qq-free/join-answer', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, question: '入群暗号是什么', answer: '芝麻开门' })
   check('保存入群问答', result.status === 200 && result.body.state.joinAnswers[GROUP]?.answer === '芝麻开门')
+  // 按 QQ 资料卡等级自动同意入群（每群独立）
+  result = await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, minLevel: 25 })
+  check('保存按 QQ 等级自动同意', result.status === 200
+    && result.body.state.joinLevelRules[GROUP]?.enabled === true
+    && result.body.state.joinLevelRules[GROUP]?.minLevel === 25)
+  await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, minLevel: 25 })
   const beforeAuto = sent.length
   ws.emit({
     op: 0, s: 9, t: 'GROUP_JOIN_REQUEST',
