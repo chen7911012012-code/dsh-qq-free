@@ -397,6 +397,49 @@ function render() {
   $('fortuneEmpty').style.display = fortunes.length ? 'none' : 'block';
   $('annList').innerHTML = (data.announcements || []).map((item) => '<li class="item"><div><div>' + esc(item.name || '公告') + ' · ' + esc(item.date || '每天') + ' ' + esc(item.time) + '</div><div class="muted">' + esc(item.text) + '</div></div><div class="row"><button class="sm" data-ann-run="' + esc(item.id) + '">立即发</button><button class="sm danger" data-ann-del="' + esc(item.id) + '">删除</button></div></li>').join('');
 }
+
+// @ 成员下拉：点击后才拉取该群成员（不在页面加载时下发整个成员列表）
+let groupMentionMembers = [];
+let groupMentionLoading = false;
+function renderMentionOptions() {
+  const mention = $('mention');
+  if (!mention) return;
+  const keep = mention.value;
+  const keyword = String($('memberSearch').value || '').trim().toLowerCase();
+  const list = groupMentionMembers;
+  mention.innerHTML = '<option value="">' + (list.length > 0 ? '不 @ 成员' : '点击加载群成员…') + '</option>';
+  const seen = new Set();
+  for (const item of list) {
+    const openid = String(item.openid || '');
+    if (openid.length === 0 || seen.has(openid)) continue;
+    const label = item.name && String(item.name).trim().length > 0 ? item.name : ('成员' + openid.slice(-6));
+    if (keyword.length > 0
+      && String(label).toLowerCase().indexOf(keyword) < 0
+      && openid.toLowerCase().indexOf(keyword) < 0) continue;
+    seen.add(openid);
+    const option = document.createElement('option');
+    option.value = openid;
+    option.textContent = '@' + label;
+    mention.appendChild(option);
+  }
+  if (keep.length > 0 && seen.has(keep)) mention.value = keep;
+}
+async function loadGroupMembers() {
+  if (groupMentionLoading || groupMentionMembers.length > 0) return;
+  groupMentionLoading = true;
+  try {
+    const result = await api('/gapi/action?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      body: JSON.stringify({ action: 'members-list' }),
+    });
+    groupMentionMembers = Array.isArray(result.members) ? result.members : [];
+    renderMentionOptions();
+  } catch (error) {
+    toast(error.status === 403 ? '你无权限' : error.message);
+  } finally {
+    groupMentionLoading = false;
+  }
+}
 async function load() {
   try {
     data = await api('/gapi/overview?token=' + encodeURIComponent(TOKEN));
