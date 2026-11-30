@@ -1002,16 +1002,6 @@ if (ws) {
   const muteNoKick = !sent.slice(beforeMutePunish).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFYMUTE1'))
   check('验证失败按设置禁言自定义时长', Boolean(verifyMuteCall) && verifyMuteCall.body.members?.[0]?.op === 'add' && Boolean(muteReply) && muteNoKick,
     JSON.stringify({ muteCall: verifyMuteCall?.body, reply: muteReply?.body?.content }))
-  // 主网页也能改验证失败处理（直接生效）
-  const remoteJvSave = await httpCall(`${remoteBase}/api/joinVerifySettings`, {
-    method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
-    body: { failAction: 'mute', muteMinutes: 45 },
-  })
-  check('主网页可保存验证失败处理', remoteJvSave.status === 200
-    && remoteJvSave.json().joinVerify?.failAction === 'mute'
-    && remoteJvSave.json().joinVerify?.muteMinutes === 45, JSON.stringify(remoteJvSave.json()))
-  const remotePageHtml2 = (await httpCall(`${remoteBase}/`)).text
-  check('主网页有验证失败处理控件', remotePageHtml2.includes('id="jvFailAction"') && remotePageHtml2.includes('id="jvFailSave"'))
   await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
 
   const beforeCancel = sent.length
@@ -1303,6 +1293,22 @@ check('分群网页开启人机验证只生成申请', gpVerifyReq.status === 20
   && !(beforeApprove.body.joinVerify.groups || []).includes(GROUP))
 const verifyApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpVerifyReq.json().request.id })
 check('同意后本群生效人机验证', verifyApprove.status === 200 && (verifyApprove.body.state.joinVerify.groups || []).includes(GROUP))
+// 分群网页修改验证失败处理：需要申请，管理员同意后生效
+const gpFailReq = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: { action: 'join-verify-fail-save', failAction: 'mute', muteMinutes: 20 },
+})
+const failStateBefore = (await call('/qq-free/state')).body.joinVerify
+check('分群网页修改验证失败处理需要申请', gpFailReq.status === 200
+  && Boolean(gpFailReq.json().request)
+  && gpFailReq.json().request.kind === 'joinVerifyFail'
+  && gpFailReq.json().request.payload?.muteMinutes === 20
+  && failStateBefore.failAction === 'kick', JSON.stringify(gpFailReq.json()))
+const failApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpFailReq.json().request.id })
+check('同意后验证失败处理生效', failApprove.status === 200
+  && failApprove.body.state.joinVerify.failAction === 'mute'
+  && failApprove.body.state.joinVerify.muteMinutes === 20, JSON.stringify(failApprove.body.state.joinVerify))
+await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
 
 // 跳过本次人机验证：分群网页、主网页都能直接放行，不踢人
 ws.emit({ op: 0, s: 45, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYGP1', username: '新人验证一', member_role: 'member', timestamp: new Date().toISOString() } })
