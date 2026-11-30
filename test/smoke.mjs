@@ -228,7 +228,7 @@ await module.apply(ctx, {
   quietHoursStart: '23:00',
   quietHoursEnd: '08:00',
 })
-check('注册了 37 条 HTTP 路由', routes.size === 37, [...routes.keys()].join(', '))
+check('注册了 38 条 HTTP 路由', routes.size === 38, [...routes.keys()].join(', '))
 check('注册了 3 个工具', tools.length === 3)
 const qaGuidance = sections.find((section) => section.name === 'qq-free:qa-guidance')
 const qaLibrary = sections.find((section) => section.name === 'qq-free:qa-library')
@@ -1102,6 +1102,9 @@ check('保存 NapCat 同步设置', result.status === 200
 const napcatSyncFail = await call('/qq-free/napcat-sync', 'POST', {})
 check('NapCat 未连接时给出明确提示', napcatSyncFail.status === 400
   && /NapCat 未连接/.test(String(napcatSyncFail.body.error ?? '')), JSON.stringify(napcatSyncFail.body))
+const napcatRosterFail = await call('/qq-free/napcat-roster', 'POST', { groupOpenid: GROUP })
+check('NapCat 未连接时成员名单接口明确报错', napcatRosterFail.status === 400
+  && /NapCat 未连接/.test(String(napcatRosterFail.body.error ?? '')), JSON.stringify(napcatRosterFail.body))
 check('主网页有 NapCat 同步入口', remotePageHtml2.includes('id="napcatSyncBtn"') && remotePageHtml2.includes('id="napcatStatus"'))
 // 主网页也能设置低等级清理（直接生效；分群网页改动需要申请）
 const remoteCleanupSave = await httpCall(`${remoteBase}/api/cleanupSettings`, {
