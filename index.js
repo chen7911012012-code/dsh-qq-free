@@ -122,6 +122,10 @@ const DEFAULT_CONFIG = {
   inactiveCleanupTime: '03:00',
   inactiveCleanupDays: 30,
   inactiveCleanupMaxLevel: 1,
+  // 清理排期：daily=每天；every=每隔 N 天；monthly=每月几号
+  inactiveCleanupMode: 'daily',
+  inactiveCleanupEveryDays: 7,
+  inactiveCleanupMonthDay: 1,
   tunnelEnabled: false,
   tunnelBin: '',
   // NapCat / OneBot 只读同步：只用来读群成员昵称，不回复任何消息（电脑版 QQ 扫码登录 NapCat）
@@ -249,6 +253,12 @@ function pickConfig(input) {
       out[key] = Math.max(1, Math.min(3650, Math.round(Number(value) || 30)))
     } else if (key === 'inactiveCleanupMaxLevel') {
       out[key] = Math.max(0, Math.min(100, Math.round(Number(value) || 1)))
+    } else if (key === 'inactiveCleanupMode') {
+      out[key] = ['daily', 'every', 'monthly'].includes(value) ? value : 'daily'
+    } else if (key === 'inactiveCleanupEveryDays') {
+      out[key] = Math.max(1, Math.min(365, Math.round(Number(value) || 7)))
+    } else if (key === 'inactiveCleanupMonthDay') {
+      out[key] = Math.max(1, Math.min(31, Math.round(Number(value) || 1)))
     } else if (key === 'moderationMuteMinutes') {
       const minutes = Number(value)
       if (!Number.isFinite(minutes)) continue
@@ -1615,10 +1625,12 @@ export async function apply(ctx, config) {
 
   function joinNoticeText(entry, avatarIncluded) {
     const name = entry.username || entry.memberOpenid
+    const levelText = Number.isFinite(Number(entry.level)) ? `Lv ${Number(entry.level)}` : '未入群（暂无等级）'
     const lines = [
       '📥 新入群申请',
       `昵称：${name}`,
-      `成员 openid：${entry.memberOpenid}`,
+      `等级：${levelText}`,
+      `QQ号：${entry.qq || '未知'}`,
     ]
     const appliedAt = formatApplyTime(entry.applyAt)
     if (appliedAt.length > 0) lines.push(`申请时间：${appliedAt}`)
