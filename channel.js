@@ -294,6 +294,7 @@ export function createChatChannel(deps) {
       }
     }
     if (typeof frame.s === 'number' && frame.s > seq) seq = frame.s
+    persistGatewaySession()
     switch (frame.op) {
       case 10: {
         lastHelloAt = Date.now()
@@ -305,11 +306,14 @@ export function createChatChannel(deps) {
       case 0: {
         if (frame.t === 'READY') {
           sessionId = frame.d?.session_id ?? null
+          seq = typeof frame.s === 'number' ? frame.s : 0
           attempt = 0
+          persistGatewaySession(true)
           setStatus({ state: 'connected', connectedAt: new Date().toISOString(), lastError: '' })
           return
         }
         if (frame.t === 'RESUMED') {
+          persistGatewaySession(true)
           setStatus({ state: 'connected', lastError: '' })
           return
         }
@@ -327,6 +331,7 @@ export function createChatChannel(deps) {
       case 9: {
         sessionId = null
         seq = 0
+        persistGatewaySession(true)
         socket?.close()
         return
       }
