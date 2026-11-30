@@ -3544,6 +3544,9 @@ export async function apply(ctx, config) {
     groupMembers(body) {
       return { members: groupMemberList(assertGroupOpenid(body.groupOpenid)) }
     },
+    async napcatSync() {
+      return syncMemberNamesFromNapCat()
+    },
     moderation(body) {
       if (String(body.action ?? 'save') === 'reset') {
         if (typeof body.key === 'string' && body.key.length > 0) delete state.strikes[body.key]
@@ -4711,6 +4714,7 @@ export async function apply(ctx, config) {
       // NapCat 只读同步状态（只读成员，不回复任何消息）
       napcat: {
         enabled: liveConfig.napcatSyncEnabled === true,
+        wsUrl: String(liveConfig.napcatWsUrl || 'ws://127.0.0.1:3001'),
         ...napcatClient.status(),
       },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
@@ -4945,6 +4949,17 @@ export async function apply(ctx, config) {
         const body = await readJsonBody(req)
         const groupOpenid = assertGroupOpenid(body.groupOpenid)
         sendJson(res, 200, { ok: true, members: groupMemberList(groupOpenid) })
+      }),
+    }))
+
+    // NapCat 只读成员同步：只补全昵称，不发送任何消息
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/napcat-sync',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const result = await syncMemberNamesFromNapCat()
+        sendJson(res, 200, { ok: true, ...result, state: snapshot() })
       }),
     }))
 
