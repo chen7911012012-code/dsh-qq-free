@@ -139,6 +139,15 @@ section{display:none}section.on{display:block}
       <p class="muted">打开功能需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭功能立即生效。</p>
       <label class="check"><input type="checkbox" id="verifyOn"> 在本群启用图片验证码验证</label>
       <p class="muted" id="verifyFailHint"></p>
+      <div class="row" style="margin-top:8px">
+        <select id="verifyFailAction" style="max-width:180px">
+          <option value="kick">1. 踢出本群</option>
+          <option value="mute">2. 禁言（自定义时长）</option>
+        </select>
+        <input id="verifyFailMinutes" type="number" min="1" max="43200" style="max-width:100px">
+        <button class="sm" id="verifyFailSave">申请修改失败处理</button>
+      </div>
+      <p class="muted">验证失败处理是全局设置，分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
       <div class="row" style="margin-top:8px"><button id="verifyBtn">申请开启/关闭</button><button class="ghost" id="cancelVerifyBtn">全部跳过本次验证</button></div>
       <div class="split" style="margin-top:10px"></div>
       <p class="muted">正在验证的新成员（跳过 = 直接放行，不踢人）：</p>
@@ -370,9 +379,9 @@ function render() {
   if (verifyFailHint) {
     const failAction = data.joinVerify?.failAction === 'mute' ? 'mute' : 'kick';
     const muteMinutes = Number(data.joinVerify?.muteMinutes) || 60;
-    verifyFailHint.textContent = failAction === 'mute'
-      ? '验证失败处理：禁言 ' + muteMinutes + ' 分钟（由管理员在 DSH 面板设置）'
-      : '验证失败处理：踢出本群（由管理员在 DSH 面板设置）';
+    verifyFailHint.textContent = '当前失败处理：' + (failAction === 'mute' ? ('禁言 ' + muteMinutes + ' 分钟') : '踢出本群');
+    if (document.activeElement !== $('verifyFailAction')) $('verifyFailAction').value = failAction;
+    if (document.activeElement !== $('verifyFailMinutes')) $('verifyFailMinutes').value = muteMinutes;
   }
   // 入群问答自动通过（本群）
   const joinAnswer = data.joinAnswer || {};
@@ -650,6 +659,10 @@ $('joinAnswerSave').onclick = () => act('join-answer-save', {
   answer: $('joinAnswerAnswer').value,
 });
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
+$('verifyFailSave').onclick = () => act('join-verify-fail-save', {
+  failAction: $('verifyFailAction').value === 'mute' ? 'mute' : 'kick',
+  muteMinutes: Number($('verifyFailMinutes').value) || 60,
+});
 $('verifyList').onclick = (event) => {
   const button = event.target.closest('button[data-verify-skip]');
   if (button) act('join-verify-skip', { memberOpenid: button.dataset.verifySkip });
