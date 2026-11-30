@@ -470,7 +470,7 @@ if (ws) {
   check('申请头像已上传', Boolean(avatarUpload) && avatarUpload.body.url === 'https://example.com/avatar.png' && avatarUpload.body.srv_send_msg === true, JSON.stringify(avatarUpload?.body))
   check('入群申请通知已发到对应群', Boolean(joinNotice) && joinNotice.body.content.includes('申请人'), JSON.stringify(joinNotice?.body))
   check('通知含申请时间与验证答案', Boolean(joinNotice) && joinNotice.body.content.includes('申请时间') && joinNotice.body.content.includes('回答：想交流'), JSON.stringify(joinNotice?.body))
-  check('入群申请通知显示等级和 QQ 号，不显示 openid', Boolean(joinNotice) && joinNotice.body.content.includes('等级：') && joinNotice.body.content.includes('QQ号：') && !joinNotice.body.content.includes('成员 openid：') && !joinNotice.body.content.includes('群 openid：'), JSON.stringify(joinNotice?.body))
+  check('入群申请通知显示 QQ等级/本群等级/QQ号，不显示 openid', Boolean(joinNotice) && joinNotice.body.content.includes('QQ等级：') && joinNotice.body.content.includes('本群等级：') && joinNotice.body.content.includes('QQ号：') && !joinNotice.body.content.includes('成员 openid：') && !joinNotice.body.content.includes('群 openid：'), JSON.stringify(joinNotice?.body))
   check('通知不再出现 <@...> 或申请号', Boolean(joinNotice) && !joinNotice.body.content.includes('<@') && !joinNotice.body.content.includes('申请号'), JSON.stringify(joinNotice?.body))
   check('入群申请已记录', (await call('/qq-free/state')).body.pendingJoins.length === 1)
 
@@ -856,7 +856,12 @@ if (ws) {
   })
   await sleep(150)
   const infoReply = sent.slice(beforeInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO')
-  check('@某人 获取信息显示等级、QQ号和入群时间', Boolean(infoReply) && infoReply.body.content.includes('等级：') && infoReply.body.content.includes('QQ号：') && infoReply.body.content.includes('入群时间'), JSON.stringify(infoReply?.body))
+  check('@某人 获取信息显示 openid、QQ号、QQ等级、本群等级和入群时间', Boolean(infoReply)
+    && infoReply.body.content.includes('openid：TARGET123456')
+    && infoReply.body.content.includes('QQ号：')
+    && infoReply.body.content.includes('QQ等级：')
+    && infoReply.body.content.includes('本群等级：')
+    && infoReply.body.content.includes('入群时间'), JSON.stringify(infoReply?.body))
 
   const beforeInfoDenied = sent.length
   ws.emit({
