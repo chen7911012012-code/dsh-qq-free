@@ -3626,7 +3626,7 @@ export async function apply(ctx, config) {
     const groupId = target ? napcatGroupIdFor(target, groups) : ''
     if (groupId.length === 0) return null
     const list = await napcatClient.listMembers(groupId)
-    const members = list.slice(0, 500).map((member) => ({
+    const members = list.slice(0, 5000).map((member) => ({
       qq: String(member.user_id ?? ''),
       name: String(member.card ?? '').trim() || String(member.nickname ?? '').trim(),
       level: Number.isFinite(Number(member.level)) ? Number(member.level) : null,
@@ -3669,7 +3669,7 @@ export async function apply(ctx, config) {
     levelSyncTask = (async () => {
       Object.assign(levelSync, { running: true, done: 0, total: 0, groups: 0, startedAt: Date.now(), finishedAt: 0, error: '' })
       try {
-        const groups = await napcatClient.listGroups()
+        const groups = await napcatGroups()
         const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
         for (const target of state.targets.filter((item) => item.scope === 'group')) {
           const groupId = napcatGroupIdFor(target, groups, manualMap)
@@ -3680,7 +3680,7 @@ export async function apply(ctx, config) {
           } catch {
             continue
           }
-          const slice = list.slice(0, 200)
+          const slice = list.slice(0, 5000)
           levelSync.groups += 1
           levelSync.total += slice.length
           const missing = slice.filter((member) => String(member.user_id ?? '').length > 0
