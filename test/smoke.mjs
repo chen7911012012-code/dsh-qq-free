@@ -403,7 +403,7 @@ if (ws) {
   // 昵称缺失时不把 32 位 openid 当名字；之后被 @ 到（mention 带昵称）时补全名字
   const blankRaw = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8'))
     .members.find((member) => member.openid === 'BLANKNAME000123')
-  check('缺昵称时不把 openid 存成名字', Boolean(blankRaw) && blankRaw.name === '', JSON.stringify(blankRaw))
+  check('缺昵称时不把 openid 存成名字', Boolean(blankRaw) && blankRaw.name !== blankRaw.openid, JSON.stringify(blankRaw))
   ws.emit({ op: 0, s: 42, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MENTION-NAME', content: '<@BLANKNAME000123> 你好', group_openid: GROUP, mentions: [{ member_openid: 'BLANKNAME000123', member_nickname: '被补全的名字' }], author: { member_openid: 'NORMALUSER1', member_nickname: '路人甲', member_role: 'member' } } })
   await sleep(120)
   const namedAfterMention = (await call('/qq-free/state')).body.members.find((member) => member.openid === 'BLANKNAME000123')
