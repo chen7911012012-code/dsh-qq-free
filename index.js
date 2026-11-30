@@ -3374,6 +3374,7 @@ export async function apply(ctx, config) {
     const groups = await napcatClient.listGroups()
     const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
     let updated = 0
+    let enriched = 0
     let candidates = 0
     const mapped = []
     const unmatched = []
@@ -3391,14 +3392,29 @@ export async function apply(ctx, config) {
         continue
       }
       mapped.push({ groupOpenid: target.openid, groupName: target.name, groupId, count: members.length })
+      const localRecords = state.members.filter((record) => record.groupOpenid === target.openid)
       const byJoin = new Map()
-      for (const record of state.members) {
-        if (record.groupOpenid !== target.openid) continue
+      for (const record of localRecords) {
         const seconds = joinTimeSeconds(state.memberJoins[`${target.openid}:${record.openid}`])
         if (seconds <= 0) continue
         if (!byJoin.has(seconds)) byJoin.set(seconds, [])
         byJoin.get(seconds).push(record)
       }
+      const applyMeta = (record, member) => {
+        const realName = String(member.card ?? '').trim() || String(member.nickname ?? '').trim()
+        let changed = false
+        if (realName.length > 0 && String(record.name ?? '').trim().length === 0) {
+          record.name = realName.slice(0, 80)
+          updated += 1
+          changed = true
+        }
+        const qq = String(member.user_id ?? '').trim()
+        if (qq.length > 0 && String(record.qq ?? '') !== qq) { record.qq = qq; changed = true }
+        const level = Number(member.level)
+        if (Number.isFinite(level) && record.level !== level) { record.level = level; changed = true }
+        if (changed) enriched += 1
+      }
+      const matched = new Set()
       for (const member of members) {
         const joinTime = Number(member?.join_time) || 0
         if (joinTime <= 0) continue
@@ -3413,10 +3429,25 @@ export async function apply(ctx, config) {
         }
         if (record === null) continue
         candidates += 1
-        const realName = String(member.card ?? '').trim() || String(member.nickname ?? '').trim()
-        if (realName.length === 0 || String(record.name ?? '').trim().length > 0) continue
-        record.name = realName.slice(0, 80)
-        updated += 1
+        matched.add(record.openid)
+        applyMeta(record, member)
+      }
+      // 入群时间对不上的（例如 bot 离线期间入群、或本地没记录入群时间），
+      // 再用唯一昵称补齐 QQ 号/等级；重名时不写，避免认错人。
+      const byName = new Map()
+      for (const member of members) {
+        const key = normalizeGroupName(member.card ?? member.nickname)
+        if (key.length === 0) continue
+        if (!byName.has(key)) byName.set(key, [])
+        byName.get(key).push(member)
+      }
+      for (const record of localRecords) {
+        if (matched.has(record.openid) && record.qq) continue
+        const key = normalizeGroupName(record.name)
+        if (key.length === 0) continue
+        const bucket = byName.get(key)
+        if (!bucket || bucket.length !== 1) continue
+        applyMeta(record, bucket[0])
       }
       persistState()
     }
@@ -3424,11 +3455,11 @@ export async function apply(ctx, config) {
       at: new Date().toISOString(),
       scope: 'system',
       name: 'NapCat 同步',
-      text: `用 NapCat 补全成员昵称 ${updated} 个（匹配群 ${mapped.length} 个，未匹配 ${unmatched.length} 个）`,
+      text: `用 NapCat 同步成员：补全昵称 ${updated} 个、补齐 QQ号/等级 ${enriched} 个（匹配群 ${mapped.length} 个，未匹配 ${unmatched.length} 个）`,
       ok: true,
       kind: 'member-names',
     })
-    return { updated, candidates, mapped, unmatched }
+    return { updated, enriched, candidates, mapped, unmatched }
   }
 
   ctx.effect(() => {
