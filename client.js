@@ -352,7 +352,9 @@ window.__ModuleLoader__.load({
         setMemberSyncBusy(true)
         try {
           const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
-          flash('ok', `已同步群成员：${Number(result?.synced) || 0} 人，已退群的人已清理。`)
+          flash('ok', result?.viaNapcat
+            ? `已用 NapCat 同步：更新昵称/QQ号/等级 ${Number(result?.synced) || 0} 项${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}。`
+            : `已同步群成员：${Number(result?.synced) || 0} 人。`)
           mentionLoadedGroup.current = ''
           setMentionMembers([])
           await reload()
