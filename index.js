@@ -3510,6 +3510,8 @@ export async function apply(ctx, config) {
         if (!bucket || bucket.length !== 1) continue
         applyMeta(record, bucket[0])
       }
+      mapped[mapped.length - 1].updated = updated - groupStartUpdated
+      mapped[mapped.length - 1].enriched = enriched - groupStartEnriched
       persistState()
     }
     appendLog({
@@ -3524,6 +3526,31 @@ export async function apply(ctx, config) {
   }
 
   /**
+   * NapCat 群成员完整名单（只读，用于成员管理展示；只在内存缓存 5 分钟）。
+   * 注意：NapCat 只有 QQ 号，没有官方 openid，所以这份名单不能用于 @ 或踢人。
+   */
+  const napcatRosterCache = new Map()
+  async function napcatRosterFor(groupOpenid, { force = false } = {}) {
+    if (napcatClient.status().connected !== true) return null
+    const cached = napcatRosterCache.get(groupOpenid)
+    if (!force && cached && Date.now() - cached.at < 5 * 60_000) return cached.members
+    const groups = await napcatClient.listGroups()
+    const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    const groupId = target ? napcatGroupIdFor(target, groups) : ''
+    if (groupId.length === 0) return null
+    const list = await napcatClient.listMembers(groupId)
+    const members = list.slice(0, 500).map((member) => ({
+      qq: String(member.user_id ?? ''),
+      name: String(member.card ?? '').trim() || String(member.nickname ?? '').trim(),
+      level: Number.isFinite(Number(member.level)) ? Number(member.level) : null,
+      joinAt: Number(member.join_time) > 0 ? new Date(Number(member.join_time) * 1000).toISOString() : '',
+      role: String(member.role ?? 'member'),
+    }))
+    napcatRosterCache.set(groupOpenid, { at: Date.now(), members })
+    return members
+  }
+
+  /**
    * 「同步群成员」统一入口：NapCat 已连接时用只读 NapCat（补昵称/QQ号/等级，不再打 11253 接口）；
    * NapCat 未连接时才退回官方成员列表接口。
    */
@@ -3531,10 +3558,12 @@ export async function apply(ctx, config) {
     if (napcatClient.status().connected === true) {
       const result = await syncMemberNamesFromNapCat()
       const mapped = (result.mapped || []).find((item) => item.groupOpenid === groupOpenid)
+      napcatRosterCache.delete(groupOpenid)
       return {
-        synced: (result.updated || 0) + (result.enriched || 0),
-        updated: result.updated || 0,
-        enriched: result.enriched || 0,
+        synced: mapped ? (mapped.updated || 0) + (mapped.enriched || 0) : 0,
+        updated: mapped?.updated ?? 0,
+        enriched: mapped?.enriched ?? 0,
+        napcatMembers: mapped?.count ?? 0,
         viaNapcat: true,
         matchedGroup: Boolean(mapped),
         groupName: mapped?.groupName ?? '',
