@@ -1843,7 +1843,7 @@ export async function apply(ctx, config) {
     if (existing !== undefined) clearTimeout(existing)
     const delay = Math.max(0, expiresAt - Date.now())
     const timer = setTimeout(() => {
-      void kickUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证，已被移出群聊。`)
+      void penalizeUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
     }, delay)
     timer.unref?.()
     verificationTimers.set(key, timer)
@@ -2014,7 +2014,7 @@ export async function apply(ctx, config) {
       return { handled: true }
     }
     if (Date.now() > Number(entry.expiresAt)) {
-      await kickUnverified(entry, `${entry.name || memberOpenid} 未在 2 分钟内完成验证，已被移出群聊。`)
+      await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 2 分钟内完成验证`)
       return { handled: true }
     }
     const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
@@ -4192,7 +4192,7 @@ export async function apply(ctx, config) {
     for (const entry of [...state.joinVerifications]) {
       if (entry.deferred === true) continue
       if (Date.now() > Number(entry.expiresAt)) {
-        void kickUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证，已被移出群聊。`)
+        void penalizeUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
       } else {
         scheduleVerification(entry)
       }
