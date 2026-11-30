@@ -496,6 +496,8 @@ export async function apply(ctx, config) {
     member.name = activityName.length > 0 && activityName !== member.openid ? activityName : ''
   }
   state.cleanupSlots = state.cleanupSlots !== null && typeof state.cleanupSlots === 'object' ? state.cleanupSlots : {}
+  // QQ号 -> QQ资料卡等级缓存（跨群、跨重启复用）
+  state.napcatLevels = state.napcatLevels !== null && typeof state.napcatLevels === 'object' ? state.napcatLevels : {}
   state.groupPages = Array.isArray(state.groupPages)
     ? state.groupPages.filter((item) => item && typeof item.groupOpenid === 'string' && typeof item.token === 'string').slice(-100)
     : []
