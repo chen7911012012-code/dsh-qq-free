@@ -2263,6 +2263,8 @@ export async function apply(ctx, config) {
         joined_at: member.at,
         local_last_at: member.at,
         local_count: 0,
+        level: member.level,
+        qq: member.qq,
       })
     }
     for (const [key, activity] of Object.entries(state.memberActivity)) {
@@ -2293,15 +2295,33 @@ export async function apply(ctx, config) {
       cleanupBusy = false
       return { skipped: true }
     }
+    const mode = ['every', 'monthly'].includes(liveConfig.inactiveCleanupMode)
+      ? liveConfig.inactiveCleanupMode
+      : 'daily'
+    const everyDays = Math.max(1, Math.min(365, Number(liveConfig.inactiveCleanupEveryDays) || 7))
+    const monthDay = Math.max(1, Math.min(31, Number(liveConfig.inactiveCleanupMonthDay) || 1))
+    if (!force && mode === 'monthly' && now.getDate() !== monthDay) {
+      cleanupBusy = false
+      return { skipped: true }
+    }
     const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
     const days = Math.max(1, Number(liveConfig.inactiveCleanupDays) || 30)
     const maxLevel = Math.max(0, Number(liveConfig.inactiveCleanupMaxLevel) || 1)
     const results = []
     try {
       for (const groupOpenid of enabledGroups) {
-        const slot = `${dateKey} ${configuredTime}`
-        if (!force && state.cleanupSlots[groupOpenid] === slot) continue
-        state.cleanupSlots[groupOpenid] = slot
+        const lastDate = String(state.cleanupSlots[groupOpenid] ?? '').slice(0, 10)
+        let due = true
+        if (!force && mode === 'every') {
+          const last = Date.parse(`${lastDate}T00:00:00`)
+          due = !Number.isFinite(last) || (Date.now() - last) >= everyDays * 86_400_000
+        } else if (!force && mode === 'monthly') {
+          due = lastDate.slice(0, 7) !== dateKey.slice(0, 7)
+        } else if (!force && mode === 'daily') {
+          due = lastDate !== dateKey
+        }
+        if (!due) continue
+        state.cleanupSlots[groupOpenid] = `${dateKey} ${configuredTime}`
         persistState()
         const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
         const groupResult = { groupOpenid, name: target?.name ?? '', removed: 0, skipped: 0, unknownLevel: 0, warning: '', error: '' }
@@ -2326,13 +2346,14 @@ export async function apply(ctx, config) {
             const role = String(member.member_role ?? '')
             if (member.bot === true || role === 'owner' || role === 'admin') { groupResult.skipped += 1; continue }
             if (isOwnerMember(memberOpenid) || isGroupDelegate(groupOpenid, memberOpenid)) { groupResult.skipped += 1; continue }
-            const levelRaw = member.level ?? member.member_level ?? member.group_level
+            const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+            const levelRaw = member.level ?? member.member_level ?? member.group_level ?? record?.level
             let level = Number(levelRaw)
             if (!Number.isFinite(level)) {
-              // 官方接口不返回等级时，用本地发言次数估算：少于 10 条按 1 级
+              // 没有 QQ 群等级时用本地发言次数估算：少于 10 条按 1 级
               level = (Number(member.local_count) || 0) >= 10 ? 2 : 1
             }
-            if (level >= 2 || level > maxLevel) { groupResult.skipped += 1; continue }
+            if (level > maxLevel) { groupResult.skipped += 1; continue }
             const activity = state.memberActivity[`${groupOpenid}:${memberOpenid}`]
             const lastRaw = activity?.lastAt ?? member.joined_at ?? member.local_last_at
             const lastAt = Date.parse(String(lastRaw ?? ''))
