@@ -1574,7 +1574,31 @@ export async function apply(ctx, config) {
         logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
       }
     }
+    await enrichJoinRequest(entry).catch(() => {})
     queueJoinRequest(entry)
+  }
+
+  /** 入群申请补充 QQ号/等级：申请人还不是群成员，等级一般拿不到；QQ号用 NapCat 的申请列表补。 */
+  async function enrichJoinRequest(entry) {
+    const known = state.members.find((item) => item.groupOpenid === entry.groupOpenid && item.openid === entry.memberOpenid)
+    if (known) {
+      if (known.qq) entry.qq = String(known.qq)
+      if (Number.isFinite(Number(known.level))) entry.level = Number(known.level)
+    }
+    if (napcatClient.status().connected !== true) return
+    const requests = await napcatClient.listJoinRequests()
+    const targetName = normalizeGroupName(state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name)
+    const applicant = normalizeGroupName(entry.username)
+    const match = requests.find((item) => {
+      const sameName = applicant.length > 0 && normalizeGroupName(item.requester_nick) === applicant
+      if (!sameName) return false
+      if (targetName.length === 0) return true
+      return normalizeGroupName(item.group_name) === targetName
+    })
+    if (match) {
+      const qq = String(match.invitor_uin ?? match.user_id ?? '').trim()
+      if (/^\d{5,}$/.test(qq)) entry.qq = qq
+    }
   }
 
   function joinNoticeCode(entry) {
@@ -3462,6 +3486,47 @@ export async function apply(ctx, config) {
       kind: 'member-names',
     })
     return { updated, enriched, candidates, mapped, unmatched }
+  }
+
+  /**
+   * 查某个成员的 QQ号 / 群等级：优先用本地 NapCat 同步结果，缺失时按群名+入群时间/唯一昵称
+   * 现查一次并写回成员记录。只读，不发消息。
+   */
+  async function napcatMemberMeta(groupOpenid, memberOpenid) {
+    const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+    const hasMeta = record && String(record.qq ?? '').length > 0 && Number.isFinite(Number(record.level))
+    if (hasMeta || napcatClient.status().connected !== true) {
+      return record ? { qq: record.qq, level: record.level, name: record.name } : null
+    }
+    const groups = await napcatClient.listGroups()
+    const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    const groupId = groupTarget ? napcatGroupIdFor(groupTarget, groups) : ''
+    if (groupId.length === 0) return record ? { qq: record.qq, level: record.level, name: record.name } : null
+    const members = await napcatClient.listMembers(groupId)
+    let match = null
+    const joinSeconds = joinTimeSeconds(state.memberJoins[`${groupOpenid}:${memberOpenid}`])
+    if (joinSeconds > 0) {
+      const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 2)
+      if (found.length === 1) match = found[0]
+    }
+    if (match === null && record && String(record.name ?? '').trim().length > 0) {
+      const key = normalizeGroupName(record.name)
+      const found = members.filter((member) => normalizeGroupName(member.card ?? member.nickname) === key)
+      if (found.length === 1) match = found[0]
+    }
+    if (match === null) return record ? { qq: record.qq, level: record.level, name: record.name } : null
+    const qq = String(match.user_id ?? '')
+    const level = Number(match.level)
+    if (record) {
+      if (qq.length > 0) record.qq = qq
+      if (Number.isFinite(level)) record.level = level
+      if (String(record.name ?? '').trim().length === 0) {
+        const name = String(match.card ?? '').trim() || String(match.nickname ?? '').trim()
+        if (name.length > 0) record.name = name.slice(0, 80)
+      }
+      persistState()
+    }
+    return { qq, level: Number.isFinite(level) ? level : undefined, name: record?.name }
   }
 
   ctx.effect(() => {
