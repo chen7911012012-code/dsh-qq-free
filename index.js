@@ -2065,7 +2065,7 @@ export async function apply(ctx, config) {
     }
     return {
       handled: true,
-      reply: joinVerifyFailureAction() === 'mute'
+      reply: joinVerifyFailAction() === 'mute'
         ? `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被禁言 ${joinVerifyMuteMinutes()} 分钟）。`
         : `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被移出群聊）。`,
     }
