@@ -1070,6 +1070,17 @@ const remoteSend = await httpCall(`${remoteBase}/api/send`, {
   body: { targetId, text: '远程网页发送测试' },
 })
 check('远程网页可发言', remoteSend.status === 200 && remoteSend.json().ok === true)
+// 主网页也能改验证失败处理（直接生效）
+const remoteJvSave = await httpCall(`${remoteBase}/api/joinVerifySettings`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { failAction: 'mute', muteMinutes: 45 },
+})
+check('主网页可保存验证失败处理', remoteJvSave.status === 200
+  && remoteJvSave.json().joinVerify?.failAction === 'mute'
+  && remoteJvSave.json().joinVerify?.muteMinutes === 45, JSON.stringify(remoteJvSave.json()))
+const remotePageHtml2 = (await httpCall(`${remoteBase}/`)).text
+check('主网页有验证失败处理控件', remotePageHtml2.includes('id="jvFailAction"') && remotePageHtml2.includes('id="jvFailSave"'))
+await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
 
 result = await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: false, expiresAt: '' })
 const groupToken = result.body.state?.groupPages?.[0]?.token
