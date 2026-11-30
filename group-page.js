@@ -492,13 +492,13 @@ function renderMentionOptions() {
     const openid = String(item.openid || '');
     if (openid.length === 0 || seen.has(openid)) continue;
     const label = item.name && String(item.name).trim().length > 0 ? item.name : ('成员' + openid.slice(-6));
-    if (keyword.length > 0
-      && String(label).toLowerCase().indexOf(keyword) < 0
-      && openid.toLowerCase().indexOf(keyword) < 0) continue;
+    const extra = (item.qq ? ' · QQ ' + item.qq : '') + (item.level != null ? ' · 本群Lv ' + item.level : '');
+    const haystack = (label + ' ' + (item.name || '') + ' ' + (item.qq || '') + ' ' + openid + ' ' + extra).toLowerCase();
+    if (keyword.length > 0 && haystack.indexOf(keyword) < 0) continue;
     seen.add(openid);
     const option = document.createElement('option');
     option.value = openid;
-    option.textContent = '@' + label;
+    option.textContent = '@' + label + extra;
     mention.appendChild(option);
   }
   if (keep.length > 0 && seen.has(keep)) mention.value = keep;
@@ -575,6 +575,7 @@ $('memberRefresh').onclick = async () => {
   }
 };
 $('memberSearch').oninput = () => renderMentionOptions();
+$('memberSearch').onfocus = () => { void loadGroupMembers(); };
 $('mention').onfocus = () => { void loadGroupMembers(); };
 $('mention').onmousedown = () => { void loadGroupMembers(); };
 $('genBtn').onclick = () => act('generate', { topic: $('topic').value, mention: $('mention').value || '' });$('joinList').onclick = (event) => {
