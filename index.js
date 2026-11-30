@@ -1613,18 +1613,22 @@ export async function apply(ctx, config) {
       // 群名对不上时，只要昵称唯一命中就先用
       match = requests.find((item) => matchNames(item).includes(applicant))
     }
-    if (match) {
-      const qq = String(match.invitor_uin ?? match.user_id ?? '').trim()
-      if (/^\d{5,}$/.test(qq)) {
-        entry.qq = qq
-        // 申请人还不是群成员，但可以查 QQ 资料卡拿 QQ 等级
-        try {
-          const stranger = await napcatClient.getStrangerInfo(qq)
-          const qqLevel = Number(stranger?.qqLevel ?? stranger?.level)
-          if (Number.isFinite(qqLevel) && qqLevel > 0) entry.qqLevel = qqLevel
-        } catch {
-          // 查不到资料卡就保持未知
-        }
+    let joinQq = match ? String(match.invitor_uin ?? match.user_id ?? '').trim() : ''
+    if (!/^\d{5,}$/.test(joinQq) && applicant.length > 0) {
+      // 申请列表里没有时，用 NapCat 实时推送的入群申请事件补 QQ 号
+      const eventMatch = [...napcatEventCache.requests].reverse().find((item) => /^\d{5,}$/.test(item.userId)
+        && normalizeGroupName(item.nickname) === applicant)
+      if (eventMatch) joinQq = eventMatch.userId
+    }
+    if (/^\d{5,}$/.test(joinQq)) {
+      entry.qq = joinQq
+      // 申请人还不是群成员，但可以查 QQ 资料卡拿 QQ 等级
+      try {
+        const stranger = await napcatClient.getStrangerInfo(joinQq)
+        const qqLevel = Number(stranger?.qqLevel ?? stranger?.level)
+        if (Number.isFinite(qqLevel) && qqLevel > 0) entry.qqLevel = qqLevel
+      } catch {
+        // 查不到资料卡就保持未知
       }
       persistState()
     }
@@ -2978,9 +2982,39 @@ export async function apply(ctx, config) {
     if (joinedAt.length === 0) joinedAt = String(state.memberJoins[`${groupOpenid}:${memberOpenid}`] ?? '')
     // QQ号 / QQ群等级：官方接口拿不到，用 NapCat 只读同步结果补
     const meta = await napcatMemberMeta(groupOpenid, memberOpenid, username).catch(() => null)
-    const qq = String(meta?.qq ?? record?.qq ?? '').trim()
-    const levelValue = Number(meta?.level ?? record?.level)
-    const qqLevelValue = Number(meta?.qqLevel ?? record?.qqLevel)
+    let metaQq = String(meta?.qq ?? record?.qq ?? '').trim()
+    let metaLevel = meta?.level ?? record?.level
+    let metaQqLevel = meta?.qqLevel ?? record?.qqLevel
+    // NapCat 成员匹配不到时，用 NapCat 群消息事件按「同群 + 相同内容 + 时间接近」反查 QQ 号
+    if (metaQq.length === 0 && String(data.content ?? '').length > 0) {
+      const resolved = await napcatQqFromMessage(groupOpenid, data.content, data.timestamp ?? data.time ?? '').catch(() => '')
+      if (resolved.length > 0) {
+        metaQq = resolved
+        try {
+          const groups = await napcatClient.listGroups()
+          const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+          const groupId = groupTarget ? napcatGroupIdFor(groupTarget, groups) : ''
+          if (groupId.length > 0) {
+            const detail = await napcatClient.getMemberInfo(groupId, resolved)
+            const level = Number(detail?.level)
+            const qqLevel = Number(detail?.qq_level)
+            if (Number.isFinite(level)) metaLevel = level
+            if (Number.isFinite(qqLevel) && qqLevel > 0) metaQqLevel = qqLevel
+          }
+        } catch {
+          // 详情失败就只显示 QQ 号
+        }
+        if (record) {
+          record.qq = resolved
+          if (Number.isFinite(Number(metaLevel))) record.level = Number(metaLevel)
+          if (Number.isFinite(Number(metaQqLevel)) && Number(metaQqLevel) > 0) record.qqLevel = Number(metaQqLevel)
+          persistState()
+        }
+      }
+    }
+    const qq = metaQq
+    const levelValue = Number(metaLevel)
+    const qqLevelValue = Number(metaQqLevel)
     const qqLevel = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知'
     const groupLevel = Number.isFinite(levelValue) ? `Lv ${levelValue}` : '未知'
     const lines = [
@@ -3747,6 +3781,31 @@ export async function apply(ctx, config) {
    * 查某个成员的 QQ号 / 群等级：优先用本地 NapCat 同步结果，缺失时按群名+入群时间/唯一昵称
    * 现查一次并写回成员记录。只读，不发消息。
    */
+  /** 从 NapCat 群消息事件里按「同群 + 相同文本 + 时间接近」找发消息人的 QQ 号。 */
+  function stripMentionText(value) {
+    return String(value ?? '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\[CQ:[^\]]*\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+  async function napcatQqFromMessage(groupOpenid, content, eventTime) {
+    if (napcatClient.status().connected !== true) return ''
+    const text = stripMentionText(content)
+    if (text.length === 0) return ''
+    const groups = await napcatClient.listGroups()
+    const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    const groupId = target ? napcatGroupIdFor(target, groups) : ''
+    if (groupId.length === 0) return ''
+    const parsed = Date.parse(String(eventTime ?? ''))
+    const seconds = Number.isFinite(parsed) ? parsed / 1000 : (Number(eventTime) || 0)
+    const candidates = napcatEventCache.messages.filter((item) => item.groupId === String(groupId)
+      && stripMentionText(item.text) === text
+      && (seconds <= 0 || Math.abs(item.time - seconds) <= 15))
+    if (candidates.length === 0) return ''
+    return String(candidates[candidates.length - 1].userId ?? '')
+  }
+
   async function napcatMemberMeta(groupOpenid, memberOpenid, hintName = '') {
     const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
     const fallback = record ? { qq: record.qq, level: record.level, qqLevel: record.qqLevel, name: record.name } : null
@@ -5157,6 +5216,7 @@ export async function apply(ctx, config) {
         ...napcatClient.status(),
         levelSync: { ...levelSync },
         levelsCached: Object.keys(state.napcatLevels).length,
+        events: { messages: napcatEventCache.messages.length, requests: napcatEventCache.requests.length },
       },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
