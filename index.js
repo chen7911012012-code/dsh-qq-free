@@ -1624,6 +1624,16 @@ export async function apply(ctx, config) {
     return date.toLocaleString('zh-CN', { hour12: false })
   }
 
+  /** 入群时间：2025年-04月-12日-10:20 */
+  function formatJoinTime(value) {
+    const text = String(value ?? '').trim()
+    if (text.length === 0) return ''
+    const date = new Date(text)
+    if (Number.isNaN(date.getTime())) return text
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${date.getFullYear()}年-${pad(date.getMonth() + 1)}月-${pad(date.getDate())}日-${pad(date.getHours())}:${pad(date.getMinutes())}`
+  }
+
   function joinNoticeText(entry, avatarIncluded) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
@@ -2961,7 +2971,7 @@ export async function apply(ctx, config) {
       `QQ号：${qq.length > 0 ? qq : '未知（官方接口不提供 openid 映射，可用 NapCat 同步）'}`,
       `QQ等级：${qqLevel}`,
       `本群等级：${groupLevel}`,
-      `入群时间：${joinedAt ? formatApplyTime(joinedAt) : '未知'}`,
+      `入群时间：${joinedAt ? formatJoinTime(joinedAt) : '未知'}`,
     ]
     const note = operatorNote(data, memberOpenid)
     if (note.length > 0) lines.push(note)
@@ -3558,6 +3568,25 @@ export async function apply(ctx, config) {
       joinAt: Number(member.join_time) > 0 ? new Date(Number(member.join_time) * 1000).toISOString() : '',
       role: String(member.role ?? 'member'),
     }))
+    // 成员列表接口的 qq_level 恒为 0，只有成员详情才有真实 QQ 等级：并发补齐（最多 500 人）
+    const missing = members.filter((member) => member.qq.length > 0 && member.qqLevel === null)
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < missing.length) {
+        const member = missing[cursor]
+        cursor += 1
+        try {
+          const info = await napcatClient.getMemberInfo(groupId, member.qq)
+          const qqLevel = Number(info?.qq_level)
+          if (Number.isFinite(qqLevel) && qqLevel > 0) member.qqLevel = qqLevel
+          const level = Number(info?.level)
+          if (Number.isFinite(level)) member.level = level
+        } catch {
+          // 单个详情失败就保持未知
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(12, Math.max(1, missing.length)) }, worker))
     napcatRosterCache.set(groupOpenid, { at: Date.now(), members })
     return members
   }
