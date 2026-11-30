@@ -277,6 +277,20 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">入群验证失败处理</strong>
+        <div class="muted">验证失败（超时或错误 2 次）后：踢出本群，或禁言自定义时长。全局生效；分群网页修改需要申请。</div>
+        <div class="row">
+          <select id="jvFailAction">
+            <option value="kick">1. 踢出本群</option>
+            <option value="mute">2. 禁言（自定义时长）</option>
+          </select>
+          <input id="jvFailMinutes" type="number" min="1" max="43200" placeholder="分钟">
+          <button id="jvFailSave">保存</button>
+        </div>
+        <div class="notice hidden" id="jvFailNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">正在人机验证的新成员</strong>
         <div class="muted">跳过本次 = 直接放行，不踢人；「整群跳过」会放行该群所有正在验证的人。</div>
         <div class="list" id="verifyList"></div>
