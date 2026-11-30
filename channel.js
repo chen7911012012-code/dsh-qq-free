@@ -447,6 +447,8 @@ export function createChatChannel(deps) {
           memberOpenid: asker,
           username: String(data.author?.member_nickname ?? data.author?.username ?? ''),
           memberRole: String(data.author?.member_role ?? ''),
+          content: String(data.content ?? ''),
+          timestamp: String(data.timestamp ?? ''),
         })
       } catch {
         // 成员目录只是辅助信息，失败不影响回复
