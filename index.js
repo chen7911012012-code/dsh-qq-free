@@ -3942,6 +3942,7 @@ export async function apply(ctx, config) {
         .slice(-100)
         .map((item) => ({ ...item, name: memberDisplayName(item.name, item.openid) })),
       memberSync: memberSyncInfo(groupOpenid),
+      napcatConnected: napcatClient.status().connected === true,
       // 还没有昵称的成员数（官方入群事件不带昵称，等发言/被 @ 或拿到成员列表权限后补全）
       unnamedMembers: state.members.filter((item) => item.groupOpenid === groupOpenid
         && (!item.name || String(item.name).trim().length === 0)).length,
