@@ -584,7 +584,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       commands: '群管理命令', moderation: '违禁词', info: '获取信息',
     }
     ;(state.groupChangeRequests || []).forEach(function (req) {
-      var kindLabel = { features: '打开功能', joinVerify: '打开入群人机验证', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过' }[req.kind] || '未知申请'
+      var kindLabel = { features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过' }[req.kind] || '未知申请'
       var target = (state.targets || []).filter(function (t) { return t.openid === req.groupOpenid })[0]
       var groupName = req.groupName || (target && target.name) || '未知群'
       var memberName = '该成员'
