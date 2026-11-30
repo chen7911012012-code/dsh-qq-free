@@ -110,6 +110,9 @@ const DEFAULT_CONFIG = {
   ownerOpenid: '',
   joinVerifyEnabled: false,
   joinVerifyGroups: [],
+  // 入群验证失败怎么处理：kick=踢出本群（默认），mute=禁言自定义时长
+  joinVerifyFailAction: 'kick',
+  joinVerifyMuteMinutes: 60,
   fortuneEnabled: true,
   fortuneGroups: [],
   fortuneImageEnabled: true,
