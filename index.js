@@ -4122,6 +4122,9 @@ export async function apply(ctx, config) {
     joinAnswer(body) {
       return handleJoinAnswer(body)
     },
+    joinLevel(body) {
+      return handleJoinLevel(body)
+    },
     joinVerifySkip(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       const memberOpenid = String(body.memberOpenid ?? '').trim()
@@ -4347,6 +4350,10 @@ export async function apply(ctx, config) {
         .slice(-20)
         .reverse(),
       joinAnswer: state.joinAnswers[groupOpenid] ?? { enabled: false, question: '', answer: '' },
+      joinLevel: {
+        enabled: state.joinLevelRules[groupOpenid]?.enabled === true,
+        minLevel: Math.max(1, Math.min(300, Number(state.joinLevelRules[groupOpenid]?.minLevel) || 30)),
+      },
       welcome: {
         ...getGroupWelcome(groupOpenid),
         joinNotice: liveConfig.joinNoticeEnabled !== false,
@@ -4519,6 +4526,20 @@ export async function apply(ctx, config) {
       }
       return { joinAnswer: saveJoinAnswer({ groupOpenid, enabled: wantsEnable, question, answer }) }
     }
+    if (action === 'join-level-save') {
+      // 分群网页的打开与修改都走申请，管理员同意后生效
+      assertFeaturesNotAllBlocked(groupOpenid)
+      return {
+        request: createGroupRequest({
+          groupOpenid,
+          kind: 'joinLevel',
+          payload: {
+            enabled: body.enabled === true,
+            minLevel: Math.max(1, Math.min(300, Math.round(Number(body.minLevel) || 30))),
+          },
+        }),
+      }
+    }
     if (action === 'join-verify-cancel') {
       let count = 0
       for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
@@ -4653,6 +4674,7 @@ export async function apply(ctx, config) {
     welcome: '打开入群欢迎',
     manager: '添加代管',
     joinAnswer: '打开入群问答自动通过',
+    joinLevel: '按 QQ 等级自动同意入群',
     joinVerifyFail: '修改入群验证失败处理',
   }
 
@@ -4676,6 +4698,7 @@ export async function apply(ctx, config) {
     if (request.kind === 'welcome') return `开启入群欢迎，文案：${String(payload.text ?? '').trim() || '（空）'}`
     if (request.kind === 'manager') return `代管：${String(payload.name ?? '').trim() || String(payload.memberOpenid ?? '').slice(-6)}`
     if (request.kind === 'joinAnswer') return `问题：${payload.question || '（未填写）'} · 答案：${payload.answer || ''}`
+    if (request.kind === 'joinLevel') return `按 QQ 等级自动同意 · Lv ${Number(payload.minLevel) || 30}${payload.enabled === true ? '' : '（关闭）'}`
     if (request.kind === 'cleanup') return `开启清理 · ${payload.time || '03:00'} · 未发言 ${payload.days || 30} 天`
     return '开启'
   }
