@@ -343,6 +343,9 @@ function fmtJoinTime(value) {
         ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
         : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试用 NapCat 只读补全。';
   $('memberSource').textContent = memberSyncHint;
+  if (data.napcatLevelSync && data.napcatLevelSync.running === true) {
+    $('memberSource').textContent += ' ｜ QQ等级后台补全中 ' + (data.napcatLevelSync.done || 0) + '/' + (data.napcatLevelSync.total || 0) + '（完成后再刷新本页）';
+  }
   if (napcatMembers.length > 0) {
     $('memberSource').textContent += ' ｜ NapCat 群成员 ' + napcatMembers.length + ' 人（只读展示，未同步 openid 的不能 @）';
   }
@@ -545,7 +548,7 @@ $('memberRefresh').onclick = async () => {
     groupMentionLoading = false;
     await load();
     toast(result && result.viaNapcat
-      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项；QQ等级正在后台补全，稍后刷新可见' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
       : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
   } catch (error) {
     toast(error.status === 403 ? '你无权限' : error.message);
