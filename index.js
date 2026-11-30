@@ -2057,7 +2057,7 @@ export async function apply(ctx, config) {
       const name = entry.name || '新成员'
       return {
         handled: true,
-        reply: joinVerifyFailureAction() === 'mute'
+        reply: joinVerifyFailAction() === 'mute'
           ? `验证失败 2 次，已将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
           : `验证失败 2 次，已将 ${name} 移出群聊。`,
         afterReply: async () => { await penalizeUnverified(entry) },
