@@ -290,6 +290,9 @@ window.__ModuleLoader__.load({
       const [jvMuteMinutes, setJvMuteMinutes] = useState(60)
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
+      const [napcatRosterGroup, setNapcatRosterGroup] = useState('')
+      const [napcatRoster, setNapcatRoster] = useState([])
+      const [napcatRosterBusy, setNapcatRosterBusy] = useState(false)
       const [cleanupForm, setCleanupForm] = useState(null)
       const [gpForm, setGpForm] = useState({ groupOpenid: '', expiresAt: '', token: '', say: true, joinApprove: true, memberManage: true, settings: true })
       const [fortuneForm, setFortuneForm] = useState(null)
@@ -376,6 +379,12 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { void loadQa() }, [loadQa])
       useEffect(() => { void loadQa() }, [data?.qa?.count, data?.qa?.hits, loadQa])
+      useEffect(() => {
+        if (napcatRosterGroup === '' && data) {
+          const first = (data.targets ?? []).find((item) => item.scope === 'group')
+          if (first) setNapcatRosterGroup(first.openid)
+        }
+      }, [data, napcatRosterGroup])
 
       useEffect(() => {
         if (data === null) return
