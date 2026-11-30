@@ -1074,7 +1074,27 @@ window.__ModuleLoader__.load({
         const result = await run('napcat-sync', () => request('/qq-free/napcat-sync', {}))
         if (result === null) return
         const unmatched = Array.isArray(result.unmatched) ? result.unmatched.length : 0
-        flash('ok', `已用 NapCat 补全 ${result.updated ?? 0} 个成员昵称${unmatched > 0 ? `（${unmatched} 个群未匹配）` : ''}。`)
+        flash('ok', `已用 NapCat 补全 ${result.updated ?? 0} 个成员昵称、${result.enriched ?? 0} 条 QQ号/等级${unmatched > 0 ? `（${unmatched} 个群未匹配）` : ''}。`)
+        if (napcatRosterGroup.length > 0) void loadNapcatRoster()
+      }
+
+      async function loadNapcatRoster() {
+        const groupOpenid = String(napcatRosterGroup || '').trim()
+        if (groupOpenid.length === 0) {
+          flash('error', '先在列表里选一个群聊')
+          return
+        }
+        setNapcatRosterBusy(true)
+        try {
+          const result = await request('/qq-free/napcat-roster', { groupOpenid })
+          const members = Array.isArray(result?.members) ? result.members : []
+          setNapcatRoster(members)
+          flash('ok', `已加载 NapCat 群成员 ${members.length} 人（只读，不能 @ / 踢人）。`)
+        } catch (error) {
+          flash('error', error instanceof Error ? error.message : String(error))
+        } finally {
+          setNapcatRosterBusy(false)
+        }
       }
 
       async function saveCleanup() {
@@ -2596,7 +2616,29 @@ window.__ModuleLoader__.load({
               h('p', { className: 'qqf-hint' },
                 `状态：${data.napcat?.connected === true ? '已连接' : (data.napcat?.running === true ? '连接中/未连接' : '未启用')}`
                 + (data.napcat?.loginNickname ? ` · 登录：${data.napcat.loginNickname}` : '')
-                + (data.napcat?.lastError ? ` · ${data.napcat.lastError}` : ''))),
+                + (data.napcat?.lastError ? ` · ${data.napcat.lastError}` : '')),
+              h('div', { className: 'qqf-row' },
+                h('select', {
+                  className: 'qqf-select', value: napcatRosterGroup,
+                  onChange: (event) => setNapcatRosterGroup(event.target.value),
+                },
+                  h('option', { value: '' }, '选择群聊…'),
+                  groupTargets.map((target) => h('option', { key: target.id, value: target.openid }, target.name))),
+                h('button', {
+                  className: 'qqf-btn', disabled: napcatRosterBusy || napcatRosterGroup.length === 0 || data.napcat?.connected !== true,
+                  onClick: () => void loadNapcatRoster(),
+                }, napcatRosterBusy ? '加载中…' : '加载群成员名单')),
+              napcatRoster.length > 0
+                ? h('ul', { className: 'qqf-targets' },
+                  napcatRoster.slice(0, 200).map((member, index) => h('li', { key: `${member.qq}-${index}`, className: 'qqf-target' },
+                    h('div', { className: 'qqf-target-main' },
+                      h('span', { className: 'qqf-target-name' }, member.name || `QQ ${member.qq}`),
+                      h('span', { className: 'qqf-hint' },
+                        `QQ ${member.qq || '未知'} · 等级 ${member.level == null ? '未知' : `Lv ${member.level}`}`
+                        + (member.joinAt ? ` · 入群 ${new Date(member.joinAt).toLocaleString('zh-CN', { hour12: false })}` : ''))))))
+                : h('p', { className: 'qqf-empty' }, data.napcat?.connected === true
+                  ? '需要看群成员时点「加载群成员名单」（只读，最多 500 人）。'
+                  : 'NapCat 未连接。')),
 
             h(Card, {
               title: '沉默低等级成员清理',
