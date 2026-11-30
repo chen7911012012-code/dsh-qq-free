@@ -319,8 +319,13 @@ function render() {
   $('joinList').innerHTML = joins.map((item) => '<li class="item"><div><div>' + esc(memberLabel(item.username, item.memberOpenid)) + '</div><div class="muted">' + esc(item.memberOpenid) + '</div></div><div class="row"><button class="sm" data-join="approve" data-id="' + esc(item.memberOpenid) + '">同意</button><button class="sm danger" data-join="decline" data-id="' + esc(item.memberOpenid) + '">拒绝</button></div></li>').join('');
   $('joinEmpty').style.display = joins.length ? 'none' : 'block';
   const members = data.members || [];
-  $('memberList').innerHTML = members.map((item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>').join('');
-  $('memberEmpty').style.display = members.length ? 'none' : 'block';
+  const napcatMembers = Array.isArray(data.napcatMembers) ? data.napcatMembers : [];
+  const officialQq = new Set(members.map((item) => String(item.qq || '')).filter(Boolean));
+  const extraNapcatMembers = napcatMembers.filter((item) => !item.qq || !officialQq.has(String(item.qq)));
+  const memberRow = (item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + (item.qq ? ' · QQ ' + esc(item.qq) : '') + (item.level != null ? ' · Lv ' + esc(item.level) : '') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>';
+  const napcatRow = (item) => '<li class="item"><div><div>' + esc(item.name || ('QQ ' + item.qq)) + '</div><div class="muted">' + esc('QQ ' + (item.qq || '未知') + ' · 等级 ' + (item.level == null ? '未知' : 'Lv ' + item.level)) + (item.joinAt ? ' · 入群 ' + esc(new Date(item.joinAt).toLocaleString('zh-CN', { hour12: false })) : '') + ' · 只读（NapCat，未同步 openid）</div></div></li>';
+  $('memberList').innerHTML = members.map(memberRow).join('') + extraNapcatMembers.map(napcatRow).join('');
+  $('memberEmpty').style.display = (members.length + extraNapcatMembers.length) ? 'none' : 'block';
   // 成员列表可信度：成员名单靠发言/入群/退群事件同步；同步接口需要白名单权限
   const memberSync = data.memberSync || null;
   const memberSyncHint = data.napcatConnected === true
@@ -331,6 +336,9 @@ function render() {
         ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
         : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试用 NapCat 只读补全。';
   $('memberSource').textContent = memberSyncHint;
+  if (napcatMembers.length > 0) {
+    $('memberSource').textContent += ' ｜ NapCat 群成员 ' + napcatMembers.length + ' 人（只读展示，未同步 openid 的不能 @）';
+  }
   const unnamed = Number(data.unnamedMembers) || 0;
   if (unnamed > 0) {
     $('memberSource').textContent += '（其中 ' + unnamed + ' 位还没有昵称：官方入群事件不带昵称，等他们发言/被 @，或拿到「获取群成员列表」权限同步后就会显示真实名字）';
