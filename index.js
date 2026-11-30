@@ -468,6 +468,13 @@ export async function apply(ctx, config) {
     ? state.joinVerifications.filter((item) => item && typeof item.groupOpenid === 'string' && typeof item.memberOpenid === 'string').slice(-200)
     : []
   state.memberActivity = state.memberActivity !== null && typeof state.memberActivity === 'object' ? state.memberActivity : {}
+  // 旧版本在昵称缺失时把 openid 存成了名字：能从活跃记录找回昵称就找回，否则清空，展示时回退成「成员<尾号>」
+  for (const member of state.members) {
+    if (typeof member.name !== 'string' || member.name !== member.openid) continue
+    const activity = state.memberActivity[`${member.groupOpenid}:${member.openid}`]
+    const activityName = activity && typeof activity.name === 'string' ? activity.name.trim() : ''
+    member.name = activityName.length > 0 && activityName !== member.openid ? activityName : ''
+  }
   state.cleanupSlots = state.cleanupSlots !== null && typeof state.cleanupSlots === 'object' ? state.cleanupSlots : {}
   state.groupPages = Array.isArray(state.groupPages)
     ? state.groupPages.filter((item) => item && typeof item.groupOpenid === 'string' && typeof item.token === 'string').slice(-100)
