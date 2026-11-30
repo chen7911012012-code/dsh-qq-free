@@ -3551,10 +3551,10 @@ export async function apply(ctx, config) {
    * 注意：NapCat 只有 QQ 号，没有官方 openid，所以这份名单不能用于 @ 或踢人。
    */
   const napcatRosterCache = new Map()
-  async function napcatRosterFor(groupOpenid, { force = false } = {}) {
+  async function napcatRosterFor(groupOpenid, { force = false, levels = false } = {}) {
     if (napcatClient.status().connected !== true) return null
     const cached = napcatRosterCache.get(groupOpenid)
-    if (!force && cached && Date.now() - cached.at < 5 * 60_000) return cached.members
+    if (cached && !force) return cached.members
     const groups = await napcatClient.listGroups()
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     const groupId = target ? napcatGroupIdFor(target, groups) : ''
@@ -3568,25 +3568,28 @@ export async function apply(ctx, config) {
       joinAt: Number(member.join_time) > 0 ? new Date(Number(member.join_time) * 1000).toISOString() : '',
       role: String(member.role ?? 'member'),
     }))
-    // 成员列表接口的 qq_level 恒为 0，只有成员详情才有真实 QQ 等级：并发补齐（最多 500 人）
-    const missing = members.filter((member) => member.qq.length > 0 && member.qqLevel === null)
-    let cursor = 0
-    const worker = async () => {
-      while (cursor < missing.length) {
-        const member = missing[cursor]
-        cursor += 1
-        try {
-          const info = await napcatClient.getMemberInfo(groupId, member.qq)
-          const qqLevel = Number(info?.qq_level)
-          if (Number.isFinite(qqLevel) && qqLevel > 0) member.qqLevel = qqLevel
-          const level = Number(info?.level)
-          if (Number.isFinite(level)) member.level = level
-        } catch {
-          // 单个详情失败就保持未知
+    // 成员列表接口的 qq_level 恒为 0，只有成员详情才有真实 QQ 等级。
+    // 按需补全（最多 200 人，并发 30），避免打开网页时长时间等待。
+    if (levels) {
+      const missing = members.filter((member) => member.qq.length > 0 && member.qqLevel === null).slice(0, 200)
+      let cursor = 0
+      const worker = async () => {
+        while (cursor < missing.length) {
+          const member = missing[cursor]
+          cursor += 1
+          try {
+            const info = await napcatClient.getMemberInfo(groupId, member.qq)
+            const qqLevel = Number(info?.qq_level)
+            if (Number.isFinite(qqLevel) && qqLevel > 0) member.qqLevel = qqLevel
+            const level = Number(info?.level)
+            if (Number.isFinite(level)) member.level = level
+          } catch {
+            // 单个详情失败就保持未知
+          }
         }
       }
+      await Promise.all(Array.from({ length: Math.min(30, Math.max(1, missing.length)) }, worker))
     }
-    await Promise.all(Array.from({ length: Math.min(12, Math.max(1, missing.length)) }, worker))
     napcatRosterCache.set(groupOpenid, { at: Date.now(), members })
     return members
   }
