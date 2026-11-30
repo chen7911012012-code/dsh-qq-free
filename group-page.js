@@ -318,12 +318,19 @@ function render() {
   const joins = data.pendingJoins || [];
   $('joinList').innerHTML = joins.map((item) => '<li class="item"><div><div>' + esc(memberLabel(item.username, item.memberOpenid)) + '</div><div class="muted">' + esc(item.memberOpenid) + '</div></div><div class="row"><button class="sm" data-join="approve" data-id="' + esc(item.memberOpenid) + '">同意</button><button class="sm danger" data-join="decline" data-id="' + esc(item.memberOpenid) + '">拒绝</button></div></li>').join('');
   $('joinEmpty').style.display = joins.length ? 'none' : 'block';
+function fmtJoinTime(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '年-' + p(d.getMonth() + 1) + '月-' + p(d.getDate()) + '日-' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
   const members = data.members || [];
   const napcatMembers = Array.isArray(data.napcatMembers) ? data.napcatMembers : [];
   const officialQq = new Set(members.map((item) => String(item.qq || '')).filter(Boolean));
   const extraNapcatMembers = napcatMembers.filter((item) => !item.qq || !officialQq.has(String(item.qq)));
-  const memberRow = (item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + (item.qq ? ' · QQ ' + esc(item.qq) : '') + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level != null ? 'Lv ' + esc(item.level) : '未知') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>';
-  const napcatRow = (item) => '<li class="item"><div><div>' + esc(item.name || ('QQ ' + item.qq)) + '</div><div class="muted">' + esc('QQ ' + (item.qq || '未知')) + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知（列表接口不返回）') + ' · 本群等级 ' + (item.level == null ? '未知' : 'Lv ' + item.level) + (item.joinAt ? ' · 入群 ' + esc(new Date(item.joinAt).toLocaleString('zh-CN', { hour12: false })) : '') + ' · 只读（NapCat，未同步 openid）</div></div></li>';
+  const memberRow = (item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + (item.qq ? ' · QQ ' + esc(item.qq) : '') + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level != null ? 'Lv ' + esc(item.level) : '未知') + (item.at ? ' · 入群 ' + esc(fmtJoinTime(item.at)) : '') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>';
+  const napcatRow = (item) => '<li class="item"><div><div>' + esc(item.name || ('QQ ' + item.qq)) + '</div><div class="muted">' + esc('QQ ' + (item.qq || '未知')) + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level == null ? '未知' : 'Lv ' + item.level) + (item.joinAt ? ' · 入群 ' + esc(fmtJoinTime(item.joinAt)) : '') + ' · 只读（NapCat，未同步 openid）</div></div></li>';
   $('memberList').innerHTML = members.map(memberRow).join('') + extraNapcatMembers.map(napcatRow).join('');
   $('memberEmpty').style.display = (members.length + extraNapcatMembers.length) ? 'none' : 'block';
   // 成员列表可信度：成员名单靠发言/入群/退群事件同步；同步接口需要白名单权限
