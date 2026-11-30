@@ -3393,6 +3393,9 @@ export async function apply(ctx, config) {
     groupPages(body) {
       return handleGroupPages(body)
     },
+    groupMembers(body) {
+      return { members: groupMemberList(assertGroupOpenid(body.groupOpenid)) }
+    },
     moderation(body) {
       if (String(body.action ?? 'save') === 'reset') {
         if (typeof body.key === 'string' && body.key.length > 0) delete state.strikes[body.key]
@@ -3802,6 +3805,9 @@ export async function apply(ctx, config) {
     }
     if (action === 'members-sync') {
       return { synced: await syncGroupMembers(groupOpenid) }
+    }
+    if (action === 'members-list') {
+      return { members: groupMemberList(groupOpenid) }
     }
     if (action === 'members-clear') {
       return clearGroupMemberRecords(groupOpenid)
@@ -4737,6 +4743,18 @@ export async function apply(ctx, config) {
         }
         const synced = await syncGroupMembers(groupOpenid)
         sendJson(res, 200, { ok: true, synced, state: snapshot() })
+      }),
+    }))
+
+    // @ 群成员下拉框点击后才拉取该群成员，避免每次打开面板都下发全部成员
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/group-members',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
+        sendJson(res, 200, { ok: true, members: groupMemberList(groupOpenid) })
       }),
     }))
 
