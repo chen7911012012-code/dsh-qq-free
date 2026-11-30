@@ -1017,6 +1017,8 @@ window.__ModuleLoader__.load({
         const result = await run('join-verify', () => request('/qq-free/config', {
           joinVerifyEnabled: jvEnabled === true,
           joinVerifyGroups: jvGroups,
+          joinVerifyFailAction: jvFailAction === 'mute' ? 'mute' : 'kick',
+          joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number(jvMuteMinutes) || 60)),
         }))
         if (result !== null) flash('ok', '入群验证设置已保存。')
       }
@@ -2469,6 +2471,21 @@ window.__ModuleLoader__.load({
                   onChange: (event) => setJvEnabled(event.target.checked),
                 }),
                 h('span', null, '启用入群人机验证')),
+              h('label', { className: 'qqf-row' },
+                h('span', null, '验证失败处理：'),
+                h('select', {
+                  className: 'qqf-select', value: jvFailAction,
+                  onChange: (event) => setJvFailAction(event.target.value === 'mute' ? 'mute' : 'kick'),
+                },
+                  h('option', { value: 'kick' }, '1. 踢出本群'),
+                  h('option', { value: 'mute' }, '2. 禁言（自定义时长）')),
+                jvFailAction === 'mute'
+                  ? h('input', {
+                    className: 'qqf-input', type: 'number', min: 1, max: 43200, value: jvMuteMinutes,
+                    onChange: (event) => setJvMuteMinutes(event.target.value),
+                  })
+                  : null,
+                jvFailAction === 'mute' ? h('span', { className: 'qqf-hint' }, '分钟') : null),
               groupTargets.length === 0
                 ? h('p', { className: 'qqf-empty' }, '先添加群聊目标。')
                 : h('div', { className: 'qqf-row' },
