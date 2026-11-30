@@ -965,6 +965,16 @@ if (ws) {
   const verifyCode = readVerifyCode('VERIFY01')
   const verifyImage = sent.slice(beforeVerify).some((item) => item.target.includes('/files') && item.body?.file_type === 1)
   check('新成员收到 @ 和验证码图片', Boolean(verifyMessage) && verifyCode.length === 6 && verifyImage && verifyMessage.body.markdown.content.includes('qqbot-at-user id="VERIFY01"') && verifyMessage.body.markdown.content.includes('图片'))
+  // 验证失败处理设为禁言时，欢迎语最后一句改为「会被禁言」
+  await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'mute', joinVerifyMuteMinutes: 5 })
+  const beforeMuteVerify = sent.length
+  ws.emit({ op: 0, s: 33, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY03', username: '新人三', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(250)
+  const muteVerifyMessage = sent.slice(beforeMuteVerify).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.markdown?.content?.includes('验证码'))
+  check('验证失败设为禁言时提示改为禁言', Boolean(muteVerifyMessage)
+    && muteVerifyMessage.body.markdown.content.includes('超时或回复错误会被禁言'), JSON.stringify(muteVerifyMessage?.body))
+  await call('/qq-free/join-verify/cancel', 'POST', {})
+  await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
   ws.emit({ op: 0, s: 31, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-VERIFY-OK', content: `<@BOT> ${verifyCode}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFY01', member_role: 'member' } } })
   await sleep(150)
   const successReply = sent.slice(beforeVerify).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-VERIFY-OK')
