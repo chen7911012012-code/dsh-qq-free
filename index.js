@@ -20,6 +20,7 @@ import { homedir, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createChatChannel } from './channel.js'
+import { createNapCatClient } from './napcat.js'
 import { createRemoteServer } from './remote.js'
 import { createCloudSync } from './cloud.js'
 import { createGitHubSync } from './github.js'
@@ -123,6 +124,9 @@ const DEFAULT_CONFIG = {
   inactiveCleanupMaxLevel: 1,
   tunnelEnabled: false,
   tunnelBin: '',
+  // NapCat / OneBot 只读同步：只用来读群成员昵称，不回复任何消息（电脑版 QQ 扫码登录 NapCat）
+  napcatSyncEnabled: false,
+  napcatWsUrl: 'ws://127.0.0.1:3001',
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
 }
