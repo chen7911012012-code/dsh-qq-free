@@ -138,6 +138,7 @@ section{display:none}section.on{display:block}
       <h2>入群人机验证</h2>
       <p class="muted">打开功能需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭功能立即生效。</p>
       <label class="check"><input type="checkbox" id="verifyOn"> 在本群启用图片验证码验证</label>
+      <p class="muted" id="verifyFailHint"></p>
       <div class="row" style="margin-top:8px"><button id="verifyBtn">申请开启/关闭</button><button class="ghost" id="cancelVerifyBtn">全部跳过本次验证</button></div>
       <div class="split" style="margin-top:10px"></div>
       <p class="muted">正在验证的新成员（跳过 = 直接放行，不踢人）：</p>
