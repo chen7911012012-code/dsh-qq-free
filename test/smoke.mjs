@@ -973,14 +973,14 @@ if (ws) {
   await sleep(150)
   ws.emit({ op: 0, s: 38, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MUTE-2', content: `<@BOT> ${muteWrong}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFYMUTE1', member_role: 'member' } } })
   await sleep(250)
-  const muteCall = sent.slice(beforeMutePunish).find((item) => item.method === 'POST'
+  const verifyMuteCall = sent.slice(beforeMutePunish).find((item) => item.method === 'POST'
     && item.target.endsWith(`/v2/groups/${GROUP}/restrict_chat_setting`)
     && JSON.stringify(item.body).includes('VERIFYMUTE1'))
   const muteReply = sent.slice(beforeMutePunish).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)
     && String(item.body?.content ?? '').includes('禁言 30 分钟'))
   const muteNoKick = !sent.slice(beforeMutePunish).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFYMUTE1'))
-  check('验证失败按设置禁言自定义时长', Boolean(muteCall) && muteCall.body.members?.[0]?.op === 'add' && Boolean(muteReply) && muteNoKick,
-    JSON.stringify({ muteCall: muteCall?.body, reply: muteReply?.body?.content }))
+  check('验证失败按设置禁言自定义时长', Boolean(verifyMuteCall) && verifyMuteCall.body.members?.[0]?.op === 'add' && Boolean(muteReply) && muteNoKick,
+    JSON.stringify({ muteCall: verifyMuteCall?.body, reply: muteReply?.body?.content }))
   await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
 
   const beforeCancel = sent.length
