@@ -3440,6 +3440,16 @@ export async function apply(ctx, config) {
       const memberOpenid = String(body.memberOpenid ?? '').trim()
       return { skipped: skipJoinVerification(groupOpenid, memberOpenid) }
     },
+    joinVerifySettings(body) {
+      const patch = {}
+      if (body.failAction !== undefined) patch.joinVerifyFailAction = body.failAction === 'mute' ? 'mute' : 'kick'
+      if (body.muteMinutes !== undefined) {
+        const minutes = Number(body.muteMinutes)
+        patch.joinVerifyMuteMinutes = Math.max(1, Math.min(43200, Number.isFinite(minutes) ? Math.round(minutes) : 60))
+      }
+      if (Object.keys(patch).length > 0) saveConfigPatch(patch)
+      return { joinVerify: { failAction: joinVerifyFailAction(), muteMinutes: joinVerifyMuteMinutes() } }
+    },
     async membersSync(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       // auto：主网页打开/切换群时自动尝试，服务端节流；没有权限时返回说明而不是报错弹窗。
@@ -3850,6 +3860,18 @@ export async function apply(ctx, config) {
     if (action === 'join-verify-save') {
       return requestOrApplyToggle(groupOpenid, 'joinVerify', body.enabled === true)
     }
+    if (action === 'join-verify-fail-save') {
+      // 验证失败处理是全局设置：分群网页修改需要提交申请，管理员在面板/主网页同意后生效
+      const failAction = body.failAction === 'mute' ? 'mute' : 'kick'
+      const muteMinutes = Math.max(1, Math.min(43200, Number(body.muteMinutes) || 60))
+      return {
+        request: createGroupRequest({
+          groupOpenid,
+          kind: 'joinVerifyFail',
+          payload: { failAction, muteMinutes },
+        }),
+      }
+    }
     if (action === 'manager-add' || action === 'manager-remove') {
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
       if (action === 'manager-add') {
@@ -3928,6 +3950,7 @@ export async function apply(ctx, config) {
     welcome: '打开入群欢迎',
     manager: '添加代管',
     joinAnswer: '打开入群问答自动通过',
+    joinVerifyFail: '修改入群验证失败处理',
   }
 
   function groupRequestLabel(kind) {
@@ -4038,6 +4061,13 @@ export async function apply(ctx, config) {
         enabled: true,
         question: payload.question,
         answer: payload.answer,
+      })
+      return
+    }
+    if (request.kind === 'joinVerifyFail') {
+      saveConfigPatch({
+        joinVerifyFailAction: payload.failAction === 'mute' ? 'mute' : 'kick',
+        joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number(payload.muteMinutes) || 60)),
       })
       return
     }
