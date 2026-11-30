@@ -3638,6 +3638,9 @@ export async function apply(ctx, config) {
         .slice(-100)
         .map((item) => ({ ...item, name: memberDisplayName(item.name, item.openid) })),
       memberSync: memberSyncInfo(groupOpenid),
+      // 还没有昵称的成员数（官方入群事件不带昵称，等发言/被 @ 或拿到成员列表权限后补全）
+      unnamedMembers: state.members.filter((item) => item.groupOpenid === groupOpenid
+        && (!item.name || String(item.name).trim().length === 0)).length,
       managers: state.groupManagers.filter((item) => item.groupOpenid === groupOpenid),
       announcements: state.announcements.filter((item) => Array.isArray(item.groupOpenids) && item.groupOpenids.includes(groupOpenid)),
       // 只给本分群网页展示的公告；groups 为空表示所有分群网页
