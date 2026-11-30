@@ -216,6 +216,9 @@ async function api(path, options) {
 async function act(action, body) {
   try {
     const result = await api('/gapi/action?token=' + encodeURIComponent(TOKEN), { method: 'POST', body: JSON.stringify({ action, ...(body || {}) }) });
+    // 成员相关操作后，下次点 @ 下拉框重新拉取
+    groupMentionMembers = [];
+    groupMentionLoading = false;
     void load();
     if (result && result.request) toast('已提交申请，打开功能需要管理员在 DSH 面板 / 主网页同意后生效', true);
     else if (result && result.applied) toast('已关闭，立即生效', true);
@@ -492,6 +495,8 @@ $('memberRefresh').onclick = async () => {
   }
 };
 $('memberSearch').oninput = () => renderMentionOptions();
+$('mention').onfocus = () => { void loadGroupMembers(); };
+$('mention').onmousedown = () => { void loadGroupMembers(); };
 $('genBtn').onclick = () => act('generate', { topic: $('topic').value, mention: $('mention').value || '' });$('joinList').onclick = (event) => {
   const button = event.target.closest('button[data-join]');
   if (!button) return;
