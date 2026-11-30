@@ -295,7 +295,9 @@ window.__ModuleLoader__.load({
       const [mediaCaption, setMediaCaption] = useState('')
       const [replyLogFile, setReplyLogFile] = useState(null)
       const [memberSyncBusy, setMemberSyncBusy] = useState(false)
-      const autoSyncedGroups = useRef(new Set())
+      // @ 群成员下拉：点击后才向服务端拉取该群成员，不在面板加载时下发
+      const [mentionMembers, setMentionMembers] = useState([])
+      const mentionLoadedGroup = useRef('')
       const noticeTimer = useRef(null)
 
       const flash = useCallback((kind, message) => {
@@ -306,19 +308,28 @@ window.__ModuleLoader__.load({
 
       useEffect(() => () => { if (noticeTimer.current !== null) clearTimeout(noticeTimer.current) }, [])
 
-      // 面板打开或切换群时自动尝试同步一次真实群成员：有接口权限时已退群的人会立刻消失。
-      // 服务端对同步做了节流；没权限（11253）时只会静默跳过，界面用提示说明原因。
+      async function loadMentionMembers(groupOpenid) {
+        if (typeof groupOpenid !== 'string' || groupOpenid.length === 0) return
+        if (mentionLoadedGroup.current === groupOpenid) return
+        mentionLoadedGroup.current = groupOpenid
+        try {
+          const result = await request('/qq-free/group-members', { groupOpenid })
+          setMentionMembers(Array.isArray(result.members) ? result.members : [])
+        } catch (err) {
+          mentionLoadedGroup.current = ''
+          flash('error', err instanceof Error ? err.message : String(err))
+        }
+      }
+
+      // 切换会话目标时清空已加载的 @ 成员列表，下次点击重新拉取
       useEffect(() => {
         const target = (data?.targets ?? []).find((item) => item.id === targetId) ?? null
-        if (target === null || target.scope !== 'group') return
-        if (autoSyncedGroups.current.has(target.openid)) return
-        autoSyncedGroups.current.add(target.openid)
-        void request('/qq-free/members-sync', { groupOpenid: target.openid, auto: true })
-          .then((result) => {
-            if (typeof result?.synced === 'number') void reload()
-          })
-          .catch(() => {})
-      }, [data, targetId, reload])
+        const openid = target !== null && target.scope === 'group' ? target.openid : ''
+        if (mentionLoadedGroup.current !== openid) {
+          mentionLoadedGroup.current = ''
+          setMentionMembers([])
+        }
+      }, [data, targetId])
 
       async function syncMembersNow() {
         const target = (data?.targets ?? []).find((item) => item.id === targetId) ?? null
@@ -526,7 +537,7 @@ window.__ModuleLoader__.load({
       const modelTone = data.model.available ? 'on' : 'warn'
       const chatState = data.chat ?? { enabled: false, state: 'stopped' }
       const groupTargets = targets.filter((target) => target.scope === 'group')
-      const groupMembers = (data.members ?? []).filter((member) => member.groupOpenid === (currentTarget?.openid ?? ''))
+      const groupMembers = mentionMembers
       const memberSyncState = currentTarget === null ? null : ((data.memberSync ?? {})[currentTarget.openid] ?? null)
       const pendingJoins = (joins.length > 0 ? joins : (data.pendingJoins ?? [])).map((item) => ({
         group_openid: item.group_openid ?? item.groupOpenid ?? adminGroup,
