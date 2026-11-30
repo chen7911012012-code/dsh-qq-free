@@ -1673,6 +1673,13 @@ export async function apply(ctx, config) {
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
       state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
+      // 新人入群立即进成员列表，不用等他说话
+      rememberMember({
+        groupOpenid,
+        memberOpenid,
+        username: String(data.username ?? data.member_nickname ?? ''),
+        memberRole: String(data.member_role ?? 'member'),
+      })
       appendLog({
         at: new Date().toISOString(),
         scope: 'group',
@@ -2035,15 +2042,20 @@ export async function apply(ctx, config) {
     })
     if (failures >= 2) {
       pauseVerification(entry)
+      const name = entry.name || '新成员'
       return {
         handled: true,
-        reply: `验证失败 2 次，已将 ${entry.name || '新成员'} 移出群聊。`,
-        afterReply: async () => { await kickUnverified(entry) },
+        reply: joinVerifyFailureAction() === 'mute'
+          ? `验证失败 2 次，已将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
+          : `验证失败 2 次，已将 ${name} 移出群聊。`,
+        afterReply: async () => { await penalizeUnverified(entry) },
       }
     }
     return {
       handled: true,
-      reply: `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被移出群聊）。`,
+      reply: joinVerifyFailureAction() === 'mute'
+        ? `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被禁言 ${joinVerifyMuteMinutes()} 分钟）。`
+        : `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被移出群聊）。`,
     }
   }
 
