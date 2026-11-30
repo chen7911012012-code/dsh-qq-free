@@ -527,7 +527,9 @@ $('memberRefresh').onclick = async () => {
     groupMentionMembers = [];
     groupMentionLoading = false;
     await load();
-    toast('已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
+    toast(result && result.viaNapcat
+      ? '已用 NapCat 同步：更新昵称/QQ号/等级 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+      : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
   } catch (error) {
     toast(error.status === 403 ? '你无权限' : error.message);
   } finally {
