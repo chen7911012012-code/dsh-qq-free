@@ -1438,11 +1438,13 @@ window.__ModuleLoader__.load({
                     onClick: () => void clearMemberRecords(),
                   }, '清空成员记录'),
                   h('span', { className: 'qqf-hint qqf-grow' },
-                    memberSyncState?.denied
-                      ? '没有「获取群成员列表」接口权限（11253），列表来自发言/入群记录；可点「同步群成员」重试。'
-                      : memberSyncState?.at
-                        ? `上次同步：${new Date(memberSyncState.at).toLocaleString('zh-CN', { hour12: false })}`
-                        : '成员列表来自发言与入群记录；新成员入群、退群事件会自动更新。'))
+                    data.napcat?.connected === true
+                      ? 'NapCat 已连接：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
+                      : memberSyncState?.denied
+                        ? '没有「获取群成员列表」接口权限（11253）；可在上方启用 NapCat 只读同步来补全成员。'
+                        : memberSyncState?.at
+                          ? `上次同步：${new Date(memberSyncState.at).toLocaleString('zh-CN', { hour12: false })}`
+                          : '成员列表来自发言与入群记录；启用 NapCat 后可同步真实昵称/QQ号/等级。'))
                 : null,
               h('textarea', {
                 className: 'qqf-textarea', value: text, maxLength: data.limits.maxText,
