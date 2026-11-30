@@ -223,6 +223,12 @@ function pickConfig(input) {
     } else if (key === 'joinVerifyGroups') {
       const list = Array.isArray(value) ? value : String(value).split(/[\n,，、\s]+/)
       out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 30)
+    } else if (key === 'joinVerifyFailAction') {
+      out[key] = value === 'mute' ? 'mute' : 'kick'
+    } else if (key === 'joinVerifyMuteMinutes') {
+      const minutes = Number(value)
+      if (!Number.isFinite(minutes)) continue
+      out[key] = Math.max(1, Math.min(43200, Math.round(minutes)))
     } else if (key === 'inactiveCleanupGroups') {
       const list = Array.isArray(value) ? value : String(value).split(/[\n,，、\s]+/)
       out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 30)
@@ -1764,17 +1770,63 @@ export async function apply(ctx, config) {
     return entries.length
   }
 
-  async function kickUnverified(entry, notice) {
+  function joinVerifyFailAction() {
+    return liveConfig.joinVerifyFailAction === 'mute' ? 'mute' : 'kick'
+  }
+
+  function joinVerifyMuteMinutes() {
+    return Math.max(1, Math.min(43200, Number(liveConfig.joinVerifyMuteMinutes) || 60))
+  }
+
+  /** 验证失败的处理文案：按当前选择是「踢出」还是「禁言 N 分钟」。 */
+  function joinVerifyFailureText(entry, reason) {
+    const name = entry.name || entry.memberOpenid
+    const prefix = String(reason ?? '').trim() || `${name} 未完成人机验证`
+    if (joinVerifyFailAction() === 'mute') return `${prefix}，已禁言 ${joinVerifyMuteMinutes()} 分钟。`
+    return `${prefix}，已被移出群聊。`
+  }
+
+  /** 验证失败：按配置踢出本群或禁言自定义时长。 */
+  async function penalizeUnverified(entry, reason) {
     if (entry.deferred === true) return
     clearVerification(entry)
-    try {
-      await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/batch_remove_members`, { member_openids: [entry.memberOpenid] })
-    } catch (error) {
-      logger.warn(`qq-free: 验证超时踢人失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (notice) {
+    const action = joinVerifyFailAction()
+    let ok = true
+    if (action === 'mute') {
+      const minutes = joinVerifyMuteMinutes()
       try {
-        await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' }, notice, { kind: 'join-verify', ignoreDailyLimit: true })
+        await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/restrict_chat_setting`, {
+          members: [{
+            op: 'add',
+            member_openid: entry.memberOpenid,
+            mute_expire_at: new Date(Date.now() + minutes * 60_000).toISOString(),
+          }],
+        })
+      } catch (error) {
+        ok = false
+        logger.warn(`qq-free: 验证失败禁言失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
+        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? `已禁言 ${minutes} 分钟` : `禁言 ${minutes} 分钟失败`}`,
+        ok, kind: 'join-verify',
+      })
+    } else {
+      try {
+        await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/batch_remove_members`, { member_openids: [entry.memberOpenid] })
+      } catch (error) {
+        ok = false
+        logger.warn(`qq-free: 验证失败踢人失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
+        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? '已移出群聊' : '移出群聊失败'}`,
+        ok, kind: 'join-verify',
+      })
+    }
+    if (reason) {
+      try {
+        await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' }, joinVerifyFailureText(entry, reason), { kind: 'join-verify', ignoreDailyLimit: true })
       } catch {
         // ignore
       }
