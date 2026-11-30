@@ -3699,6 +3699,23 @@ export async function apply(ctx, config) {
     async napcatSync() {
       return syncMemberNamesFromNapCat()
     },
+    cleanupSettings(body) {
+      const patch = {}
+      if (body.enabled !== undefined) patch.inactiveCleanupEnabled = body.enabled === true
+      if (Array.isArray(body.groups)) {
+        patch.inactiveCleanupGroups = [...new Set(body.groups.map((item) => String(item)))]
+          .filter((id) => state.targets.some((target) => target.scope === 'group' && target.openid === id))
+          .slice(0, 30)
+      }
+      if (typeof body.time === 'string' && /^\d{2}:\d{2}$/.test(body.time)) patch.inactiveCleanupTime = body.time.slice(0, 5)
+      if (body.days !== undefined) patch.inactiveCleanupDays = Math.max(1, Math.min(3650, Math.round(Number(body.days) || 30)))
+      if (body.maxLevel !== undefined) patch.inactiveCleanupMaxLevel = Math.max(0, Math.min(100, Math.round(Number(body.maxLevel) || 1)))
+      if (body.mode !== undefined) patch.inactiveCleanupMode = ['every', 'monthly'].includes(body.mode) ? body.mode : 'daily'
+      if (body.everyDays !== undefined) patch.inactiveCleanupEveryDays = Math.max(1, Math.min(365, Math.round(Number(body.everyDays) || 7)))
+      if (body.monthDay !== undefined) patch.inactiveCleanupMonthDay = Math.max(1, Math.min(31, Math.round(Number(body.monthDay) || 1)))
+      if (Object.keys(patch).length > 0) saveConfigPatch(patch)
+      return { inactiveCleanup: snapshot().inactiveCleanup }
+    },
     moderation(body) {
       if (String(body.action ?? 'save') === 'reset') {
         if (typeof body.key === 'string' && body.key.length > 0) delete state.strikes[body.key]
