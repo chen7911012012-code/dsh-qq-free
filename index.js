@@ -3695,6 +3695,8 @@ export async function apply(ctx, config) {
       const result = await syncMemberNamesFromNapCat()
       const mapped = (result.mapped || []).find((item) => item.groupOpenid === groupOpenid)
       napcatRosterCache.delete(groupOpenid)
+      // 同步的同时在后台补全所有群的 QQ 资料卡等级
+      void syncAllQqLevels()
       return {
         synced: mapped ? (mapped.updated || 0) + (mapped.enriched || 0) : 0,
         updated: mapped?.updated ?? 0,
@@ -3705,6 +3707,7 @@ export async function apply(ctx, config) {
         viaNapcat: true,
         matchedGroup: Boolean(mapped),
         groupName: mapped?.groupName ?? '',
+        levelSync: { ...levelSync },
       }
     }
     const synced = await syncGroupMembers(groupOpenid)
@@ -5131,6 +5134,8 @@ export async function apply(ctx, config) {
         enabled: liveConfig.napcatSyncEnabled === true,
         wsUrl: String(liveConfig.napcatWsUrl || 'ws://127.0.0.1:3001'),
         ...napcatClient.status(),
+        levelSync: { ...levelSync },
+        levelsCached: Object.keys(state.napcatLevels).length,
       },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
