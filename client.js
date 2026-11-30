@@ -356,7 +356,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
           flash('ok', result?.viaNapcat
-            ? `已用 NapCat 同步：NapCat 群成员 ${Number(result?.napcatMembers) || 0} 人，本次补全昵称/QQ号/等级 ${Number(result?.synced) || 0} 项${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}。`
+            ? `已同步全部 ${Number(result?.groupsSynced) || 0} 个群：NapCat 共 ${Number(result?.totalNapcatMembers) || 0} 人，本群 ${Number(result?.napcatMembers) || 0} 人，本次补全 ${Number(result?.synced) || 0} 项${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}。`
             : `已同步群成员：${Number(result?.synced) || 0} 人。`)
           mentionLoadedGroup.current = ''
           setMentionMembers([])
