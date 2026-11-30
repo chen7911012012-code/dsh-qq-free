@@ -92,7 +92,10 @@ section{display:none}section.on{display:block}
     <div class="card"><h2>入群申请</h2><ul class="list" id="joinList"></ul><p class="muted" id="joinEmpty">暂无待处理申请</p></div>
   </section>
   <section id="tab-members">
-    <div class="card"><h2>已知成员</h2><p class="muted" id="memberSource"></p><ul class="list" id="memberList"></ul><p class="muted" id="memberEmpty">还没有成员记录</p></div>
+    <div class="card"><h2>已知成员</h2><p class="muted" id="memberSource"></p><ul class="list" id="memberList"></ul><p class="muted" id="memberEmpty">还没有成员记录</p>
+      <div class="row" style="margin-top:8px"><button class="ghost sm" id="memberClear">清空本群成员记录（不踢人）</button></div>
+      <p class="muted">「获取群成员列表」接口有权限时会自动同步真实成员；没权限时记录来自发言/入群事件，已退群的人可能残留，可点每行的「移除记录」或上面的「清空」。</p>
+    </div>
   </section>
   <section id="tab-settings">
     <div class="card">
