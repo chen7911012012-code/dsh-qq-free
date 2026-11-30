@@ -1638,13 +1638,41 @@ export async function apply(ctx, config) {
     })
   }
 
+  /** 清空某个群的本地成员记录（只清记录，不影响群成员本身）。 */
+  function clearGroupMemberRecords(groupOpenid) {
+    const before = state.members.filter((item) => item.groupOpenid === groupOpenid).length
+    state.members = state.members.filter((item) => item.groupOpenid !== groupOpenid)
+    for (const key of Object.keys(state.memberActivity)) {
+      if (key.startsWith(`${groupOpenid}:`)) delete state.memberActivity[key]
+    }
+    persistState()
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: groupOpenid,
+      name: state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || '成员记录',
+      text: `清空本群成员记录 ${before} 条（不影响群里成员）`,
+      ok: true,
+      kind: 'members-sync',
+    })
+    return { cleared: before }
+  }
+
   async function handleMemberAdd(data) {    const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
     await startJoinVerification(data)
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
       state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
-      persistState()
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: groupOpenid,
+        name: state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || '成员变动',
+        text: `成员进群：${memberOpenid}`,
+        ok: true,
+        kind: 'member-add',
+      })
     } else {
       persistState()
     }
@@ -2976,6 +3004,10 @@ export async function apply(ctx, config) {
     const groupOpenid = assertGroupOpenid(body.groupOpenid)
     const groupPath = `/v2/groups/${encodeURIComponent(groupOpenid)}`
 
+    if (action === 'members-clear') {
+      return clearGroupMemberRecords(groupOpenid)
+    }
+
     if (action === 'list') {
       const data = await groupApi('GET', `${groupPath}/join_request_list?limit=20`)
       const list = Array.isArray(data.list) ? data.list : []
@@ -3693,6 +3725,9 @@ export async function apply(ctx, config) {
     }
     if (action === 'members-sync') {
       return { synced: await syncGroupMembers(groupOpenid) }
+    }
+    if (action === 'members-clear') {
+      return clearGroupMemberRecords(groupOpenid)
     }
     if (action === 'member-forget') {
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
