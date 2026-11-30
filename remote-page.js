@@ -880,6 +880,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   var mentionLoading = {}
   var memberRoster = []
 
+  function fmtJoinTime(value) {
+    if (!value) return ''
+    var d = new Date(value)
+    if (isNaN(d.getTime())) return String(value)
+    var p = function (n) { return String(n).padStart(2, '0') }
+    return d.getFullYear() + '年-' + p(d.getMonth() + 1) + '月-' + p(d.getDate()) + '日-' + p(d.getHours()) + ':' + p(d.getMinutes())
+  }
+
   function renderMemberRoster() {
     var el = $('memberRoster')
     if (!el) return
@@ -888,8 +896,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       + memberRoster.slice(0, 100).map(function (m) {
         return '<div class="row" style="border-bottom:1px solid var(--line,#eee);padding:4px 0">'
           + '<span style="flex:1">' + esc(m.name || ('QQ ' + m.qq)) + '</span>'
-          + '<span class="muted">QQ ' + esc(m.qq || '未知') + ' · QQ等级 ' + (m.qqLevel ? 'Lv ' + esc(m.qqLevel) : '未知（列表接口不返回）') + ' · 本群等级 ' + (m.level == null ? '未知' : 'Lv ' + esc(m.level))
-          + (m.joinAt ? ' · 入群 ' + esc(new Date(m.joinAt).toLocaleString('zh-CN', { hour12: false })) : '') + '</span></div>'
+          + '<span class="muted">QQ ' + esc(m.qq || '未知') + ' · QQ等级 ' + (m.qqLevel ? 'Lv ' + esc(m.qqLevel) : '未知') + ' · 本群等级 ' + (m.level == null ? '未知' : 'Lv ' + esc(m.level))
+          + (m.joinAt ? ' · 入群 ' + esc(fmtJoinTime(m.joinAt)) : '') + '</span></div>'
       }).join('')
   }
 
