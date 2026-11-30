@@ -339,47 +339,7 @@ function render() {
       + esc(new Date(entry.at).toLocaleString('zh-CN', { hour12: false }) + (entry.detail ? ' · ' + entry.detail : '')) + '</div></div></li>';
   }).join('');
   $('requestHistoryEmpty').style.display = requestHistory.length ? 'none' : 'block';
-  // @ 成员下拉：只列本群已知成员，按 openid 去重，支持按名字搜索，保留当前选择
-  function renderMentionOptions() {
-    const mention = $('mention');
-    const keep = mention.value;
-    const keyword = String($('memberSearch').value || '').trim().toLowerCase();
-    const list = groupMentionMembers;
-    mention.innerHTML = '<option value="">' + (list.length > 0 ? '不 @ 成员' : '点击加载群成员…') + '</option>';
-    const seen = new Set();
-    for (const item of list) {
-      const openid = String(item.openid || '');
-      if (openid.length === 0 || seen.has(openid)) continue;
-      const label = item.name && String(item.name).trim().length > 0 ? item.name : ('成员' + openid.slice(-6));
-      if (keyword.length > 0
-        && String(label).toLowerCase().indexOf(keyword) < 0
-        && openid.toLowerCase().indexOf(keyword) < 0) continue;
-      seen.add(openid);
-      const option = document.createElement('option');
-      option.value = openid;
-      option.textContent = '@' + label;
-      mention.appendChild(option);
-    }
-    if (keep.length > 0 && seen.has(keep)) mention.value = keep;
-  }
-  // @ 成员数据：点击下拉框后才向服务端拉取
-  let groupMentionMembers = [];
-  let groupMentionLoaded = false;
-  async function loadGroupMembers() {
-    if (groupMentionLoaded) return;
-    groupMentionLoaded = true;
-    try {
-      const result = await api('/gapi/action?token=' + encodeURIComponent(TOKEN), {
-        method: 'POST',
-        body: JSON.stringify({ action: 'members-list' }),
-      });
-      groupMentionMembers = Array.isArray(result.members) ? result.members : [];
-      renderMentionOptions();
-    } catch (error) {
-      groupMentionLoaded = false;
-      toast(error.status === 403 ? '你无权限' : error.message);
-    }
-  }
+  // @ 成员下拉：点击下拉框时才向服务端拉取
   renderMentionOptions();
   const allBlocked = data.blocks?.all === true;
   const canSay = p.say === true && !allBlocked;
