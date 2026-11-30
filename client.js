@@ -323,6 +323,7 @@ window.__ModuleLoader__.load({
       const [memberSyncBusy, setMemberSyncBusy] = useState(false)
       // @ 群成员下拉：点击后才向服务端拉取该群成员，不在面板加载时下发
       const [mentionMembers, setMentionMembers] = useState([])
+      const [mentionQuery, setMentionQuery] = useState('')
       const mentionLoadedGroup = useRef('')
       const noticeTimer = useRef(null)
 
@@ -593,7 +594,12 @@ window.__ModuleLoader__.load({
       const modelTone = data.model.available ? 'on' : 'warn'
       const chatState = data.chat ?? { enabled: false, state: 'stopped' }
       const groupTargets = targets.filter((target) => target.scope === 'group')
-      const groupMembers = mentionMembers
+      const groupMembers = mentionQuery.trim().length === 0
+        ? mentionMembers
+        : mentionMembers.filter((member) => {
+          const text = `${memberLabel(member.name, member.openid)} ${member.name ?? ''} ${member.qq ?? ''} ${member.openid ?? ''}`.toLowerCase()
+          return text.includes(mentionQuery.trim().toLowerCase())
+        })
       const memberSyncState = currentTarget === null ? null : ((data.memberSync ?? {})[currentTarget.openid] ?? null)
       const pendingJoins = (joins.length > 0 ? joins : (data.pendingJoins ?? [])).map((item) => ({
         group_openid: item.group_openid ?? item.groupOpenid ?? adminGroup,
@@ -1476,6 +1482,14 @@ window.__ModuleLoader__.load({
             },
               h(TargetSelect, { targets, boards: data.boards, value: targetId, onChange: setTargetId, ariaLabel: '发送目标' }),
               currentTarget !== null && currentTarget.scope === 'group'
+                ? h('input', {
+                  className: 'qqf-input', value: mentionQuery,
+                  placeholder: '搜索成员名字 / QQ号 / 末尾数字（先搜索再选择要 @ 的人）',
+                  onChange: (event) => setMentionQuery(event.target.value),
+                  onFocus: () => void loadMentionMembers(currentTarget.openid),
+                })
+                : null,
+              currentTarget !== null && currentTarget.scope === 'group'
                 ? h('select', {
                   className: 'qqf-select', value: mentionOpenid, 'aria-label': '要 @ 的群成员',
                   // 点击（聚焦）后才向服务端拉取该群成员
@@ -1484,7 +1498,8 @@ window.__ModuleLoader__.load({
                   onChange: (event) => setMentionOpenid(event.target.value),
                 },
                   h('option', { value: '' }, groupMembers.length > 0 ? '不 @ 成员' : '点击加载群成员…'),
-                  groupMembers.map((member) => h('option', { key: member.openid, value: member.openid }, `@${member.name}`)))
+                  groupMembers.map((member) => h('option', { key: member.openid, value: member.openid },
+                    `@${memberLabel(member.name, member.openid)}${member.qq ? ` · QQ ${member.qq}` : ''}${member.level != null ? ` · 本群Lv ${member.level}` : ''}`)))
                 : h('input', {
                   className: 'qqf-input', value: mentionOpenid, placeholder: '要 @ 的群成员 openid（可选，仅群聊）',
                   onChange: (event) => setMentionOpenid(event.target.value),
