@@ -1648,6 +1648,8 @@ export async function apply(ctx, config) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const memberOpenid = String(data.member_openid ?? data.user_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return
+    const removed = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+    const removedLabel = memberDisplayName(removed?.name ?? '', memberOpenid)
     state.members = state.members.filter((item) => !(item.groupOpenid === groupOpenid && item.openid === memberOpenid))
     state.groupManagers = state.groupManagers.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
     state.blockedMembers = state.blockedMembers.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
@@ -1663,7 +1665,7 @@ export async function apply(ctx, config) {
       scope: 'group',
       openid: groupOpenid,
       name: groupName || '成员变动',
-      text: `退群/被移出：${memberOpenid}`,
+      text: `退群/被移出：${removedLabel}（${memberOpenid.slice(-6)}）`,
       ok: true,
       kind: 'member-remove',
     })
@@ -1696,10 +1698,11 @@ export async function apply(ctx, config) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
       state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
       // 新人入群立即进成员列表，不用等他说话
+      const joinName = String(data.username ?? data.member_nickname ?? '')
       rememberMember({
         groupOpenid,
         memberOpenid,
-        username: String(data.username ?? data.member_nickname ?? ''),
+        username: joinName,
         memberRole: String(data.member_role ?? 'member'),
       })
       appendLog({
@@ -1707,7 +1710,7 @@ export async function apply(ctx, config) {
         scope: 'group',
         openid: groupOpenid,
         name: state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || '成员变动',
-        text: `成员进群：${memberOpenid}`,
+        text: `成员进群：${memberDisplayName(joinName, memberOpenid)}（${memberOpenid.slice(-6)}）`,
         ok: true,
         kind: 'member-add',
       })
