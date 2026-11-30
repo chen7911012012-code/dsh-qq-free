@@ -644,12 +644,15 @@ export async function apply(ctx, config) {
     // 昵称缺失时不要拿 openid 冒充名字，交给展示层回退成「成员<尾号>」
     const rawName = String(username ?? '').trim()
     const safeName = rawName.length > 0 && rawName !== memberOpenid ? rawName.slice(0, 80) : ''
+    const existing = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+    // 新事件没带昵称时保留已经知道的昵称，别把好名字覆盖成空
+    const keepName = safeName.length > 0 ? safeName : String(existing?.name ?? '')
     state.members = state.members.filter((item) => !(item.groupOpenid === groupOpenid && item.openid === memberOpenid))
     state.members.push({
       groupOpenid,
       openid: memberOpenid,
-      name: safeName,
-      role: String(memberRole || ''),
+      name: keepName,
+      role: String(memberRole || existing?.role || ''),
       at: new Date().toISOString(),
     })
     if (state.members.length > 300) state.members = state.members.slice(-300)
