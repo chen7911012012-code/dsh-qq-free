@@ -757,6 +757,12 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       actions.appendChild(toggle); actions.appendChild(del); div.appendChild(main); div.appendChild(actions); paList.appendChild(div)
     })
 
+    // 入群验证失败处理（全局）
+    if (state.joinVerify) {
+      if (document.activeElement !== $('jvFailAction')) $('jvFailAction').value = state.joinVerify.failAction === 'mute' ? 'mute' : 'kick'
+      if (document.activeElement !== $('jvFailMinutes')) $('jvFailMinutes').value = Number(state.joinVerify.muteMinutes) || 60
+    }
+
     var verifyList = $('verifyList'); verifyList.innerHTML = ''
     var verifications = state.joinVerifications || []
     if (verifications.length === 0) {
@@ -1114,6 +1120,20 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   $('memberSync').onclick = syncMembers
   $('memberClear').onclick = clearMemberRecords
   $('featureGroup').onchange = renderGroupFeatures
+  $('jvFailSave').onclick = function () {
+    post('/api/joinVerifySettings', {
+      failAction: $('jvFailAction').value,
+      muteMinutes: Number($('jvFailMinutes').value) || 60,
+    })
+      .then(function (result) {
+        var info = (result && result.joinVerify) || {}
+        notice($('jvFailNotice'), info.failAction === 'mute'
+          ? '已保存：验证失败禁言 ' + info.muteMinutes + ' 分钟'
+          : '已保存：验证失败踢出本群', 'ok')
+        loadState(true)
+      })
+      .catch(function (e) { notice($('jvFailNotice'), e.message, 'err') })
+  }
   $('featureSave').onclick = function () { saveGroupFeatures(readFeatureChecks()) }
   $('featureAllOff').onclick = function () { saveGroupFeatures([]) }
 
