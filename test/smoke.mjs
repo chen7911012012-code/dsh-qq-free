@@ -971,6 +971,17 @@ if (ws) {
   check('验证成功回复', successReply?.body?.content === '验证成功')
   check('验证码正确不踢人', !sent.slice(beforeVerify).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFY01')))
 
+  // 验证失败处理设为禁言时，欢迎语最后一句改为「会被禁言」
+  await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'mute', joinVerifyMuteMinutes: 5 })
+  const beforeMuteVerify = sent.length
+  ws.emit({ op: 0, s: 33, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY03', username: '新人三', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(250)
+  const muteVerifyMessage = sent.slice(beforeMuteVerify).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.markdown?.content?.includes('验证码'))
+  check('验证失败设为禁言时提示改为禁言', Boolean(muteVerifyMessage)
+    && muteVerifyMessage.body.markdown.content.includes('超时或回复错误会被禁言'), JSON.stringify(muteVerifyMessage?.body))
+  await call('/qq-free/join-verify/cancel', 'POST', {})
+  await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
+
   const beforeWrong = sent.length
   ws.emit({ op: 0, s: 32, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY02', username: '新人二', member_role: 'member', timestamp: new Date().toISOString() } })
   await sleep(200)
