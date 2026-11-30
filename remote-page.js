@@ -605,6 +605,10 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
               ? '问题：' + ((req.payload && req.payload.question) || '（未填写）') + ' · 答案：' + ((req.payload && req.payload.answer) || '')
               : req.kind === 'cleanup'
               ? '开启清理 · ' + ((req.payload && req.payload.time) || '03:00') + ' · 未发言 ' + ((req.payload && req.payload.days) || 30) + ' 天'
+              : req.kind === 'joinVerifyFail'
+                ? ((req.payload && req.payload.failAction) === 'mute'
+                  ? '验证失败改为禁言 ' + ((req.payload && req.payload.muteMinutes) || 60) + ' 分钟'
+                  : '验证失败改为踢出本群')
               : '开启'
       var div = document.createElement('div'); div.className = 'item'
       var main = document.createElement('div'); main.className = 'item-main'
