@@ -278,6 +278,8 @@ window.__ModuleLoader__.load({
       const [groupInfo, setGroupInfo] = useState('')
       const [jvEnabled, setJvEnabled] = useState(null)
       const [jvGroups, setJvGroups] = useState([])
+      const [jvFailAction, setJvFailAction] = useState('kick')
+      const [jvMuteMinutes, setJvMuteMinutes] = useState(60)
       const [cleanupForm, setCleanupForm] = useState(null)
       const [gpForm, setGpForm] = useState({ groupOpenid: '', expiresAt: '', token: '', say: true, joinApprove: true, memberManage: true, settings: true })
       const [fortuneForm, setFortuneForm] = useState(null)
@@ -416,6 +418,8 @@ window.__ModuleLoader__.load({
         if (jvEnabled === null && data.joinVerify) {
           setJvEnabled(data.joinVerify.enabled === true)
           setJvGroups(Array.isArray(data.joinVerify.groups) ? data.joinVerify.groups : [])
+          setJvFailAction(data.joinVerify.failAction === 'mute' ? 'mute' : 'kick')
+          setJvMuteMinutes(Number(data.joinVerify.muteMinutes) || 60)
         }
         if (cleanupForm === null && data.inactiveCleanup) {
           setCleanupForm({
