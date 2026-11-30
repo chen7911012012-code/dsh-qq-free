@@ -619,6 +619,18 @@ export async function apply(ctx, config) {
     return chars.length > 24 ? `${chars.slice(0, 24).join('')}…` : label
   }
 
+  /** 某个群当前记录的成员（@ 下拉框点击后才拉取，不在页面加载时下发）。 */
+  function groupMemberList(groupOpenid) {
+    return state.members
+      .filter((item) => item.groupOpenid === groupOpenid)
+      .slice(-200)
+      .map((item) => ({
+        openid: item.openid,
+        name: memberDisplayName(item.name, item.openid),
+        role: String(item.role ?? 'member'),
+      }))
+  }
+
   function rememberMember({ groupOpenid, memberOpenid, username, memberRole }) {
     if (typeof groupOpenid !== 'string' || groupOpenid.length === 0) return
     if (typeof memberOpenid !== 'string' || memberOpenid.length === 0) return
@@ -3569,8 +3581,6 @@ export async function apply(ctx, config) {
     const resolved = resolveGroupPage(token)
     if (resolved.status !== 'ok') throw new Error(resolved.status === 'expired' ? '链接已过期' : '分群网页不存在')
     const groupOpenid = resolved.page.group.openid
-    // 打开分群网页时顺手同步一次真实群成员：有接口权限时已退群的人会自动消失。
-    await maybeSyncGroupMembers(groupOpenid).catch(() => {})
     const block = getGroupBlock(groupOpenid) ?? { all: false, features: [] }
     const welcomeGroups = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
     const verifyGroups = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
@@ -4445,21 +4455,9 @@ export async function apply(ctx, config) {
     return () => clearInterval(timer)
   }, 'qq-free.auto-timer')
 
-  // 后台自动对齐群成员：有「获取群成员列表」权限时，已退群的人最多 15 分钟内从
-  // @ 列表和成员目录里消失；没权限时只试一次并缓存 30 分钟，不会刷接口。
-  ctx.effect(() => {
-    const run = () => {
-      for (const target of state.targets) {
-        if (target.scope !== 'group') continue
-        void maybeSyncGroupMembers(target.openid, { waitMs: 0 }).catch(() => {})
-      }
-    }
-    const first = setTimeout(run, 120_000)
-    const timer = setInterval(run, 15 * 60_000)
-    first.unref?.()
-    timer.unref?.()
-    return () => { clearTimeout(first); clearInterval(timer) }
-  }, 'qq-free.member-sync')
+  // 注意：不再后台自动调用「获取群成员列表」接口（需白名单权限）。
+  // 成员名单改为靠事件同步：新人入群、群内发言、退群/被移出事件即时更新；
+  // 需要时仍可在面板/网页手动点「同步群成员」调用接口。
 
   // ── HTTP 路由 ────────────────────────────────────────────────────────────
 
