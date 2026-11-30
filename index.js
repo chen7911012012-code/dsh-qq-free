@@ -484,6 +484,14 @@ export async function apply(ctx, config) {
         && typeof item.kind === 'string' && typeof item.action === 'string')
       .slice(-300)
     : []
+  // QQ 网关会话（session_id / seq）：重启后先 RESUME，补收掉线期间的成员进/退群事件
+  state.gatewaySession = state.gatewaySession !== null && typeof state.gatewaySession === 'object'
+    ? {
+      sessionId: typeof state.gatewaySession.sessionId === 'string' ? state.gatewaySession.sessionId : '',
+      seq: Math.max(0, Number(state.gatewaySession.seq) || 0),
+      savedAt: typeof state.gatewaySession.savedAt === 'string' ? state.gatewaySession.savedAt : '',
+    }
+    : { sessionId: '', seq: 0, savedAt: '' }
   // 分群网页公告：只展示在分群网页上，可选「仅显示一次」
   state.pageAnnouncements = Array.isArray(state.pageAnnouncements)
     ? state.pageAnnouncements
@@ -1618,7 +1626,16 @@ export async function apply(ctx, config) {
     for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)) {
       clearVerification(entry)
     }
-    persistState()
+    const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || ''
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: groupOpenid,
+      name: groupName || '成员变动',
+      text: `退群/被移出：${memberOpenid}`,
+      ok: true,
+      kind: 'member-remove',
+    })
   }
 
   async function handleMemberAdd(data) {    const groupOpenid = String(data.group_openid ?? '')
