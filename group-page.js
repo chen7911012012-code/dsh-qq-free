@@ -440,6 +440,14 @@ function fmtJoinTime(value) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
+  // 按 QQ 等级自动同意（本群）
+  const joinLevel = data.joinLevel || {};
+  $('joinLevelOn').checked = allBlocked ? false : joinLevel.enabled === true;
+  $('joinLevelMin').value = Number(joinLevel.minLevel) || 30;
+  for (const id of ['joinLevelOn', 'joinLevelMin', 'joinLevelSave']) {
+    const el = $(id);
+    if (el) el.disabled = allBlocked;
+  }
   $('cleanupOn').checked = allBlocked ? false : data.cleanup?.enabled === true;
   $('cleanupTime').value = data.cleanup?.time || '03:00';
   $('cleanupDays').value = data.cleanup?.days || 30;
@@ -711,6 +719,10 @@ $('joinAnswerSave').onclick = () => act('join-answer-save', {
   enabled: $('joinAnswerOn').checked,
   question: $('joinAnswerQuestion').value,
   answer: $('joinAnswerAnswer').value,
+});
+$('joinLevelSave').onclick = () => act('join-level-save', {
+  enabled: $('joinLevelOn').checked,
+  minLevel: Number($('joinLevelMin').value) || 30,
 });
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
 $('verifyFailSave').onclick = () => act('join-verify-fail-save', {
