@@ -918,8 +918,12 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (!el) return
     var meta = selected && selected.scope === 'group' ? (state.memberSync || {})[selected.openid] : null
     if (!selected || selected.scope !== 'group') { el.textContent = '选一个群聊后可以同步本群真实成员。'; return }
+    if (state.napcat && state.napcat.connected === true) {
+      el.textContent = '已连接 NapCat：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
+      return
+    }
     if (meta && meta.denied) {
-      el.textContent = '本应用没有「获取群成员列表」接口权限（11253），列表来自发言与入群记录；申请到权限后打开页面会自动同步并清理已退群的人。'
+      el.textContent = '本应用没有「获取群成员列表」接口权限（11253），列表来自发言与入群记录；启用 NapCat 可只读补全成员。'
       return
     }
     if (meta && meta.at) {
@@ -1209,8 +1213,28 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
       .catch(function (e) { notice($('jvFailNotice'), e.message, 'err') })
   }
-  $('napcatSyncBtn').onclick = function () {
-    $('napcatSyncBtn').disabled = true
+  $('clSave').onclick = function () {
+    var groups = []
+    document.querySelectorAll('#clGroups input[data-cl-group]').forEach(function (cb) {
+      if (cb.checked) groups.push(cb.dataset.clGroup)
+    })
+    post('/api/cleanupSettings', {
+      enabled: $('clEnabled').checked,
+      groups: groups,
+      mode: $('clMode').value,
+      time: $('clTime').value || '03:00',
+      everyDays: Number($('clEveryDays').value) || 7,
+      monthDay: Number($('clMonthDay').value) || 1,
+      days: Number($('clDays').value) || 30,
+      maxLevel: Number($('clMaxLevel').value) || 1,
+    })
+      .then(function () {
+        notice($('clNotice'), '清理设置已保存', 'ok')
+        loadState(true)
+      })
+      .catch(function (e) { notice($('clNotice'), e.message, 'err') })
+  }
+  $('napcatSyncBtn').onclick = function () {    $('napcatSyncBtn').disabled = true
     post('/api/napcatSync', {})
       .then(function (result) {
         var unmatched = (result && result.unmatched) || []
