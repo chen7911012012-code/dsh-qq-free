@@ -3781,6 +3781,15 @@ export async function apply(ctx, config) {
    * 查某个成员的 QQ号 / 群等级：优先用本地 NapCat 同步结果，缺失时按群名+入群时间/唯一昵称
    * 现查一次并写回成员记录。只读，不发消息。
    */
+  /** NapCat 群列表缓存 60 秒，避免每条消息都拉一次。 */
+  let napcatGroupsCache = { at: 0, groups: [] }
+  async function napcatGroups() {
+    if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
+    const groups = await napcatClient.listGroups()
+    napcatGroupsCache = { at: Date.now(), groups }
+    return groups
+  }
+
   /** 从 NapCat 群消息事件里按「同群 + 相同文本 + 时间接近」找发消息人的 QQ 号。 */
   function stripMentionText(value) {
     return String(value ?? '')
@@ -3793,7 +3802,7 @@ export async function apply(ctx, config) {
     if (napcatClient.status().connected !== true) return ''
     const text = stripMentionText(content)
     if (text.length === 0) return ''
-    const groups = await napcatClient.listGroups()
+    const groups = await napcatGroups()
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     const groupId = target ? napcatGroupIdFor(target, groups) : ''
     if (groupId.length === 0) return ''
