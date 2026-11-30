@@ -4790,6 +4790,14 @@ export async function apply(ctx, config) {
       })
       return
     }
+    if (request.kind === 'joinLevel') {
+      saveJoinLevelRule({
+        groupOpenid,
+        enabled: payload.enabled === true,
+        minLevel: payload.minLevel,
+      })
+      return
+    }
     if (request.kind === 'joinVerifyFail') {
       saveConfigPatch({
         joinVerifyFailAction: payload.failAction === 'mute' ? 'mute' : 'kick',
@@ -6052,6 +6060,17 @@ export async function apply(ctx, config) {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
         const result = handleJoinAnswer(body)
+        sendJson(res, 200, { ok: true, ...result, state: snapshot() })
+      }),
+    }))
+
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/join-level',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const result = handleJoinLevel(body)
         sendJson(res, 200, { ok: true, ...result, state: snapshot() })
       }),
     }))
