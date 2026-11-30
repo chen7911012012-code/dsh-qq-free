@@ -1362,11 +1362,6 @@ const jaRemote = await httpCall(`${remoteBase}/api/joinAnswer`, {
   body: { action: 'save', groupOpenid: GROUP, enabled: false, question: '改一下', answer: '新答案' },
 })
 check('主网页可保存入群问答', jaRemote.status === 200 && jaRemote.json().joinAnswer?.answer === '新答案')
-await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: true, expiresAt: '2020-01-01T00:00:00.000Z' })
-const gpExpired = await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)
-check('分群网页过期', gpExpired.status === 410)
-await call('/qq-free/group-pages', 'POST', { action: 'remove', groupOpenid: GROUP })
-
 // 清空本群成员记录：只清记录，不影响群成员；成员再发言会重新记录
 const gpMemberClear = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'members-clear' },
@@ -1380,6 +1375,11 @@ await sleep(120)
 check('清空后成员发言会重新记录', (await call('/qq-free/state')).body.members.some((member) => member.groupOpenid === GROUP && member.openid === 'ASKER1'))
 const panelMemberClear = await call('/qq-free/group-admin', 'POST', { action: 'members-clear', groupOpenid: GROUP })
 check('面板可清空本群成员记录', panelMemberClear.status === 200 && panelMemberClear.body.cleared >= 1)
+
+await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: true, expiresAt: '2020-01-01T00:00:00.000Z' })
+const gpExpired = await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)
+check('分群网页过期', gpExpired.status === 410)
+await call('/qq-free/group-pages', 'POST', { action: 'remove', groupOpenid: GROUP })
 result = await call('/qq-free/remote', 'POST', { enabled: false })
 check('停止远程网页', result.status === 200 && result.body.state.remote.running === false)
 
