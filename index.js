@@ -504,6 +504,16 @@ export async function apply(ctx, config) {
   state.fortunes = state.fortunes !== null && typeof state.fortunes === 'object' ? state.fortunes : {}
   // 每个群独立的「入群问答自动通过」：答案一致的入群申请直接同意
   state.joinAnswers = state.joinAnswers !== null && typeof state.joinAnswers === 'object' ? state.joinAnswers : {}
+  // 每个群独立的「按 QQ 资料卡等级自动同意入群」：{ enabled, minLevel }
+  state.joinLevelRules = state.joinLevelRules !== null && typeof state.joinLevelRules === 'object' ? state.joinLevelRules : {}
+  for (const [key, rule] of Object.entries(state.joinLevelRules)) {
+    if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) { delete state.joinLevelRules[key]; continue }
+    state.joinLevelRules[key] = {
+      enabled: rule.enabled === true,
+      minLevel: Math.max(1, Math.min(300, Number(rule.minLevel) || 30)),
+      updatedAt: String(rule.updatedAt ?? ''),
+    }
+  }
   // 每个群独立的入群欢迎（覆盖全局默认）
   state.groupWelcomes = state.groupWelcomes !== null && typeof state.groupWelcomes === 'object' ? state.groupWelcomes : {}
   for (const [key, value] of Object.entries(state.groupWelcomes)) {
