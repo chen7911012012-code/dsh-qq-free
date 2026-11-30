@@ -2875,25 +2875,27 @@ export async function apply(ctx, config) {
     const target = mentions.find((mention) => mention && mention.is_you !== true && mention.member_openid)
     if (!target) return null
     const memberOpenid = String(target.member_openid)
+    const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
     let joinedAt = ''
-    let username = String(target.username ?? '')
-    let source = 'local'
+    let username = String(target.username ?? record?.name ?? '')
     try {
       const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`)
       username = String(info?.username ?? username)
       joinedAt = String(info?.joined_at ?? '')
-      source = 'api'
     } catch {
-      // 群成员详情接口目前是内邀能力，拿不到就用本地入群事件时间
+      // 群成员详情接口目前是内邀能力，拿不到就用本地记录
     }
-    if (joinedAt.length === 0) {
-      joinedAt = String(state.memberJoins[`${groupOpenid}:${memberOpenid}`] ?? '')
-      source = joinedAt.length > 0 ? 'local' : 'unknown'
-    }
+    if (joinedAt.length === 0) joinedAt = String(state.memberJoins[`${groupOpenid}:${memberOpenid}`] ?? '')
+    // QQ号 / QQ群等级：官方接口拿不到，用 NapCat 只读同步结果补
+    const meta = await napcatMemberMeta(groupOpenid, memberOpenid).catch(() => null)
+    const qq = String(meta?.qq ?? record?.qq ?? '').trim()
+    const levelValue = Number(meta?.level ?? record?.level)
+    const level = Number.isFinite(levelValue) ? `Lv ${levelValue}` : '未知'
     const lines = [
-      `📋 ${username || '该成员'} 的信息`,
-      `openid：${memberOpenid}`,
-      `入群时间：${joinedAt ? formatApplyTime(joinedAt) : '未知（官方成员详情接口未开放）'}`,
+      `📋 ${memberDisplayName(username, memberOpenid)} 的信息`,
+      `等级：${level}`,
+      `QQ号：${qq.length > 0 ? qq : '未知（官方接口不提供 openid 映射，可用 NapCat 同步）'}`,
+      `入群时间：${joinedAt ? formatApplyTime(joinedAt) : '未知'}`,
     ]
     const note = operatorNote(data, memberOpenid)
     if (note.length > 0) lines.push(note)
