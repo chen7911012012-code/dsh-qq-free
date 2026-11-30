@@ -475,6 +475,22 @@ $('memberList').onclick = (event) => {
   if (button.dataset.kick) { if (confirm('确定踢出这个成员？')) act('kick', { memberOpenid: button.dataset.kick }); }
   if (button.dataset.memberForget) { if (confirm('只从本地成员记录移除（不踢人），确定？')) act('member-forget', { memberOpenid: button.dataset.memberForget }); }
 };
+$('memberClear').onclick = async () => {
+  if (!confirm('只清空本群的本地成员记录，不影响群里的成员，确定？')) return;
+  $('memberClear').disabled = true;
+  try {
+    const result = await api('/gapi/action?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      body: JSON.stringify({ action: 'members-clear' }),
+    });
+    await load();
+    toast('已清空本群成员记录 ' + ((result && result.cleared) || 0) + ' 条', true);
+  } catch (error) {
+    toast(error.status === 403 ? '你无权限' : error.message);
+  } finally {
+    $('memberClear').disabled = false;
+  }
+};
 $('blockBtn').onclick = () => {
   const allBlocked = data.blocks?.all === true;
   const all = $('featureGrid').querySelector('[data-feature="__all"]').checked;
