@@ -68,7 +68,7 @@ section{display:none}section.on{display:block}
       <label class="muted" for="mention">@ 群成员（可选）</label>
       <input id="memberSearch" placeholder="搜索成员名字…">
       <select id="mention"><option value="">不 @ 成员</option></select>
-      <div class="row" style="margin-top:8px"><button class="ghost sm" id="memberRefresh">同步群成员（清理已退群）</button></div>
+      <div class="row" style="margin-top:8px"><button class="ghost sm" id="memberRefresh">同步群成员（清理已退群）</button><button class="ghost sm" id="memberLevels">补全 QQ 等级</button></div>
       <p class="muted" id="mentionHint">成员名单由发言、入群、退群事件自动更新；有「获取群成员列表」接口权限时可点「同步群成员」从 QQ 拉取真实名单。</p>
       <textarea id="sayText" placeholder="要发送到本群的内容…"></textarea>
       <div class="row" style="margin-top:8px"><button id="sayBtn">发送</button></div>
@@ -551,6 +551,21 @@ $('memberRefresh').onclick = async () => {
     toast(error.status === 403 ? '你无权限' : error.message);
   } finally {
     $('memberRefresh').disabled = false;
+  }
+};
+$('memberLevels').onclick = async () => {
+  $('memberLevels').disabled = true;
+  try {
+    const result = await api('/gapi/action?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      body: JSON.stringify({ action: 'napcat-levels' }),
+    });
+    await load();
+    toast('已补全 ' + ((result && result.withLevel) || 0) + ' / ' + ((result && result.count) || 0) + ' 人的 QQ 等级', true);
+  } catch (error) {
+    toast(error.status === 403 ? '你无权限' : error.message);
+  } finally {
+    $('memberLevels').disabled = false;
   }
 };
 $('memberSearch').oninput = () => renderMentionOptions();
