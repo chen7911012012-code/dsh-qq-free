@@ -5182,6 +5182,20 @@ export async function apply(ctx, config) {
       }),
     }))
 
+    // NapCat 群成员完整名单（只读展示，最多 500 人）
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/napcat-roster',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
+        const members = await napcatRosterFor(groupOpenid, { force: true })
+        if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
+        sendJson(res, 200, { ok: true, members })
+      }),
+    }))
+
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/config',
