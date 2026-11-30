@@ -3554,6 +3554,7 @@ export async function apply(ctx, config) {
       qq: String(member.user_id ?? ''),
       name: String(member.card ?? '').trim() || String(member.nickname ?? '').trim(),
       level: Number.isFinite(Number(member.level)) ? Number(member.level) : null,
+      qqLevel: Number.isFinite(Number(member.qq_level)) && Number(member.qq_level) > 0 ? Number(member.qq_level) : null,
       joinAt: Number(member.join_time) > 0 ? new Date(Number(member.join_time) * 1000).toISOString() : '',
       role: String(member.role ?? 'member'),
     }))
