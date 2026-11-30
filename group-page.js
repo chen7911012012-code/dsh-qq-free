@@ -454,7 +454,9 @@ function fmtJoinTime(value) {
   const joinLevel = data.joinLevel || {};
   $('joinLevelOn').checked = allBlocked ? false : joinLevel.enabled === true;
   $('joinLevelMin').value = Number(joinLevel.minLevel) || 30;
-  for (const id of ['joinLevelOn', 'joinLevelMin', 'joinLevelSave']) {
+  $('joinLevelOn2').checked = allBlocked ? false : joinLevel.enabled === true;
+  $('joinLevelMin2').value = Number(joinLevel.minLevel) || 30;
+  for (const id of ['joinLevelOn', 'joinLevelMin', 'joinLevelSave', 'joinLevelOn2', 'joinLevelMin2', 'joinLevelSave2']) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
@@ -734,6 +736,10 @@ $('joinAnswerSave').onclick = () => act('join-answer-save', {
 $('joinLevelSave').onclick = () => act('join-level-save', {
   enabled: $('joinLevelOn').checked,
   minLevel: Number($('joinLevelMin').value) || 30,
+});
+$('joinLevelSave2').onclick = () => act('join-level-save', {
+  enabled: $('joinLevelOn2').checked,
+  minLevel: Number($('joinLevelMin2').value) || 30,
 });
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
 $('verifyFailSave').onclick = () => act('join-verify-fail-save', {
