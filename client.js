@@ -343,6 +343,8 @@ window.__ModuleLoader__.load({
         try {
           const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
           flash('ok', `已同步群成员：${Number(result?.synced) || 0} 人，已退群的人已清理。`)
+          mentionLoadedGroup.current = ''
+          setMentionMembers([])
           await reload()
         } catch (err) {
           flash('error', err instanceof Error ? err.message : String(err))
@@ -910,7 +912,11 @@ window.__ModuleLoader__.load({
           action: 'members-clear',
           groupOpenid: target.openid,
         }))
-        if (result !== null) flash('ok', `已清空本群成员记录 ${result.cleared ?? 0} 条（成员再次发言会自动重新记录）。`)
+        if (result !== null) {
+          mentionLoadedGroup.current = ''
+          setMentionMembers([])
+          flash('ok', `已清空本群成员记录 ${result.cleared ?? 0} 条（成员再次发言会自动重新记录）。`)
+        }
       }
 
       async function publishPageAnnouncement() {
