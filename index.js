@@ -3450,7 +3450,9 @@ export async function apply(ctx, config) {
         unmatched.push(`${target.name}（读取失败：${error instanceof Error ? error.message : String(error)}）`)
         continue
       }
-      mapped.push({ groupOpenid: target.openid, groupName: target.name, groupId, count: members.length })
+      mapped.push({ groupOpenid: target.openid, groupName: target.name, groupId, count: members.length, updated: 0, enriched: 0 })
+      const groupStartUpdated = updated
+      const groupStartEnriched = enriched
       const localRecords = state.members.filter((record) => record.groupOpenid === target.openid)
       const byJoin = new Map()
       for (const record of localRecords) {
