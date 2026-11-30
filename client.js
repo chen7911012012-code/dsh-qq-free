@@ -2577,10 +2577,13 @@ window.__ModuleLoader__.load({
               h('p', { className: 'qqf-hint' },
                 `状态：${data.napcat?.connected === true ? '已连接' : (data.napcat?.running === true ? '连接中/未连接' : '未启用')}`
                 + (data.napcat?.loginNickname ? ` · 登录：${data.napcat.loginNickname}` : '')
-                + (data.napcat?.lastError ? ` · ${data.napcat.lastError}` : '')),
+                + (data.napcat?.lastError ? ` · ${data.napcat.lastError}` : ''))),
 
             h(Card, {
               title: '沉默低等级成员清理',
+              wide: true,
+              hint: '指定群、指定时间清理长时间未发言且群聊等级低于 2 级的成员；群主/管理员/主人/代管不会清理。官方成员列表无权限时自动改用本地已知成员，并按本地发言次数估算等级（少于 10 条按 1 级），不会枚举未见过的人。',
+            },
               h('label', { className: 'qqf-row' },
                 h('input', {
                   type: 'checkbox', checked: cleanupForm?.enabled === true,
