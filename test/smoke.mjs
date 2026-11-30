@@ -1106,6 +1106,13 @@ const napcatRosterFail = await call('/qq-free/napcat-roster', 'POST', { groupOpe
 check('NapCat 未连接时成员名单接口明确报错', napcatRosterFail.status === 400
   && /NapCat 未连接/.test(String(napcatRosterFail.body.error ?? '')), JSON.stringify(napcatRosterFail.body))
 check('主网页有 NapCat 同步入口', remotePageHtml2.includes('id="napcatSyncBtn"') && remotePageHtml2.includes('id="napcatStatus"'))
+check('主网页有 NapCat 成员名单入口', remotePageHtml2.includes('id="memberRosterLoad"') && remotePageHtml2.includes('id="memberRoster"'))
+const mainRosterFail = await httpCall(`${remoteBase}/api/napcatRoster`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { groupOpenid: GROUP },
+})
+check('主网页 NapCat 名单接口在未连接时明确报错', mainRosterFail.status === 400
+  && /NapCat 未连接/.test(String(mainRosterFail.json().error ?? '')), String(mainRosterFail.body))
 // 主网页也能设置低等级清理（直接生效；分群网页改动需要申请）
 const remoteCleanupSave = await httpCall(`${remoteBase}/api/cleanupSettings`, {
   method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
