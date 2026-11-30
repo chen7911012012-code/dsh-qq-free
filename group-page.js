@@ -486,6 +486,8 @@ $('memberRefresh').onclick = async () => {
       method: 'POST',
       body: JSON.stringify({ action: 'members-sync' }),
     });
+    groupMentionMembers = [];
+    groupMentionLoading = false;
     await load();
     toast('已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
   } catch (error) {
@@ -518,6 +520,8 @@ $('memberClear').onclick = async () => {
       method: 'POST',
       body: JSON.stringify({ action: 'members-clear' }),
     });
+    groupMentionMembers = [];
+    groupMentionLoading = false;
     await load();
     toast('已清空本群成员记录 ' + ((result && result.cleared) || 0) + ' 条', true);
   } catch (error) {
