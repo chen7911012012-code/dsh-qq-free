@@ -1600,12 +1600,17 @@ export async function apply(ctx, config) {
     const requests = await napcatClient.listJoinRequests()
     const targetName = normalizeGroupName(state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name)
     const applicant = normalizeGroupName(entry.username)
-    const match = requests.find((item) => {
-      const sameName = applicant.length > 0 && normalizeGroupName(item.requester_nick) === applicant
+    const matchNames = (item) => [normalizeGroupName(item.requester_nick), normalizeGroupName(item.invitor_nick)]
+    let match = requests.find((item) => {
+      const sameName = applicant.length > 0 && matchNames(item).includes(applicant)
       if (!sameName) return false
       if (targetName.length === 0) return true
       return normalizeGroupName(item.group_name) === targetName
     })
+    if (!match && applicant.length > 0) {
+      // 群名对不上时，只要昵称唯一命中就先用
+      match = requests.find((item) => matchNames(item).includes(applicant))
+    }
     if (match) {
       const qq = String(match.invitor_uin ?? match.user_id ?? '').trim()
       if (/^\d{5,}$/.test(qq)) {
@@ -2970,7 +2975,7 @@ export async function apply(ctx, config) {
     }
     if (joinedAt.length === 0) joinedAt = String(state.memberJoins[`${groupOpenid}:${memberOpenid}`] ?? '')
     // QQ号 / QQ群等级：官方接口拿不到，用 NapCat 只读同步结果补
-    const meta = await napcatMemberMeta(groupOpenid, memberOpenid).catch(() => null)
+    const meta = await napcatMemberMeta(groupOpenid, memberOpenid, username).catch(() => null)
     const qq = String(meta?.qq ?? record?.qq ?? '').trim()
     const levelValue = Number(meta?.level ?? record?.level)
     const qqLevelValue = Number(meta?.qqLevel ?? record?.qqLevel)
@@ -3634,7 +3639,7 @@ export async function apply(ctx, config) {
    * 查某个成员的 QQ号 / 群等级：优先用本地 NapCat 同步结果，缺失时按群名+入群时间/唯一昵称
    * 现查一次并写回成员记录。只读，不发消息。
    */
-  async function napcatMemberMeta(groupOpenid, memberOpenid) {
+  async function napcatMemberMeta(groupOpenid, memberOpenid, hintName = '') {
     const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
     const fallback = record ? { qq: record.qq, level: record.level, qqLevel: record.qqLevel, name: record.name } : null
     if (napcatClient.status().connected !== true) return fallback
@@ -3649,12 +3654,35 @@ export async function apply(ctx, config) {
       const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 2)
       if (found.length === 1) match = found[0]
     }
-    if (match === null && record && String(record.name ?? '').trim().length > 0) {
-      const key = normalizeGroupName(record.name)
-      const found = members.filter((member) => normalizeGroupName(member.card ?? member.nickname) === key)
-      if (found.length === 1) match = found[0]
+    // 没有入群时间时按名字匹配（群名片/昵称都算），同名多人时不猜
+    if (match === null) {
+      const nameKeys = new Set()
+      for (const value of [record?.name, hintName]) {
+        const key = normalizeGroupName(value)
+        if (key.length > 0) nameKeys.add(key)
+      }
+      if (nameKeys.size > 0) {
+        const found = members.filter((member) => {
+          const keys = [normalizeGroupName(member.card), normalizeGroupName(member.nickname)]
+          return keys.some((key) => key.length > 0 && nameKeys.has(key))
+        })
+        if (found.length === 1) match = found[0]
+      }
     }
-    if (match === null) return fallback
+    if (match === null) {
+      // 匹配不到群成员，但本地已有 QQ号：至少把 QQ 资料卡等级查出来
+      const qq = String(record?.qq ?? '').trim()
+      if (qq.length === 0) return fallback
+      let qqLevel = record.qqLevel
+      try {
+        const stranger = await napcatClient.getStrangerInfo(qq)
+        const value = Number(stranger?.qqLevel ?? stranger?.level)
+        if (Number.isFinite(value) && value > 0) { qqLevel = value; record.qqLevel = value; persistState() }
+      } catch {
+        // 保持原值
+      }
+      return { qq, level: record.level, qqLevel, name: record.name }
+    }
     const qq = String(match.user_id ?? '')
     // 成员列表里的 qq_level 常是 0，单独取成员详情才能拿到真实 QQ 等级
     let detail = null
@@ -3665,7 +3693,17 @@ export async function apply(ctx, config) {
     }
     const info = detail || match
     const level = Number(info.level)
-    const qqLevel = Number(info.qq_level)
+    let qqLevel = Number(info.qq_level)
+    if (!Number.isFinite(qqLevel) || qqLevel <= 0) {
+      // 成员详情偶尔不带 qq_level，再从资料卡拿一次
+      try {
+        const stranger = await napcatClient.getStrangerInfo(qq)
+        const value = Number(stranger?.qqLevel ?? stranger?.level)
+        if (Number.isFinite(value)) qqLevel = value
+      } catch {
+        // 保持 0
+      }
+    }
     if (record) {
       if (qq.length > 0) record.qq = qq
       if (Number.isFinite(level)) record.level = level
