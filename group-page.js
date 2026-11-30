@@ -193,6 +193,13 @@ const TOKEN = ${JSON.stringify(safe)};
 const $ = (id) => document.getElementById(id);
 // 昵称来自群成员，直接拼进 innerHTML 会被当成标签，统一转义
 const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+// 成员显示名：没有昵称（或旧数据把 openid 当昵称）时退回「成员<尾号>」
+function memberLabel(name, openid) {
+  const label = String(name == null ? '' : name).trim();
+  const id = String(openid == null ? '' : openid);
+  if (label.length > 0 && label !== id) return label;
+  return id.length >= 6 ? '成员' + id.slice(-6) : '成员';
+}
 let data = null;
 function toast(message, ok) {
   const box = $('notice');
@@ -293,7 +300,7 @@ function render() {
   $('joinList').innerHTML = joins.map((item) => '<li class="item"><div><div>' + esc(item.username || item.memberOpenid) + '</div><div class="muted">' + esc(item.memberOpenid) + '</div></div><div class="row"><button class="sm" data-join="approve" data-id="' + esc(item.memberOpenid) + '">同意</button><button class="sm danger" data-join="decline" data-id="' + esc(item.memberOpenid) + '">拒绝</button></div></li>').join('');
   $('joinEmpty').style.display = joins.length ? 'none' : 'block';
   const members = data.members || [];
-  $('memberList').innerHTML = members.map((item) => '<li class="item"><div><div>' + esc(item.name || item.openid) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>').join('');
+  $('memberList').innerHTML = members.map((item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>').join('');
   $('memberEmpty').style.display = members.length ? 'none' : 'block';
   // 成员列表可信度：有「获取群成员列表」权限时打开页面会自动同步；没有权限时如实说明来源
   const memberSync = data.memberSync || null;
@@ -388,15 +395,15 @@ function render() {
     ? '本群已屏蔽全部功能（新加入的群默认如此）。要开启任何功能，需要先在「其他群功能开关」里勾选并申请，管理员同意后才生效。'
     : '';
   allBlockedHint.style.display = allBlocked ? 'block' : 'none';
-  $('managerList').innerHTML = (data.managers || []).map((item) => '<li class="item"><div>' + esc(item.name || item.memberOpenid) + '<div class="muted">' + esc(item.memberOpenid) + '</div></div><button class="sm danger" data-manager-del="' + esc(item.memberOpenid) + '">取消</button></li>').join('');
+  $('managerList').innerHTML = (data.managers || []).map((item) => '<li class="item"><div>' + esc(memberLabel(item.name, item.memberOpenid)) + '<div class="muted">' + esc(item.memberOpenid) + '</div></div><button class="sm danger" data-manager-del="' + esc(item.memberOpenid) + '">取消</button></li>').join('');
   const verifying = data.joinVerifications || [];
-  $('verifyList').innerHTML = verifying.map((item) => '<li class="item"><div>' + esc(item.name || item.memberOpenid)
+  $('verifyList').innerHTML = verifying.map((item) => '<li class="item"><div>' + esc(memberLabel(item.name, item.memberOpenid))
     + '<div class="muted">' + esc(item.memberOpenid) + (item.deferred === true ? ' · 禁言中，暂缓验证' : '') + '</div></div>'
     + '<button class="sm" data-verify-skip="' + esc(item.memberOpenid) + '">跳过本次</button></li>').join('');
   $('verifyEmpty').style.display = verifying.length ? 'none' : 'block';
   $('fortuneOn').checked = data.fortune?.enabled === true;
   const fortunes = data.fortune?.records || [];
-  $('fortuneList').innerHTML = fortunes.map((item) => '<li class="item"><div><div>' + esc(item.name || item.memberOpenid) + '</div><div class="muted">' + esc(item.date) + '</div></div><div class="muted">' + esc(item.fortune || '') + '</div></li>').join('');
+  $('fortuneList').innerHTML = fortunes.map((item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.memberOpenid)) + '</div><div class="muted">' + esc(item.date) + '</div></div><div class="muted">' + esc(item.fortune || '') + '</div></li>').join('');
   $('fortuneEmpty').style.display = fortunes.length ? 'none' : 'block';
   $('annList').innerHTML = (data.announcements || []).map((item) => '<li class="item"><div><div>' + esc(item.name || '公告') + ' · ' + esc(item.date || '每天') + ' ' + esc(item.time) + '</div><div class="muted">' + esc(item.text) + '</div></div><div class="row"><button class="sm" data-ann-run="' + esc(item.id) + '">立即发</button><button class="sm danger" data-ann-del="' + esc(item.id) + '">删除</button></div></li>').join('');
 }
