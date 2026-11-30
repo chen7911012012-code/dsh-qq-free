@@ -1117,6 +1117,16 @@ const napcatRosterFail = await call('/qq-free/napcat-roster', 'POST', { groupOpe
 check('NapCat 未连接时成员名单接口明确报错', napcatRosterFail.status === 400
   && /NapCat 未连接/.test(String(napcatRosterFail.body.error ?? '')), JSON.stringify(napcatRosterFail.body))
 check('主网页有 NapCat 同步入口', remotePageHtml2.includes('id="napcatSyncBtn"') && remotePageHtml2.includes('id="napcatStatus"'))
+const remoteJoinLevel = await httpCall(`${remoteBase}/api/joinLevel`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { action: 'save', groupOpenid: GROUP, enabled: true, minLevel: 28 },
+})
+const remoteJoinLevelState = remoteJoinLevel.json().state || {}
+check('主网页可保存等级自动同意', remoteJoinLevel.status === 200
+  && remoteJoinLevelState.joinLevelRules?.[GROUP]?.enabled === true
+  && remoteJoinLevelState.joinLevelRules?.[GROUP]?.minLevel === 28, String(remoteJoinLevel.body))
+check('主网页有等级自动同意入口', remotePageHtml2.includes('id="joinLevelList"') && remotePageHtml2.includes('id="joinLevelNotice"'))
+await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, minLevel: 28 })
 check('主网页有 NapCat 成员名单入口', remotePageHtml2.includes('id="memberRosterLoad"') && remotePageHtml2.includes('id="memberRoster"'))
 const mainRosterFail = await httpCall(`${remoteBase}/api/napcatRoster`, {
   method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
@@ -1356,6 +1366,20 @@ check('同意后只打开申请里的功能', gpEnableOneApprove.status === 200
   && !gpEnableOneApprove.body.state.groupBlocks.some((item) => item.groupOpenid === GROUP && (item.features || []).includes('chat'))
   && gpEnableOneApprove.body.state.groupBlocks.some((item) => item.groupOpenid === GROUP && item.all !== true && (item.features || []).includes('auto')))
 await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, all: false, features: [] })
+
+// 分群网页：按 QQ 等级自动同意入群，打开/修改都要申请
+const gpJoinLevel = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: { action: 'join-level-save', enabled: true, minLevel: 22 },
+})
+check('分群网页等级自动同意要申请', Boolean(gpJoinLevel.json().request)
+  && gpJoinLevel.json().request.kind === 'joinLevel'
+  && gpJoinLevel.json().request.payload.minLevel === 22, String(gpJoinLevel.body))
+const gpJoinLevelApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpJoinLevel.json().request.id })
+check('同意后等级自动同意生效', gpJoinLevelApprove.status === 200
+  && gpJoinLevelApprove.body.state.joinLevelRules[GROUP]?.enabled === true
+  && gpJoinLevelApprove.body.state.joinLevelRules[GROUP]?.minLevel === 22)
+check('分群网页有等级自动同意设置', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('id="joinLevelOn"'))
 
 // 人机验证：打开要申请，关闭立即生效
 const gpVerifyReq = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
