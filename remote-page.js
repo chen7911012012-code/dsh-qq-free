@@ -291,6 +291,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">NapCat 成员同步（只读）</strong>
+        <div class="muted">用电脑版 QQ 扫码登录 NapCat 后，只读取群成员昵称补全成员名单，不回复任何消息。</div>
+        <div class="muted" id="napcatStatus">状态：加载中…</div>
+        <button id="napcatSyncBtn">用 NapCat 同步成员昵称</button>
+        <div class="notice hidden" id="napcatNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">正在人机验证的新成员</strong>
         <div class="muted">跳过本次 = 直接放行，不踢人；「整群跳过」会放行该群所有正在验证的人。</div>
         <div class="list" id="verifyList"></div>
@@ -765,6 +773,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (state.joinVerify) {
       if (document.activeElement !== $('jvFailAction')) $('jvFailAction').value = state.joinVerify.failAction === 'mute' ? 'mute' : 'kick'
       if (document.activeElement !== $('jvFailMinutes')) $('jvFailMinutes').value = Number(state.joinVerify.muteMinutes) || 60
+    }
+    // NapCat 只读同步状态
+    if ($('napcatStatus')) {
+      var nc = state.napcat || {}
+      $('napcatStatus').textContent = '状态：' + (nc.connected === true ? '已连接' : (nc.running === true ? '连接中/未连接' : '未启用'))
+        + (nc.loginNickname ? ' · 登录：' + nc.loginNickname : '')
+        + (nc.lastError ? ' · ' + nc.lastError : '')
+      $('napcatSyncBtn').disabled = nc.connected !== true
     }
 
     var verifyList = $('verifyList'); verifyList.innerHTML = ''
