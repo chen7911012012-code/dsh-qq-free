@@ -4171,6 +4171,7 @@ export async function apply(ctx, config) {
       napcatMembers: napcatClient.status().connected === true
         ? (await napcatRosterFor(groupOpenid).catch(() => null) ?? [])
         : [],
+      napcatLevelSync: { ...levelSync },
       // 还没有昵称的成员数（官方入群事件不带昵称，等发言/被 @ 或拿到成员列表权限后补全）
       unnamedMembers: state.members.filter((item) => item.groupOpenid === groupOpenid
         && (!item.name || String(item.name).trim().length === 0)).length,
@@ -4373,15 +4374,6 @@ export async function apply(ctx, config) {
     }
     if (action === 'members-sync') {
       return syncMembersSmart(groupOpenid)
-    }
-    if (action === 'napcat-levels') {
-      const members = await napcatRosterFor(groupOpenid, { force: true, levels: true })
-      if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
-      return {
-        ok: true,
-        count: members.length,
-        withLevel: members.filter((member) => member.qqLevel !== null).length,
-      }
     }
     if (action === 'members-list') {
       return { members: groupMemberList(groupOpenid) }
