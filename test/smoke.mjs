@@ -228,7 +228,7 @@ await module.apply(ctx, {
   quietHoursStart: '23:00',
   quietHoursEnd: '08:00',
 })
-check('注册了 36 条 HTTP 路由', routes.size === 36, [...routes.keys()].join(', '))
+check('注册了 37 条 HTTP 路由', routes.size === 37, [...routes.keys()].join(', '))
 check('注册了 3 个工具', tools.length === 3)
 const qaGuidance = sections.find((section) => section.name === 'qq-free:qa-guidance')
 const qaLibrary = sections.find((section) => section.name === 'qq-free:qa-library')
@@ -1081,6 +1081,17 @@ check('主网页可保存验证失败处理', remoteJvSave.status === 200
 const remotePageHtml2 = (await httpCall(`${remoteBase}/`)).text
 check('主网页有验证失败处理控件', remotePageHtml2.includes('id="jvFailAction"') && remotePageHtml2.includes('id="jvFailSave"'))
 await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
+
+// NapCat 只读同步：配置保存、未连接时明确报错
+result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: true, napcatWsUrl: 'ws://127.0.0.1:3999' })
+check('保存 NapCat 同步设置', result.status === 200
+  && result.body.state.napcat.enabled === true
+  && result.body.state.napcat.wsUrl === 'ws://127.0.0.1:3999')
+const napcatSyncFail = await call('/qq-free/napcat-sync', 'POST', {})
+check('NapCat 未连接时给出明确提示', napcatSyncFail.status === 400
+  && /NapCat 未连接/.test(String(napcatSyncFail.body.error ?? '')), JSON.stringify(napcatSyncFail.body))
+check('主网页有 NapCat 同步入口', remotePageHtml2.includes('id="napcatSyncBtn"') && remotePageHtml2.includes('id="napcatStatus"'))
+result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
 
 result = await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: false, expiresAt: '' })
 const groupToken = result.body.state?.groupPages?.[0]?.token
