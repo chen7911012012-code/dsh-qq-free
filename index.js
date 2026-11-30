@@ -662,11 +662,14 @@ export async function apply(ctx, config) {
   function groupMemberList(groupOpenid) {
     return state.members
       .filter((item) => item.groupOpenid === groupOpenid)
-      .slice(-200)
+      .slice(-5000)
       .map((item) => ({
         openid: item.openid,
         name: memberDisplayName(item.name, item.openid),
         role: String(item.role ?? 'member'),
+        qq: String(item.qq ?? ''),
+        level: Number.isFinite(Number(item.level)) ? Number(item.level) : null,
+        qqLevel: Number.isFinite(Number(item.qqLevel)) ? Number(item.qqLevel) : null,
       }))
   }
 
@@ -4358,7 +4361,7 @@ export async function apply(ctx, config) {
         })),
       members: state.members
         .filter((item) => item.groupOpenid === groupOpenid)
-        .slice(-100)
+        .slice(-5000)
         .map((item) => ({ ...item, name: memberDisplayName(item.name, item.openid) })),
       memberSync: memberSyncInfo(groupOpenid),
       napcatConnected: napcatClient.status().connected === true,
@@ -5468,11 +5471,14 @@ export async function apply(ctx, config) {
       },
       cloud: cloud.status(),
       github: githubSync.status(),
-      members: state.members.slice(-200).map((item) => ({
+      members: state.members.slice(-5000).map((item) => ({
         groupOpenid: item.groupOpenid,
         openid: item.openid,
         name: memberDisplayName(item.name, item.openid),
         role: item.role,
+        qq: String(item.qq ?? ''),
+        level: Number.isFinite(Number(item.level)) ? Number(item.level) : null,
+        qqLevel: Number.isFinite(Number(item.qqLevel)) ? Number(item.qqLevel) : null,
       })),
       log: state.log.slice(-80).reverse().map((entry) => ({ ...entry, atLabel: formatTime(entry.at) })),
       lastError: state.lastError,
