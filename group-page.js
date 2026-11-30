@@ -331,7 +331,7 @@ function render() {
     ? '违禁词处罚：' + parts.join('，') + '。（次数由 DSH 面板 / 主网页设置，本页只显示）'
     : '违禁词处罚：未启用处罚（可在 DSH 面板 / 主网页设置违规几次禁言、几次踢出）。';
   const pending = data.pendingRequests || [];
-  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过' };
+  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过' };
   const FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
@@ -346,6 +346,10 @@ function render() {
       return '添加代管（' + name + '）';
     }
     if (item.kind === 'welcome') return '打开入群欢迎';
+    if (item.kind === 'joinVerifyFail') {
+      const mute = item.payload && item.payload.failAction === 'mute';
+      return '修改验证失败处理（' + (mute ? ('禁言 ' + ((item.payload && item.payload.muteMinutes) || 60) + ' 分钟') : '踢出本群') + '）';
+    }
     return KIND_LABELS[item.kind] || '功能申请';
   };
   $('pendingRequests').textContent = pending.length > 0
