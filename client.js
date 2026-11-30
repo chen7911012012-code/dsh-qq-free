@@ -1953,6 +1953,7 @@ window.__ModuleLoader__.load({
                       welcome: '打开入群欢迎',
                       manager: '添加代管',
                       joinAnswer: '打开入群问答自动通过',
+                      joinVerifyFail: '修改入群验证失败处理',
                     }[entry.kind] || '未知申请'
                     const groupTarget = (data.targets || []).find((target) => target.openid === entry.groupOpenid)
                     const groupName = entry.groupName || groupTarget?.name || '未知群'
