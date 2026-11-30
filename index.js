@@ -3564,6 +3564,8 @@ export async function apply(ctx, config) {
         updated: mapped?.updated ?? 0,
         enriched: mapped?.enriched ?? 0,
         napcatMembers: mapped?.count ?? 0,
+        groupsSynced: (result.mapped || []).length,
+        totalNapcatMembers: (result.mapped || []).reduce((sum, item) => sum + (Number(item.count) || 0), 0),
         viaNapcat: true,
         matchedGroup: Boolean(mapped),
         groupName: mapped?.groupName ?? '',
@@ -3729,6 +3731,12 @@ export async function apply(ctx, config) {
     },
     async napcatSync() {
       return syncMemberNamesFromNapCat()
+    },
+    async napcatRoster(body) {
+      const groupOpenid = assertGroupOpenid(body.groupOpenid)
+      const members = await napcatRosterFor(groupOpenid, { force: true })
+      if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
+      return { members }
     },
     cleanupSettings(body) {
       const patch = {}
