@@ -3632,6 +3632,8 @@ export async function apply(ctx, config) {
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true && verifyGroups.includes(groupOpenid),
         globalEnabled: liveConfig.joinVerifyEnabled === true,
+        failAction: joinVerifyFailAction(),
+        muteMinutes: joinVerifyMuteMinutes(),
       },
       cleanup: {
         enabled: liveConfig.inactiveCleanupEnabled === true && cleanupGroups.includes(groupOpenid),
@@ -4581,6 +4583,8 @@ export async function apply(ctx, config) {
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true,
         groups: Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [],
+        failAction: joinVerifyFailAction(),
+        muteMinutes: joinVerifyMuteMinutes(),
       },
       inactiveCleanup: {
         enabled: liveConfig.inactiveCleanupEnabled === true,
