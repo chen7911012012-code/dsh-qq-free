@@ -459,7 +459,7 @@ export async function apply(ctx, config) {
   state.chatLog = Array.isArray(state.chatLog) ? state.chatLog.slice(-200) : []
   state.lastApproval = state.lastApproval && typeof state.lastApproval === 'object' ? state.lastApproval : null
   state.members = Array.isArray(state.members)
-    ? state.members.filter((item) => item && typeof item.openid === 'string' && typeof item.groupOpenid === 'string').slice(-300)
+    ? state.members.filter((item) => item && typeof item.openid === 'string' && typeof item.groupOpenid === 'string').slice(-5000)
     : []
   state.strikes = state.strikes !== null && typeof state.strikes === 'object' ? state.strikes : {}
   state.boards = Array.isArray(state.boards)
@@ -687,7 +687,7 @@ export async function apply(ctx, config) {
       role: String(memberRole || existing?.role || ''),
       at: new Date().toISOString(),
     })
-    if (state.members.length > 300) state.members = state.members.slice(-300)
+    if (state.members.length > 5000) state.members = state.members.slice(-5000)
     if (membersPersistTimer === null) {
       membersPersistTimer = setTimeout(() => {
         membersPersistTimer = null
@@ -2317,7 +2317,7 @@ export async function apply(ctx, config) {
       throw new Error('群成员列表接口没有返回成员，已保持原列表')
     }
     // 用真实成员列表替换本地记录：已退群的人会从 @ 列表和成员目录里一起消失
-    state.members = state.members.filter((item) => item.groupOpenid !== groupOpenid).concat(fresh).slice(-300)
+    state.members = state.members.filter((item) => item.groupOpenid !== groupOpenid).concat(fresh).slice(-5000)
     for (const key of Object.keys(state.memberActivity)) {
       const [groupId, memberOpenid] = key.split(':')
       if (groupId === groupOpenid && !openids.has(memberOpenid)) delete state.memberActivity[key]
