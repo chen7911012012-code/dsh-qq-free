@@ -2129,8 +2129,9 @@ export async function apply(ctx, config) {
     scheduleVerification(entry)
     const target = { scope: 'group', openid: groupOpenid, name: '入群验证' }
     try {
+      const failTip = joinVerifyFailAction() === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
       await sendText(target,
-        `欢迎 ${name} 加入本群！请在 ${minutes} 分钟内 @机器人 回复图片中的 6 位验证码。超时或回复错误会被移出群聊。`,
+        `欢迎 ${name} 加入本群！请在 ${minutes} 分钟内 @机器人 回复图片中的 6 位验证码。${failTip}`,
         { mention: memberOpenid, kind: 'join-verify', ignoreDailyLimit: true })
       if (entry.imagePath && existsSync(entry.imagePath)) {
         await sendMedia(target, { type: 1, path: entry.imagePath, kind: 'join-verify', ignoreDailyLimit: true })
