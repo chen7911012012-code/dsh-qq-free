@@ -98,6 +98,10 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
           <button class="ghost sm" id="memberClear">清空成员记录</button>
         </div>
         <p class="muted" id="memberSource"></p>
+        <div class="row">
+          <button class="ghost sm" id="memberRosterLoad">加载 NapCat 群成员名单</button>
+        </div>
+        <div id="memberRoster"></div>
         <textarea id="text" placeholder="想让它说什么？"></textarea>
         <div class="row">
           <button id="sendBtn">发送到 QQ</button>
@@ -874,6 +878,27 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   // @ 成员下拉：点击后才拉取当前群的成员，支持按名字搜索
   var mentionMembers = {}
   var mentionLoading = {}
+  var memberRoster = []
+
+  function renderMemberRoster() {
+    var el = $('memberRoster')
+    if (!el) return
+    if (!memberRoster.length) { el.innerHTML = ''; return }
+    el.innerHTML = '<p class="muted">NapCat 群成员 ' + memberRoster.length + ' 人（只读，没有 openid，不能 @ / 踢人）</p>'
+      + memberRoster.slice(0, 100).map(function (m) {
+        return '<div class="row" style="border-bottom:1px solid var(--line,#eee);padding:4px 0">'
+          + '<span style="flex:1">' + esc(m.name || ('QQ ' + m.qq)) + '</span>'
+          + '<span class="muted">QQ ' + esc(m.qq || '未知') + ' · 等级 ' + (m.level == null ? '未知' : 'Lv ' + esc(m.level))
+          + (m.joinAt ? ' · 入群 ' + esc(new Date(m.joinAt).toLocaleString('zh-CN', { hour12: false })) : '') + '</span></div>'
+      }).join('')
+  }
+
+  function loadMemberRoster(groupOpenid) {
+    if (!groupOpenid) return
+    post('/api/napcatRoster', { groupOpenid })
+      .then(function (result) { memberRoster = (result && result.members) || []; renderMemberRoster() })
+      .catch(function (e) { notice($('sendNotice'), e.message, 'err') })
+  }
   function renderMentionOptions() {
     var mention = $('mention')
     var keepMention = mention.value
@@ -1061,8 +1086,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         mentionMembers = {}
         mentionLoading = {}
         notice($('sendNotice'), result && result.viaNapcat
-          ? '已用 NapCat 同步：NapCat 群成员 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+          ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
           : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
+        loadMemberRoster(selected.openid)
         loadState(false)
       })
       .catch(function (e) { notice($('sendNotice'), e.message, 'err') })
@@ -1198,6 +1224,12 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   $('mention').onmousedown = loadMentionMembers
   $('memberSync').onclick = syncMembers
   $('memberClear').onclick = clearMemberRecords
+  $('memberRosterLoad').onclick = function () {
+    var targets = $('target')
+    var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
+    if (!selected || selected.scope !== 'group') { notice($('sendNotice'), '先在会话目标里选一个群聊', 'err'); return }
+    loadMemberRoster(selected.openid)
+  }
   $('featureGroup').onchange = renderGroupFeatures
   $('jvFailSave').onclick = function () {
     post('/api/joinVerifySettings', {
