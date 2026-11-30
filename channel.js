@@ -68,6 +68,8 @@ export function createChatChannel(deps) {
   const onInfoCommand = deps.onInfoCommand
   const onFortune = deps.onFortune
   const onVerifyCode = deps.onVerifyCode
+  const getGatewaySession = deps.getGatewaySession
+  const saveGatewaySession = deps.saveGatewaySession
   const logger = deps.logger ?? console
 
   let socket = null
@@ -78,6 +80,20 @@ export function createChatChannel(deps) {
   let sessionId = null
   let seq = 0
   let lastHelloAt = 0
+  let sessionSavedAt = 0
+
+  // 把网关 session/seq 落盘：进程重启后先尝试 RESUME，补收掉线期间的成员进/退群等事件，
+  // 而不是直接 identify 丢掉这段事件（退群事件丢了就再也收不到）。
+  function persistGatewaySession(force = false) {
+    if (typeof saveGatewaySession !== 'function') return
+    if (!force && Date.now() - sessionSavedAt < 10_000) return
+    sessionSavedAt = Date.now()
+    try {
+      saveGatewaySession({ sessionId, seq })
+    } catch {
+      // 持久化失败不影响连接
+    }
+  }
 
   const seen = new Set()
   const seenOrder = []
