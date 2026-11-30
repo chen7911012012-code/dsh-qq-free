@@ -3761,7 +3761,7 @@ export async function apply(ctx, config) {
   let napcatGroupsCache = { at: 0, groups: [] }
   async function napcatGroups() {
     if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
-    const groups = await napcatGroups()
+    const groups = await napcatClient.listGroups()
     napcatGroupsCache = { at: Date.now(), groups }
     return groups
   }
