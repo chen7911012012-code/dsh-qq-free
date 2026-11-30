@@ -413,7 +413,11 @@ function render() {
   $('cleanupOn').checked = allBlocked ? false : data.cleanup?.enabled === true;
   $('cleanupTime').value = data.cleanup?.time || '03:00';
   $('cleanupDays').value = data.cleanup?.days || 30;
-  for (const id of ['welcomeOn', 'welcomeText', 'welcomeBtn', 'verifyOn', 'verifyBtn', 'cleanupOn', 'cleanupTime', 'cleanupDays', 'cleanupBtn', 'fortuneOn', 'fortuneSave']) {
+  $('cleanupMode').value = data.cleanup?.mode || 'daily';
+  $('cleanupEveryDays').value = data.cleanup?.everyDays || 7;
+  $('cleanupMonthDay').value = data.cleanup?.monthDay || 1;
+  $('cleanupMaxLevel').value = data.cleanup?.maxLevel ?? 1;
+  for (const id of ['welcomeOn', 'welcomeText', 'welcomeBtn', 'verifyOn', 'verifyBtn', 'cleanupOn', 'cleanupTime', 'cleanupDays', 'cleanupMode', 'cleanupEveryDays', 'cleanupMonthDay', 'cleanupMaxLevel', 'cleanupBtn', 'fortuneOn', 'fortuneSave']) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
@@ -686,7 +690,15 @@ $('verifyList').onclick = (event) => {
   if (button) act('join-verify-skip', { memberOpenid: button.dataset.verifySkip });
 };
 $('cancelVerifyBtn').onclick = () => act('join-verify-skip', {});
-$('cleanupBtn').onclick = () => act('cleanup-save', { enabled: $('cleanupOn').checked, time: $('cleanupTime').value, days: Number($('cleanupDays').value) || 30 });
+$('cleanupBtn').onclick = () => act('cleanup-save', {
+  enabled: $('cleanupOn').checked,
+  time: $('cleanupTime').value,
+  days: Number($('cleanupDays').value) || 30,
+  maxLevel: Number($('cleanupMaxLevel').value) || 1,
+  mode: $('cleanupMode').value,
+  everyDays: Number($('cleanupEveryDays').value) || 7,
+  monthDay: Number($('cleanupMonthDay').value) || 1,
+});
 $('managerAdd').onclick = () => act('manager-add', { memberOpenid: $('managerOpenid').value.trim(), name: $('managerName').value.trim() });$('managerList').onclick = (event) => { const button = event.target.closest('button[data-manager-del]'); if (button) act('manager-remove', { memberOpenid: button.dataset.managerDel }); };
 $('infoBtn').onclick = async () => { const result = await act('group-info', {}); if (result && result.text) $('infoText').textContent = result.text; };
 $('fortuneSave').onclick = () => act('fortune-save', { enabled: $('fortuneOn').checked });
