@@ -1154,6 +1154,18 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
       .catch(function (e) { notice($('jvFailNotice'), e.message, 'err') })
   }
+  $('napcatSyncBtn').onclick = function () {
+    $('napcatSyncBtn').disabled = true
+    post('/api/napcatSync', {})
+      .then(function (result) {
+        var unmatched = (result && result.unmatched) || []
+        notice($('napcatNotice'), '已补全 ' + ((result && result.updated) || 0) + ' 个成员昵称'
+          + (unmatched.length > 0 ? '（' + unmatched.length + ' 个群未匹配）' : ''), 'ok')
+        loadState(true)
+      })
+      .catch(function (e) { notice($('napcatNotice'), e.message, 'err') })
+      .finally(function () { $('napcatSyncBtn').disabled = false })
+  }
   $('featureSave').onclick = function () { saveGroupFeatures(readFeatureChecks()) }
   $('featureAllOff').onclick = function () { saveGroupFeatures([]) }
 
