@@ -3635,6 +3635,39 @@ export async function apply(ctx, config) {
         if (!bucket || bucket.length !== 1) continue
         applyMeta(record, bucket[0])
       }
+      // 本地已有 QQ 号的成员：直接按 QQ 号对上，补名字/等级
+      const byQq = new Map()
+      for (const member of members) {
+        const qq = String(member.user_id ?? '')
+        if (qq.length > 0) byQq.set(qq, member)
+      }
+      for (const record of localRecords) {
+        if (matched.has(record.openid) && record.qq) continue
+        const qq = String(record.qq ?? '')
+        if (qq.length === 0) continue
+        const member = byQq.get(qq)
+        if (member) applyMeta(record, member)
+      }
+      // 还没有名字的记录：用「最近发言时间」和 NapCat 的 last_sent_time 对上（±5 秒且唯一）
+      const byLastSent = new Map()
+      for (const member of members) {
+        const seconds = Number(member.last_sent_time) || 0
+        if (seconds <= 0) continue
+        if (!byLastSent.has(seconds)) byLastSent.set(seconds, [])
+        byLastSent.get(seconds).push(member)
+      }
+      for (const record of localRecords) {
+        if (String(record.name ?? '').trim().length > 0) continue
+        const activity = state.memberActivity[`${target.openid}:${record.openid}`]
+        const lastSeconds = joinTimeSeconds(activity?.lastAt)
+        if (lastSeconds <= 0) continue
+        let member = null
+        for (let delta = -5; delta <= 5; delta += 1) {
+          const bucket = byLastSent.get(lastSeconds + delta)
+          if (bucket && bucket.length === 1) { member = bucket[0]; break }
+        }
+        if (member) applyMeta(record, member)
+      }
       mapped[mapped.length - 1].updated = updated - groupStartUpdated
       mapped[mapped.length - 1].enriched = enriched - groupStartEnriched
       persistState()
