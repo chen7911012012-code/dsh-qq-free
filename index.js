@@ -3569,10 +3569,19 @@ export async function apply(ctx, config) {
    * 注意：NapCat 只有 QQ 号，没有官方 openid，所以这份名单不能用于 @ 或踢人。
    */
   const napcatRosterCache = new Map()
+  const applyKnownLevels = (members) => {
+    for (const member of members) {
+      if (member.qqLevel === null && member.qq) {
+        const known = Number(state.napcatLevels[member.qq])
+        if (Number.isFinite(known) && known > 0) member.qqLevel = known
+      }
+    }
+    return members
+  }
   async function napcatRosterFor(groupOpenid, { force = false, levels = false } = {}) {
     if (napcatClient.status().connected !== true) return null
     const cached = napcatRosterCache.get(groupOpenid)
-    if (cached && !force) return cached.members
+    if (cached && !force) return applyKnownLevels(cached.members)
     const groups = await napcatClient.listGroups()
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     const groupId = target ? napcatGroupIdFor(target, groups) : ''
@@ -3607,9 +3616,74 @@ export async function apply(ctx, config) {
         }
       }
       await Promise.all(Array.from({ length: Math.min(30, Math.max(1, missing.length)) }, worker))
+      applyKnownLevels(members)
     }
     napcatRosterCache.set(groupOpenid, { at: Date.now(), members })
     return members
+  }
+
+  /** 「同步群成员」后自动在后台补全所有群的 QQ 资料卡等级（每群最多 200 人，结果持久缓存）。 */
+  const levelSync = { running: false, done: 0, total: 0, groups: 0, startedAt: 0, finishedAt: 0, error: '' }
+  let levelSyncTask = null
+  async function syncAllQqLevels() {
+    if (levelSyncTask !== null || napcatClient.status().connected !== true) return { ...levelSync }
+    levelSyncTask = (async () => {
+      Object.assign(levelSync, { running: true, done: 0, total: 0, groups: 0, startedAt: Date.now(), finishedAt: 0, error: '' })
+      try {
+        const groups = await napcatClient.listGroups()
+        const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
+        for (const target of state.targets.filter((item) => item.scope === 'group')) {
+          const groupId = napcatGroupIdFor(target, groups, manualMap)
+          if (groupId.length === 0) continue
+          let list = []
+          try {
+            list = await napcatClient.listMembers(groupId)
+          } catch {
+            continue
+          }
+          const slice = list.slice(0, 200)
+          levelSync.groups += 1
+          levelSync.total += slice.length
+          const missing = slice.filter((member) => String(member.user_id ?? '').length > 0
+            && !(Number(state.napcatLevels[String(member.user_id)]) > 0))
+          let cursor = 0
+          const worker = async () => {
+            while (cursor < missing.length) {
+              const member = missing[cursor]
+              cursor += 1
+              const qq = String(member.user_id)
+              try {
+                const info = await napcatClient.getMemberInfo(groupId, qq)
+                const value = Number(info?.qq_level)
+                if (Number.isFinite(value) && value > 0) state.napcatLevels[qq] = value
+              } catch {
+                // 单个失败跳过
+              }
+              levelSync.done += 1
+            }
+          }
+          await Promise.all(Array.from({ length: Math.min(30, Math.max(1, missing.length)) }, worker))
+          levelSync.done += slice.length - missing.length
+          persistState()
+        }
+      } catch (error) {
+        levelSync.error = error instanceof Error ? error.message : String(error)
+      } finally {
+        levelSync.running = false
+        levelSync.finishedAt = Date.now()
+        levelSyncTask = null
+        persistState()
+        appendLog({
+          at: new Date().toISOString(),
+          scope: 'system',
+          name: 'QQ等级补全',
+          text: `已完成 ${levelSync.done}/${levelSync.total} 人的 QQ 资料卡等级补全（${levelSync.groups} 个群）`,
+          ok: levelSync.error.length === 0,
+          kind: 'member-levels',
+        })
+      }
+    })()
+    return { ...levelSync }
   }
 
   /**
