@@ -1608,7 +1608,18 @@ export async function apply(ctx, config) {
     })
     if (match) {
       const qq = String(match.invitor_uin ?? match.user_id ?? '').trim()
-      if (/^\d{5,}$/.test(qq)) entry.qq = qq
+      if (/^\d{5,}$/.test(qq)) {
+        entry.qq = qq
+        // 申请人还不是群成员，但可以查 QQ 资料卡拿 QQ 等级
+        try {
+          const stranger = await napcatClient.getStrangerInfo(qq)
+          const qqLevel = Number(stranger?.qqLevel ?? stranger?.level)
+          if (Number.isFinite(qqLevel) && qqLevel > 0) entry.qqLevel = qqLevel
+        } catch {
+          // 查不到资料卡就保持未知
+        }
+      }
+      persistState()
     }
   }
 
