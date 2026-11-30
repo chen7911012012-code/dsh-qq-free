@@ -338,6 +338,13 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   var wgEdit = {}
   var jaEdit = {}
   var $ = function (id) { return document.getElementById(id) }
+  // 成员显示名：没有昵称（或旧数据把 openid 当昵称）时退回「成员<尾号>」
+  function memberLabel(name, openid) {
+    var label = String(name || '').trim()
+    var id = String(openid || '')
+    if (label.length > 0 && label !== id) return label
+    return id.length >= 6 ? '成员' + id.slice(-6) : '成员'
+  }
   // 群功能开关：不含获取信息（始终开启，不可关闭）
   var FEATURE_LABELS = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
@@ -430,7 +437,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     ;(state.fortunes || []).slice(0, 20).forEach(function (entry) {
       var div = document.createElement('div'); div.className = 'item'
       var main = document.createElement('div'); main.className = 'item-main'
-      var name = document.createElement('div'); name.className = 'q'; name.textContent = (entry.name || entry.memberOpenid) + ' · ' + (entry.date || '')
+      var name = document.createElement('div'); name.className = 'q'; name.textContent = (memberLabel(entry.name, entry.memberOpenid)) + ' · ' + (entry.date || '')
       var fortune = document.createElement('div'); fortune.className = 'a'; fortune.textContent = entry.fortune || ''
       main.appendChild(name); main.appendChild(fortune); div.appendChild(main); fortuneList.appendChild(div)
     })
@@ -644,7 +651,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     ;(state.blockedMentions || []).forEach(function (entry) {
       var div = document.createElement('div'); div.className = 'item'
       var main = document.createElement('div'); main.className = 'item-main'
-      var q = document.createElement('div'); q.className = 'q'; q.textContent = entry.name || entry.memberOpenid
+      var q = document.createElement('div'); q.className = 'q'; q.textContent = memberLabel(entry.name, entry.memberOpenid)
       var meta = document.createElement('div'); meta.className = 'mono'; meta.textContent = entry.groupOpenid + ' · ' + entry.memberOpenid
       main.appendChild(q); main.appendChild(meta)
       var actions = document.createElement('div'); actions.className = 'item-actions'
@@ -663,7 +670,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     ;(state.blockedMembers || []).forEach(function (entry) {
       var div = document.createElement('div'); div.className = 'item'
       var main = document.createElement('div'); main.className = 'item-main'
-      var q = document.createElement('div'); q.className = 'q'; q.textContent = entry.name || entry.memberOpenid
+      var q = document.createElement('div'); q.className = 'q'; q.textContent = memberLabel(entry.name, entry.memberOpenid)
       var meta = document.createElement('div'); meta.className = 'mono'; meta.textContent = entry.groupOpenid + ' · ' + entry.memberOpenid
       main.appendChild(q); main.appendChild(meta)
       var actions = document.createElement('div'); actions.className = 'item-actions'
@@ -757,7 +764,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       members.forEach(function (m) {
         var item = document.createElement('div'); item.className = 'item'
         var name = document.createElement('div'); name.className = 'item-main'
-        name.textContent = (m.name || m.memberOpenid) + (m.deferred === true ? ' · 禁言中，暂缓验证' : '')
+        name.textContent = (memberLabel(m.name, m.memberOpenid)) + (m.deferred === true ? ' · 禁言中，暂缓验证' : '')
         var btn = document.createElement('button'); btn.className = 'sm'; btn.textContent = '跳过本次'
         btn.onclick = function () { skipVerify(m.groupOpenid, m.memberOpenid) }
         item.appendChild(name); item.appendChild(btn); verifyList.appendChild(item)
