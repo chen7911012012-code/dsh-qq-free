@@ -771,16 +771,19 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       .catch(function (e) { notice($('verifyNotice'), e.message, 'err') })
   }
 
-  // @ 成员下拉：只列当前选中群的成员，支持按名字搜索
+  // @ 成员下拉：点击后才拉取当前群的成员，支持按名字搜索
+  var mentionMembers = {}
+  var mentionLoading = {}
   function renderMentionOptions() {
     var mention = $('mention')
     var keepMention = mention.value
     var targets = $('target')
     var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
     var keyword = String($('mentionSearch').value || '').trim().toLowerCase()
-    mention.innerHTML = '<option value="">不 @ 成员</option>'
+    var list = (selected && mentionMembers[selected.openid]) || []
+    mention.innerHTML = '<option value="">' + (list.length > 0 ? '不 @ 成员' : '点击加载群成员…') + '</option>'
     var seen = {}
-    ;(state.members || []).filter(function (m) { return selected && m.groupOpenid === selected.openid }).forEach(function (m) {
+    list.forEach(function (m) {
       if (!m.openid || seen[m.openid]) return
       var label = m.name || ('成员' + String(m.openid).slice(-6))
       if (keyword.length > 0
@@ -791,7 +794,22 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     })
     if (keepMention && seen[keepMention]) mention.value = keepMention
     renderMemberSource(selected)
-    autoSyncMembers(selected)
+  }
+
+  // 点击 @ 下拉框时才向服务端拉取该群成员
+  function loadMentionMembers() {
+    var targets = $('target')
+    var selected = state.targets.filter(function (t) { return t.id === targets.value })[0]
+    if (!selected || selected.scope !== 'group') return
+    if (mentionMembers[selected.openid] || mentionLoading[selected.openid]) return
+    mentionLoading[selected.openid] = true
+    post('/api/groupMembers', { groupOpenid: selected.openid })
+      .then(function (result) {
+        mentionMembers[selected.openid] = (result && result.members) || []
+        renderMentionOptions()
+      })
+      .catch(function (e) { notice($('sendNotice'), e.message, 'err') })
+      .finally(function () { mentionLoading[selected.openid] = false })
   }
 
   // 成员列表来源提示：没有「获取群成员列表」权限时如实说明，避免把发言记录当成在群成员
@@ -808,17 +826,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       el.textContent = '已同步 QQ 真实群成员（' + new Date(meta.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
       return
     }
-    el.textContent = '成员列表来自发言与入群记录；点「同步群成员」可尝试从 QQ 拉取真实成员。'
-  }
-
-  // 每个群每次打开页面只自动尝试一次，成功就刷新成员下拉
-  var autoSynced = {}
-  function autoSyncMembers(selected) {
-    if (!selected || selected.scope !== 'group' || autoSynced[selected.openid]) return
-    autoSynced[selected.openid] = true
-    post('/api/membersSync', { groupOpenid: selected.openid, auto: true })
-      .then(function (result) { if (result && typeof result.synced === 'number') loadState(true) })
-      .catch(function () {})
+    el.textContent = '成员列表来自发言与入群记录；新人入群/退群会自动更新，点「同步群成员」可尝试从 QQ 拉取真实成员。'
   }
 
   // ── 群功能开关：新群默认全关（获取信息恒开），在这里勾选开启 ──────────────
