@@ -884,6 +884,20 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function clearMemberRecords() {
+        const target = (data?.targets ?? []).find((item) => item.id === targetId) ?? null
+        if (target === null || target.scope !== 'group') {
+          flash('error', '先在会话目标里选一个群聊')
+          return
+        }
+        if (!confirm('只清空该群的本地成员记录（不踢人、不影响群成员），确定？')) return
+        const result = await run('members-clear', () => request('/qq-free/group-admin', {
+          action: 'members-clear',
+          groupOpenid: target.openid,
+        }))
+        if (result !== null) flash('ok', `已清空本群成员记录 ${result.cleared ?? 0} 条（成员再次发言会自动重新记录）。`)
+      }
+
       async function publishPageAnnouncement() {
         const result = await run('page-announcement', () => request('/qq-free/page-announcements', {
           action: 'add',
