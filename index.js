@@ -4708,6 +4708,11 @@ export async function apply(ctx, config) {
         useQa: liveConfig.chatUseQa === true,
         ...chatChannel.status(),
       },
+      // NapCat 只读同步状态（只读成员，不回复任何消息）
+      napcat: {
+        enabled: liveConfig.napcatSyncEnabled === true,
+        ...napcatClient.status(),
+      },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
       welcome: {
@@ -4967,6 +4972,7 @@ export async function apply(ctx, config) {
           return
         }
         reloadConfig()
+        applyNapCatState()
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
