@@ -2634,7 +2634,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'qqf-target-main' },
                       h('span', { className: 'qqf-target-name' }, member.name || `QQ ${member.qq}`),
                       h('span', { className: 'qqf-hint' },
-                        `QQ ${member.qq || '未知'} · 等级 ${member.level == null ? '未知' : `Lv ${member.level}`}`
+                        `QQ ${member.qq || '未知'} · QQ等级 ${member.qqLevel ? `Lv ${member.qqLevel}` : '未知（列表接口不返回）'} · 本群等级 ${member.level == null ? '未知' : `Lv ${member.level}`}`
                         + (member.joinAt ? ` · 入群 ${new Date(member.joinAt).toLocaleString('zh-CN', { hour12: false })}` : ''))))))
                 : h('p', { className: 'qqf-empty' }, data.napcat?.connected === true
                   ? '需要看群成员时点「加载群成员名单」（只读，最多 500 人）。'
