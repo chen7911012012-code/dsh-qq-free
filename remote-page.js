@@ -281,6 +281,13 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">按 QQ 等级自动同意入群</strong>
+        <div class="muted">申请人 QQ 资料卡等级 ≥ 设置值才自动同意（每群独立）；如果该群同时开了入群问答自动通过，还必须答案正确。QQ 等级由 NapCat 同步。分群网页修改需要申请。</div>
+        <div class="list" id="joinLevelList"></div>
+        <div class="notice hidden" id="joinLevelNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">入群验证失败处理</strong>
         <div class="muted">验证失败（超时或错误 2 次）后：踢出本群，或禁言自定义时长。全局生效；分群网页修改需要申请。</div>
         <div class="row">
@@ -387,6 +394,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   var paPick = []
   var wgEdit = {}
   var jaEdit = {}
+  var jlEdit = {}
   var $ = function (id) { return document.getElementById(id) }
   // 成员显示名：没有昵称（或旧数据把 openid 当昵称）时退回「成员<尾号>」
   function memberLabel(name, openid) {
@@ -614,13 +622,44 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       div.appendChild(main); div.appendChild(actions); jaList.appendChild(div)
     })
 
+    var jlList = $('joinLevelList'); jlList.innerHTML = ''
+    ;(state.targets || []).filter(function (t) { return t.scope === 'group' }).forEach(function (t) {
+      var rule = (state.joinLevelRules || {})[t.openid]
+      var draft = jlEdit[t.openid] || {
+        enabled: rule ? rule.enabled === true : false,
+        minLevel: rule ? (Number(rule.minLevel) || 30) : 30,
+      }
+      jlEdit[t.openid] = draft
+      var div = document.createElement('div'); div.className = 'item'
+      var main = document.createElement('div'); main.className = 'item-main'
+      var q = document.createElement('div'); q.className = 'q'; q.textContent = t.name + (rule && rule.enabled ? ' · 已开启 Lv ' + (Number(rule.minLevel) || 30) : '')
+      var row = document.createElement('label'); row.className = 'row'
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.style.flex = '0 0 auto'; cb.checked = draft.enabled === true
+      cb.onchange = function () { draft.enabled = cb.checked }
+      var span = document.createElement('span'); span.textContent = '启用等级自动同意'
+      var level = document.createElement('input'); level.type = 'number'; level.min = '1'; level.max = '300'
+      level.value = draft.minLevel; level.style.maxWidth = '110px'
+      level.oninput = function () { draft.minLevel = Number(level.value) || 30 }
+      row.appendChild(cb); row.appendChild(span); row.appendChild(level)
+      var actions = document.createElement('div'); actions.className = 'item-actions'
+      var save = document.createElement('button'); save.className = 'sm'; save.textContent = '保存本群'
+      save.onclick = function () {
+        post('/api/joinLevel', { action: 'save', groupOpenid: t.openid, enabled: draft.enabled === true, minLevel: Number(draft.minLevel) || 30 })
+          .then(function () { notice($('joinLevelNotice'), '已保存「' + t.name + '」的等级自动同意设置', 'ok'); loadState(true) })
+          .catch(function (e) { notice($('joinLevelNotice'), e.message, 'err') })
+      }
+      actions.appendChild(save)
+      main.appendChild(q); main.appendChild(row)
+      div.appendChild(main); div.appendChild(actions); jlList.appendChild(div)
+    })
+
     var featureNames = {
       chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
       joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
       commands: '群管理命令', moderation: '违禁词', info: '获取信息',
     }
     ;(state.groupChangeRequests || []).forEach(function (req) {
-      var kindLabel = { features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过' }[req.kind] || '未知申请'
+      var kindLabel = { features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群' }[req.kind] || '未知申请'
       var target = (state.targets || []).filter(function (t) { return t.openid === req.groupOpenid })[0]
       var groupName = req.groupName || (target && target.name) || '未知群'
       var memberName = '该成员'
@@ -639,6 +678,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
             ? '代管：' + memberName + '（' + String((req.payload && req.payload.memberOpenid) || '').slice(-6) + '）'
             : req.kind === 'joinAnswer'
               ? '问题：' + ((req.payload && req.payload.question) || '（未填写）') + ' · 答案：' + ((req.payload && req.payload.answer) || '')
+              : req.kind === 'joinLevel'
+              ? '按 QQ 等级自动同意 · Lv ' + ((req.payload && req.payload.minLevel) || 30)
               : req.kind === 'cleanup'
               ? '开启清理 · ' + ((req.payload && req.payload.time) || '03:00') + ' · 未发言 ' + ((req.payload && req.payload.days) || 30) + ' 天'
               : req.kind === 'joinVerifyFail'
