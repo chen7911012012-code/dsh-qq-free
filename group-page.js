@@ -323,11 +323,13 @@ function render() {
   $('memberEmpty').style.display = members.length ? 'none' : 'block';
   // 成员列表可信度：成员名单靠发言/入群/退群事件同步；同步接口需要白名单权限
   const memberSync = data.memberSync || null;
-  const memberSyncHint = memberSync && memberSync.denied
-    ? '本机器人应用没有「获取群成员列表」接口权限（11253），下面是本地记录（发言/入群/退群事件）。已退群的人可点「移除记录」清掉。'
-    : memberSync && memberSync.at
-      ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
-      : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试从 QQ 拉取真实成员。';
+  const memberSyncHint = data.napcatConnected === true
+    ? '已连接 NapCat：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
+    : memberSync && memberSync.denied
+      ? '本机器人应用没有「获取群成员列表」接口权限（11253），下面是本地记录（发言/入群/退群事件）。已退群的人可点「移除记录」清掉。'
+      : memberSync && memberSync.at
+        ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
+        : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试用 NapCat 只读补全。';
   $('memberSource').textContent = memberSyncHint;
   const unnamed = Number(data.unnamedMembers) || 0;
   if (unnamed > 0) {
