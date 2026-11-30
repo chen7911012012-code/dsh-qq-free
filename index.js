@@ -211,6 +211,12 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'webEnabled') {
       out[key] = value === true || value === 'true'
+    } else if (key === 'napcatSyncEnabled') {
+      out[key] = value === true || value === 'true'
+    } else if (key === 'napcatWsUrl') {
+      const url = String(value ?? '').trim()
+      if (!/^wss?:\/\//i.test(url)) continue
+      out[key] = url.slice(0, 200)
     } else if (key === 'webPort') {
       const port = Number(value)
       if (!Number.isFinite(port)) continue
@@ -3307,6 +3313,128 @@ export async function apply(ctx, config) {
     }
     return () => chatChannel.stop()
   }, 'qq-free.chat-channel')
+
+  // ── NapCat / OneBot 只读成员同步 ────────────────────────────────────────
+  // 只读群列表和群成员昵称，用来补全官方 openid 拿不到的昵称；收到的事件一律忽略，
+  // 不回复、不转发任何消息。NapCat 必须用电脑版 QQ 扫码登录。
+  const napcatClient = createNapCatClient({ getConfig: () => liveConfig, logger })
+
+  function applyNapCatState() {
+    if (liveConfig.napcatSyncEnabled === true) napcatClient.start()
+    else napcatClient.stop()
+  }
+
+  function normalizeGroupName(value) {
+    return String(value ?? '')
+      .toLowerCase()
+      .replace(/[\s\u200b-\u200f\u2060-\u206f\ufe0f\ufffd]/g, '')
+      .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
+  }
+
+  /** 官方入群事件时间 / ISO 时间 → Unix 秒（NapCat join_time 也是秒）。 */
+  function joinTimeSeconds(value) {
+    const text = String(value ?? '').trim()
+    if (text.length === 0) return 0
+    if (/^\d+$/.test(text)) {
+      const n = Number(text)
+      if (n > 1e12) return Math.floor(n / 1000)
+      if (n > 1e9) return n
+      return 0
+    }
+    const parsed = Date.parse(text)
+    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0
+  }
+
+  /** 官方群 openid → NapCat/QQ 群号：先用手动映射，再按群名精确/包含匹配。 */
+  function napcatGroupIdFor(target, groups, manualMap = {}) {
+    const manual = String(manualMap[target.openid] ?? '').trim()
+    if (manual.length > 0) return manual
+    const name = normalizeGroupName(target.name)
+    if (name.length === 0) return ''
+    let hit = groups.find((group) => normalizeGroupName(group?.group_name) === name)
+    if (!hit) {
+      hit = groups.find((group) => {
+        const other = normalizeGroupName(group?.group_name)
+        return other.length > 0 && (other.includes(name) || name.includes(other))
+      })
+    }
+    return hit ? String(hit.group_id ?? '') : ''
+  }
+
+  /**
+   * 用 NapCat 的成员列表补全本地成员昵称：
+   * 官方事件不带昵称，靠「入群时间」（GROUP_MEMBER_ADD timestamp == NapCat join_time）
+   * 把 openid 记录和 QQ 成员对上，再写入 nickname/card。只读、绝不发消息。
+   */
+  async function syncMemberNamesFromNapCat() {
+    const napcatStatus = napcatClient.status()
+    if (napcatStatus.connected !== true) {
+      throw new Error('NapCat 未连接：请先在电脑上用 QQ 扫码登录 NapCat，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
+    }
+    const groups = await napcatClient.listGroups()
+    const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
+    let updated = 0
+    let candidates = 0
+    const mapped = []
+    const unmatched = []
+    for (const target of state.targets.filter((item) => item.scope === 'group')) {
+      const groupId = napcatGroupIdFor(target, groups, manualMap)
+      if (groupId.length === 0) {
+        unmatched.push(target.name)
+        continue
+      }
+      let members = []
+      try {
+        members = await napcatClient.listMembers(groupId)
+      } catch (error) {
+        unmatched.push(`${target.name}（读取失败：${error instanceof Error ? error.message : String(error)}）`)
+        continue
+      }
+      mapped.push({ groupOpenid: target.openid, groupName: target.name, groupId, count: members.length })
+      const byJoin = new Map()
+      for (const record of state.members) {
+        if (record.groupOpenid !== target.openid) continue
+        const seconds = joinTimeSeconds(state.memberJoins[`${target.openid}:${record.openid}`])
+        if (seconds <= 0) continue
+        if (!byJoin.has(seconds)) byJoin.set(seconds, [])
+        byJoin.get(seconds).push(record)
+      }
+      for (const member of members) {
+        const joinTime = Number(member?.join_time) || 0
+        if (joinTime <= 0) continue
+        let record = null
+        // 同一秒可能有多人入群，只在唯一匹配时写入，避免认错人
+        for (let delta = -2; delta <= 2; delta += 1) {
+          const bucket = byJoin.get(joinTime + delta)
+          if (bucket && bucket.length === 1) {
+            record = bucket[0]
+            break
+          }
+        }
+        if (record === null) continue
+        candidates += 1
+        const realName = String(member.card ?? '').trim() || String(member.nickname ?? '').trim()
+        if (realName.length === 0 || String(record.name ?? '').trim().length > 0) continue
+        record.name = memberDisplayName(realName, record.openid)
+        updated += 1
+      }
+      persistState()
+    }
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'system',
+      name: 'NapCat 同步',
+      text: `用 NapCat 补全成员昵称 ${updated} 个（匹配群 ${mapped.length} 个，未匹配 ${unmatched.length} 个）`,
+      ok: true,
+      kind: 'member-names',
+    })
+    return { updated, candidates, mapped, unmatched }
+  }
+
+  ctx.effect(() => {
+    applyNapCatState()
+    return () => napcatClient.stop()
+  }, 'qq-free.napcat')
 
   const remoteApi = {
     targets(body) {
