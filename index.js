@@ -3934,6 +3934,10 @@ export async function apply(ctx, config) {
         enabled: liveConfig.inactiveCleanupEnabled === true && cleanupGroups.includes(groupOpenid),
         time: liveConfig.inactiveCleanupTime || '03:00',
         days: Number(liveConfig.inactiveCleanupDays) || 30,
+        maxLevel: Number(liveConfig.inactiveCleanupMaxLevel) || 1,
+        mode: ['every', 'monthly'].includes(liveConfig.inactiveCleanupMode) ? liveConfig.inactiveCleanupMode : 'daily',
+        everyDays: Number(liveConfig.inactiveCleanupEveryDays) || 7,
+        monthDay: Number(liveConfig.inactiveCleanupMonthDay) || 1,
       },
       fortune: {
         enabled: liveConfig.fortuneEnabled === true
@@ -4197,6 +4201,9 @@ export async function apply(ctx, config) {
         time: String(body.time ?? '03:00').slice(0, 5),
         days: Math.max(1, Math.min(3650, Number(body.days) || 30)),
         maxLevel: Math.max(0, Math.min(100, Number(body.maxLevel) || 1)),
+        mode: ['every', 'monthly'].includes(body.mode) ? body.mode : 'daily',
+        everyDays: Math.max(1, Math.min(365, Number(body.everyDays) || 7)),
+        monthDay: Math.max(1, Math.min(31, Number(body.monthDay) || 1)),
       }
       if (payload.enabled !== true) {
         applyGroupRequest({ groupOpenid, kind: 'cleanup', payload })
@@ -4372,6 +4379,10 @@ export async function apply(ctx, config) {
         inactiveCleanupGroups: groups,
         inactiveCleanupTime: String(payload.time ?? '03:00').slice(0, 5),
         inactiveCleanupDays: Math.max(1, Math.min(3650, Number(payload.days) || 30)),
+        inactiveCleanupMaxLevel: Math.max(0, Math.min(100, Number(payload.maxLevel) || 1)),
+        inactiveCleanupMode: ['every', 'monthly'].includes(payload.mode) ? payload.mode : 'daily',
+        inactiveCleanupEveryDays: Math.max(1, Math.min(365, Number(payload.everyDays) || 7)),
+        inactiveCleanupMonthDay: Math.max(1, Math.min(31, Number(payload.monthDay) || 1)),
       })
       return
     }
