@@ -353,7 +353,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
           flash('ok', result?.viaNapcat
-            ? `已用 NapCat 同步：更新昵称/QQ号/等级 ${Number(result?.synced) || 0} 项${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}。`
+            ? `已用 NapCat 同步：NapCat 群成员 ${Number(result?.napcatMembers) || 0} 人，本次补全昵称/QQ号/等级 ${Number(result?.synced) || 0} 项${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}。`
             : `已同步群成员：${Number(result?.synced) || 0} 人。`)
           mentionLoadedGroup.current = ''
           setMentionMembers([])
@@ -2565,7 +2565,7 @@ window.__ModuleLoader__.load({
             h(Card, {
               title: 'NapCat 成员同步（只读）',
               wide: true,
-              hint: '只用来读取群成员昵称，绝不回复任何消息。需要电脑版 QQ 扫码登录 NapCat，并在 NapCat 里开启 OneBot v11 WebSocket（默认 127.0.0.1:3001）。官方入群事件不带昵称，NapCat 按入群时间匹配后补全真实昵称。',
+              hint: '只用来读取群成员昵称，绝不回复任何消息。需要电脑版 QQ 扫码登录 NapCat，并在 NapCat 里开启 OneBot v11 WebSocket（默认 127.0.0.1:3001）。官方入群事件不带昵称，NapCat 按入群时间匹配后补全真实昵称；完整群成员名单（昵称/QQ号/等级）在分群网页「成员管理」里查看。',
             },
               h('label', { className: 'qqf-row' },
                 h('input', {
