@@ -1365,6 +1365,10 @@ window.__ModuleLoader__.load({
                     className: 'qqf-btn', disabled: memberSyncBusy,
                     onClick: () => void syncMembersNow(),
                   }, memberSyncBusy ? '同步中…' : '同步群成员'),
+                  h('button', {
+                    className: 'qqf-btn', disabled: busy !== '',
+                    onClick: () => void clearMemberRecords(),
+                  }, '清空成员记录'),
                   h('span', { className: 'qqf-hint qqf-grow' },
                     memberSyncState?.denied
                       ? '没有「获取群成员列表」接口权限（11253），列表来自发言/入群记录；申请到权限后会自动同步。'
