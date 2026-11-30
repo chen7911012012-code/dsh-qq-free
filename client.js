@@ -40,6 +40,15 @@ window.__ModuleLoader__.load({
       return id.length >= 6 ? `成员${id.slice(-6)}` : '成员'
     }
 
+    /** 入群时间：2025年-04月-12日-10:20 */
+    function fmtJoinTime(value) {
+      if (!value) return ''
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return String(value)
+      const pad = (n) => String(n).padStart(2, '0')
+      return `${date.getFullYear()}年-${pad(date.getMonth() + 1)}月-${pad(date.getDate())}日-${pad(date.getHours())}:${pad(date.getMinutes())}`
+    }
+
     const CSS = `
 .qqf-page {
   height: 100%; min-height: 0; overflow: auto; box-sizing: border-box;
@@ -2634,8 +2643,8 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'qqf-target-main' },
                       h('span', { className: 'qqf-target-name' }, member.name || `QQ ${member.qq}`),
                       h('span', { className: 'qqf-hint' },
-                        `QQ ${member.qq || '未知'} · QQ等级 ${member.qqLevel ? `Lv ${member.qqLevel}` : '未知（列表接口不返回）'} · 本群等级 ${member.level == null ? '未知' : `Lv ${member.level}`}`
-                        + (member.joinAt ? ` · 入群 ${new Date(member.joinAt).toLocaleString('zh-CN', { hour12: false })}` : ''))))))
+                        `QQ ${member.qq || '未知'} · QQ等级 ${member.qqLevel ? `Lv ${member.qqLevel}` : '未知'} · 本群等级 ${member.level == null ? '未知' : `Lv ${member.level}`}`
+                        + (member.joinAt ? ` · 入群 ${fmtJoinTime(member.joinAt)}` : ''))))))
                 : h('p', { className: 'qqf-empty' }, data.napcat?.connected === true
                   ? '需要看群成员时点「加载群成员名单」（只读，最多 500 人）。'
                   : 'NapCat 未连接。')),
