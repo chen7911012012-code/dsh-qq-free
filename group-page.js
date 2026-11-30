@@ -90,6 +90,16 @@ section{display:none}section.on{display:block}
   </section>
   <section id="tab-join">
     <div class="card"><h2>入群申请</h2><ul class="list" id="joinList"></ul><p class="muted" id="joinEmpty">暂无待处理申请</p></div>
+    <div class="card">
+      <h2>按 QQ 等级自动同意入群（本群）</h2>
+      <p class="muted">申请人 QQ 资料卡等级 ≥ 设置值就自动同意；如果本群同时开了入群问答，还必须答案正确。打开与修改都需要申请，管理员同意后生效。</p>
+      <label class="check"><input type="checkbox" id="joinLevelOn2"> 启用本群等级自动同意</label>
+      <div class="row" style="margin-top:8px">
+        <span class="muted">QQ 等级 ≥</span>
+        <input id="joinLevelMin2" type="number" min="1" max="300" value="30" style="max-width:120px">
+        <button id="joinLevelSave2">保存本群等级设置</button>
+      </div>
+    </div>
   </section>
   <section id="tab-members">
     <div class="card"><h2>已知成员</h2><p class="muted" id="memberSource"></p><ul class="list" id="memberList"></ul><p class="muted" id="memberEmpty">还没有成员记录</p>
