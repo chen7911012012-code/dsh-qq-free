@@ -1972,6 +1972,8 @@ window.__ModuleLoader__.load({
                             ? `问题：${entry.payload?.question || '（未填写）'} · 答案：${entry.payload?.answer || ''}`
                             : entry.kind === 'cleanup'
                             ? `开启清理 · ${entry.payload?.time || '03:00'} · 未发言 ${entry.payload?.days || 30} 天`
+                            : entry.kind === 'joinVerifyFail'
+                              ? (entry.payload?.failAction === 'mute' ? `验证失败改为禁言 ${entry.payload?.muteMinutes || 60} 分钟` : '验证失败改为踢出本群')
                             : '开启'
                     return h('li', { key: entry.id, className: 'qqf-target' },
                       h('div', { className: 'qqf-target-main' },
