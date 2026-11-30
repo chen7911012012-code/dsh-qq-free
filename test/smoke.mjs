@@ -1383,6 +1383,22 @@ await call('/qq-free/group-pages', 'POST', { action: 'remove', groupOpenid: GROU
 result = await call('/qq-free/remote', 'POST', { enabled: false })
 check('停止远程网页', result.status === 200 && result.body.state.remote.running === false)
 
+// 网关会话落盘：重启后先 RESUME（补收掉线期间的退群等事件），而不是重新 Identify 丢掉这段
+const savedGateway = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8')).gatewaySession
+check('网关会话已落盘', savedGateway?.sessionId === 'S1' && Number(savedGateway?.seq) >= 1, JSON.stringify(savedGateway))
+await call('/qq-free/channel', 'POST', { enabled: false })
+await call('/qq-free/channel', 'POST', { enabled: true, confirm: true })
+await sleep(150)
+const ws2 = MockWebSocket.instances.at(-1)
+let resumeFrame = null
+if (ws2 && ws2 !== ws) {
+  ws2.emit({ op: 10, d: { heartbeat_interval: 45000 } })
+  await sleep(20)
+  resumeFrame = ws2.sent.find((frame) => frame.op === 6)
+}
+check('重启后先发 RESUME 并带上上次会话', resumeFrame?.d?.session_id === 'S1' && Number(resumeFrame?.d?.seq) >= 1, JSON.stringify(resumeFrame))
+if (ws2) ws2.emit({ op: 0, s: 91, t: 'READY', d: { session_id: 'S1' } })
+
 llmFail = true
 result = await call('/qq-free/generate', 'POST', { topic: '失败' })
 check('模型失败有明确错误', result.status === 400 && /AUTH/.test(result.body.error))
