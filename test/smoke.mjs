@@ -1541,11 +1541,16 @@ check('同意申请后 AI 聊天重新打开', chatApprove.status === 200
   && !chatApprove.body.state.groupBlocks.some((item) => item.groupOpenid === GROUP && (item.features || []).includes('chat')))
 
 // 自动撤回链接 / 自动撤回脏话：分群网页打开要申请、关闭立即生效
-const gpAbuseEnable = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+const gpAbuseClose = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'save-blocks', all: false, features: ['abuseFilter'] },
 })
+check('分群网页关闭「自动撤回脏话」立即生效', gpAbuseClose.status === 200 && !gpAbuseClose.json().request
+  && (await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)).json().blocks?.features?.includes('abuseFilter'))
+const gpAbuseEnable = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'save-blocks', all: false, features: [] },
+})
 check('分群网页打开「自动撤回脏话」只生成申请', Boolean(gpAbuseEnable.json().request)
-  && (gpAbuseEnable.json().request.payload.unblock || []).includes('abuseFilter'), String(gpAbuseEnable.body))
+  && (gpAbuseEnable.json().request.payload.unblock || []).includes('abuseFilter'), String(gpAbuseEnable.text))
 const abuseApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpAbuseEnable.json().request.id })
 check('同意后「自动撤回脏话」打开', abuseApprove.status === 200
   && !abuseApprove.body.state.groupBlocks.some((item) => item.groupOpenid === GROUP && (item.features || []).includes('abuseFilter')))
