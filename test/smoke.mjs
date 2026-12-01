@@ -906,17 +906,16 @@ if (ws) {
   await sleep(150)
   const infoCallRange = sent.slice(beforeInfo)
   const infoReply = infoCallRange.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO')
-  const infoAvatarUpload = infoCallRange.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/files`))
+  const infoMarkdown = String(infoReply?.body?.markdown?.content ?? '')
   check('@某人 获取信息显示 openid、QQ号、QQ等级、本群等级和入群时间', Boolean(infoReply)
-    && infoReply.body.content.includes('openid：TARGET123456')
-    && infoReply.body.content.includes('QQ号：')
-    && infoReply.body.content.includes('QQ等级：')
-    && infoReply.body.content.includes('本群等级：')
-    && infoReply.body.content.includes('入群时间：')
-    && !/入群时间：\d{4}年-\d{2}月-\d{2}日-/.test(infoReply.body.content), JSON.stringify(infoReply?.body))
-  check('获取信息和对方头像合并成同一条消息', Boolean(infoAvatarUpload) && infoAvatarUpload.body.url === 'https://example.com/avatar.png'
-    && infoReply?.body?.msg_type === 7
-    && infoReply?.body?.media?.file_info === 'F1', JSON.stringify({ upload: infoAvatarUpload?.body, message: infoReply?.body }))
+    && infoMarkdown.includes('openid：TARGET123456')
+    && infoMarkdown.includes('QQ号：')
+    && infoMarkdown.includes('QQ等级：')
+    && infoMarkdown.includes('本群等级：')
+    && infoMarkdown.includes('入群时间：')
+    && !/入群时间：\d{4}年-\d{2}月-\d{2}日-/.test(infoMarkdown), JSON.stringify(infoReply?.body))
+  check('获取信息和对方头像合并成同一条消息', infoReply?.body?.msg_type === 2
+    && infoMarkdown.includes('![头像 #100px #100px](https://example.com/avatar.png)'), JSON.stringify(infoReply?.body))
 
   const beforeInfoDenied = sent.length
   ws.emit({
@@ -953,7 +952,8 @@ if (ws) {
   })
   await sleep(150)
   const blockedInfoReply = sent.slice(beforeBlockedInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-BLOCKED')
-  check('全部屏蔽后「获取信息」仍然可用', Boolean(blockedInfoReply) && blockedInfoReply.body.content.includes('等级：') && blockedInfoReply.body.content.includes('入群时间'))
+  const blockedInfoText = String(blockedInfoReply?.body?.markdown?.content ?? blockedInfoReply?.body?.content ?? '')
+  check('全部屏蔽后「获取信息」仍然可用', Boolean(blockedInfoReply) && blockedInfoText.includes('等级：') && blockedInfoText.includes('入群时间'))
   const blockedFeatureState = (await call('/qq-free/state')).body.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
   check('获取信息不在可开关功能列表里', Boolean(blockedFeatureState)
     && Array.isArray(blockedFeatureState.enabled)
@@ -1245,12 +1245,11 @@ if (napcatSocket) {
   await sleep(500)
   clearInterval(napcatPump)
   const napcatInfoCalls = sent.slice(beforeNapcatInfo)
-  const napcatInfoUpload = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/files`))
   const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT')
-  check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoUpload?.body?.url === 'https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640', JSON.stringify(napcatInfoUpload?.body))
-  check('NapCat 头像和获取信息合并在一条消息里', napcatInfoReply?.body?.msg_type === 7
-    && napcatInfoReply?.body?.content?.includes('QQ号：3998645939')
-    && napcatInfoReply?.body?.media?.file_info === 'F1', JSON.stringify(napcatInfoReply?.body))
+  const napcatInfoMarkdown = String(napcatInfoReply?.body?.markdown?.content ?? '')
+  check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoMarkdown.includes('![头像 #100px #100px](https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640)') && !napcatInfoMarkdown.includes('example.com'), napcatInfoMarkdown)
+  check('NapCat 头像和获取信息合并在一条消息里', napcatInfoReply?.body?.msg_type === 2
+    && napcatInfoMarkdown.includes('QQ号：3998645939'), JSON.stringify(napcatInfoReply?.body))
 }
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
 
