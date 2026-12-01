@@ -396,6 +396,12 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   var jaEdit = {}
   var jlEdit = {}
   var $ = function (id) { return document.getElementById(id) }
+  // 昵称/群名来自群成员，直接拼进 innerHTML 会被当成标签，统一转义
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+    })
+  }
   // 成员显示名：没有昵称（或旧数据把 openid 当昵称）时退回「成员<尾号>」
   function memberLabel(name, openid) {
     var label = String(name || '').trim()
