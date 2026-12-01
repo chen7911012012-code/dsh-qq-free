@@ -1343,7 +1343,6 @@ export async function apply(ctx, config) {
     if (fileInfo.length > 0) {
       try {
         await postTargetMessage(target, {
-          content: '头像',
           msg_type: 7,
           media: { file_info: fileInfo },
           ...(sent.messageId ? { message_reference: { message_id: sent.messageId } } : {}),
@@ -1352,7 +1351,7 @@ export async function apply(ctx, config) {
       } catch (error) {
         logger.warn(`qq-free: 引用头像发送失败，改为普通图片: ${error instanceof Error ? error.message : String(error)}`)
         try {
-          await postTargetMessage(target, { content: '头像', msg_type: 7, media: { file_info: fileInfo } })
+          await postTargetMessage(target, { msg_type: 7, media: { file_info: fileInfo } })
           return 'text'
         } catch (again) {
           logger.warn(`qq-free: 头像图片发送失败: ${again instanceof Error ? again.message : String(again)}`)
