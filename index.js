@@ -3027,7 +3027,7 @@ export async function apply(ctx, config) {
     '加微信', '加vx', '加v信', '加v', 'vx号', '微信号', '加我微信', '加好友', '私聊我', '私信我',
     '扫码进群', '扫码加', '二维码', '公众号', '关注一下', '抖音号', '快手号', '小红书', '电报群',
     '飞机号', '进群领', '拉你进群', '拉我进群', '加群', '群号', 'qq群', '企鹅群', '私域', '引流',
-    '免费领取', '领取福利', '扫码领取', '点击领取', '加qq', '加我qq',
+    '免费领取', '领取福利', '扫码领取', '点击领取', '加qq', '加我qq', '威信', '私我', '加我v',
   ]
   const AD_WORDS = [
     '代刷', '代练', '刷单', '兼职日结', '日赚', '日入过万', '月入过万', '招代理', '代理加盟',
@@ -6055,6 +6055,7 @@ export async function apply(ctx, config) {
         enabled: Boolean(liveConfig.moderationEnabled),
         groups: Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : [],
         words: Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : [],
+        contentAi: liveConfig.contentFilterAi !== false,
         muteMinutes: Number(liveConfig.moderationMuteMinutes) || 10,
         muteAfter: Math.max(0, Math.round(Number(liveConfig.moderationMuteAfter) || 0)),
         kickAfter: Math.max(0, Math.round(Number(liveConfig.moderationKickAfter) || 0)),
