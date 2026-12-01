@@ -1250,6 +1250,21 @@ if (napcatSocket) {
   check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoMarkdown.includes('![头像 #100px #100px](https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640)') && !napcatInfoMarkdown.includes('example.com'), napcatInfoMarkdown)
   check('NapCat 头像和获取信息合并在一条消息里', napcatInfoReply?.body?.msg_type === 2
     && napcatInfoMarkdown.includes('QQ号：3998645939'), JSON.stringify(napcatInfoReply?.body))
+
+  // 未入群也能看资料卡等级：QQ 号来自本地成员记录、NapCat 申请列表里没有这个人时，也要查一次资料卡
+  const beforeJoinLevel = sent.length
+  ws.emit({
+    op: 0, s: 89, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'TARGET123456', join_request_id: 'JOINREQ-LEVEL', username: '目标', apply_at: '2026-12-01T14:00:00+08:00' },
+  })
+  await sleep(500)
+  const joinLevelEntry = (await call('/qq-free/state')).body.pendingJoins.find((item) => item.memberOpenid === 'TARGET123456')
+  check('未入群的入群申请也能拿到资料卡 QQ 等级', joinLevelEntry?.qqLevel === 24, JSON.stringify(joinLevelEntry))
+  const joinLevelNotice = sent.slice(beforeJoinLevel).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const joinLevelText = String(joinLevelNotice?.body?.markdown?.content ?? joinLevelNotice?.body?.content ?? '')
+  check('申请通知里显示资料卡等级而不是「入群后可见」', joinLevelText.includes('QQ等级：Lv 24')
+    && joinLevelText.includes('本群等级：未入群')
+    && !joinLevelText.includes('入群后可见'), joinLevelText)
 }
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
 
