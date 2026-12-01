@@ -1679,6 +1679,12 @@ check('停止远程网页', result.status === 200 && result.body.state.remote.ru
 
 // 网关会话落盘：重启后先 RESUME（补收掉线期间的退群等事件），而不是重新 Identify 丢掉这段
 const savedGateway = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8')).gatewaySession
+if (!(savedGateway?.sessionId === 'S1')) {
+  const dbg = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8'))
+  console.log('DBG gateway:', JSON.stringify(dbg.gatewaySession))
+  console.log('DBG recent log:', JSON.stringify(dbg.log.slice(-6).map((item) => `${item.name}:${String(item.text).slice(0, 40)}`)))
+  console.log('DBG channel:', JSON.stringify((await call('/qq-free/state')).body.chat))
+}
 check('网关会话已落盘', savedGateway?.sessionId === 'S1' && Number(savedGateway?.seq) >= 1, JSON.stringify(savedGateway))
 await call('/qq-free/channel', 'POST', { enabled: false })
 await call('/qq-free/channel', 'POST', { enabled: true, confirm: true })
