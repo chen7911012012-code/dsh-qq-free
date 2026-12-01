@@ -621,12 +621,24 @@ export function createChatChannel(deps) {
       ? `/v2/users/${encodeURIComponent(openid)}/messages`
       : `/v2/groups/${encodeURIComponent(openid)}/messages`
     const chunks = chunkText(text)
+    // msg_seq 必须逐条递增（同一条 msg_id 最多 5 条被动回复），失败重试也占序号
+    let seqNo = 0
+    const nextSeq = () => { seqNo += 1; return seqNo }
+    // 头像只挂在第一条上：文字和头像必须在同一条消息里（平台不接受就用引用）
+    const avatar = scope === 'group' ? String(options.avatar ?? '').trim() : ''
     let sent = 0
     for (let index = 0; index < chunks.length; index += 1) {
-      const base = { msg_id: msgId, msg_seq: index + 1 }
       const mention = index === 0 && scope === 'group' && typeof options.mention === 'string' && options.mention.length > 0
         ? options.mention
         : ''
+      if (index === 0 && avatar.length > 0) {
+        const delivered = await sendReplyWithAvatar(token, path, scope, openid, msgId, chunks[index], avatar, nextSeq)
+        if (delivered) {
+          sent += 1
+          continue
+        }
+      }
+      const base = { msg_id: msgId, msg_seq: nextSeq() }
       if (mention.length > 0) {
         try {
           await apiRequest(token, 'POST', path, {
@@ -652,6 +664,67 @@ export function createChatChannel(deps) {
       sent += 1
     }
     return sent
+  }
+
+  /**
+   * 「文字 + 头像」一条消息（富媒体 msg_type=7 带 content 就是图文混排）。
+   * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
+   * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
+   */
+  async function sendReplyWithAvatar(token, path, scope, openid, msgId, text, avatar, nextSeq) {
+    if (typeof uploadMedia !== 'function') return false
+    let fileInfo = ''
+    try {
+      fileInfo = String(await uploadMedia(openid, avatar) ?? '')
+    } catch (error) {
+      logger.warn(`qq-free channel: 头像上传失败，改为纯文字: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+    if (fileInfo.length === 0) return false
+    try {
+      await apiRequest(token, 'POST', path, {
+        msg_id: msgId,
+        msg_seq: nextSeq(),
+        content: text,
+        msg_type: 7,
+        media: { file_info: fileInfo },
+      })
+      return true
+    } catch (error) {
+      logger.warn(`qq-free channel: 图文合并消息被拒绝，改为「文字 + 引用头像」: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    let textId = ''
+    try {
+      const body = await apiRequest(token, 'POST', path, { msg_id: msgId, msg_seq: nextSeq(), content: text, msg_type: 0 })
+      textId = body && typeof body.id === 'string' ? body.id : ''
+    } catch (error) {
+      logger.warn(`qq-free channel: 文字回复失败，交回普通路径重发: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+    try {
+      await apiRequest(token, 'POST', path, {
+        msg_id: msgId,
+        msg_seq: nextSeq(),
+        content: '头像',
+        msg_type: 7,
+        media: { file_info: fileInfo },
+        ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
+      })
+    } catch (error) {
+      logger.warn(`qq-free channel: 引用头像发送失败，改为普通图片: ${error instanceof Error ? error.message : String(error)}`)
+      try {
+        await apiRequest(token, 'POST', path, {
+          msg_id: msgId,
+          msg_seq: nextSeq(),
+          content: '头像',
+          msg_type: 7,
+          media: { file_info: fileInfo },
+        })
+      } catch (again) {
+        logger.warn(`qq-free channel: 头像图片发送失败: ${again instanceof Error ? again.message : String(again)}`)
+      }
+    }
+    return true
   }
 
   async function handleMessage({ scope, openid, msgId, question, key, asker, askerName }) {
