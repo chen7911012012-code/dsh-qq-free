@@ -30,6 +30,8 @@ window.__ModuleLoader__.load({
       fortune: '今日运势',
       commands: '群管理命令',
       moderation: '违禁词',
+      linkFilter: '自动撤回链接',
+      abuseFilter: '自动撤回脏话',
     }
 
     // 成员显示名：没有昵称（或旧数据把 openid 当昵称）时退回「成员<尾号>」，不显示 32 位 openid
@@ -2098,6 +2100,8 @@ window.__ModuleLoader__.load({
                       fortune: '今日运势',
                       commands: '群管理命令',
                       moderation: '违禁词',
+                      linkFilter: '自动撤回链接',
+                      abuseFilter: '自动撤回脏话',
                       info: '获取信息',
                     }
                     const kindLabel = {
