@@ -1885,20 +1885,51 @@ export async function apply(ctx, config) {
 
   async function groupInfoReply(groupOpenid) {
     const saved = findTarget(groupOpenid)
-    let info = null
+    let official = null
     try {
-      info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
+      official = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
     } catch {
-      // 群信息接口可能需要内邀权限，退回本地信息
+      // 群信息接口可能需要内邀权限，退回 NapCat / 本地信息
     }
-    const name = String(info?.group_name ?? info?.name ?? saved?.name ?? '').trim() || '未知'
+    let napcatDetail = null
+    let napcatMembers = []
+    try {
+      if (napcatClient.status().connected === true) {
+        const groups = await napcatGroups()
+        const groupTarget = { scope: 'group', openid: groupOpenid, name: saved?.name ?? '' }
+        const groupId = napcatGroupIdFor(groupTarget, groups)
+        if (groupId.length > 0) {
+          try {
+            napcatDetail = await napcatClient.getGroupDetailInfo(groupId)
+          } catch {
+            // 群资料失败就退回群列表/本地信息
+          }
+          try {
+            napcatMembers = await napcatClient.listMembers(groupId)
+          } catch {
+            // 成员列表失败时用资料里的 memberNum
+          }
+        }
+      }
+    } catch {
+      // NapCat 不可用时完全退回官方/本地
+    }
+    const name = String(napcatDetail?.groupName ?? official?.group_name ?? official?.name ?? saved?.name ?? '').trim() || '未知'
+    const createRaw = Number(napcatDetail?.groupCreateTime)
+    const createAt = createRaw > 0 ? formatJoinDate(new Date(createRaw * 1000)) : ''
+    const memberCount = napcatMembers.length > 0
+      ? napcatMembers.length
+      : (Number(napcatDetail?.memberNum) > 0
+        ? Number(napcatDetail.memberNum)
+        : (official?.member_count !== undefined ? Number(official.member_count) : null))
     const lines = [
       '📋 群聊信息',
-      `群名：${name}`,
+      `群名称：${name}`,
+      `建群时间：${createAt || '未知'}`,
+      `群成员：${memberCount !== null ? `${memberCount} 人` : '未知'}`,
       `群 openid：${groupOpenid}`,
     ]
-    if (info?.member_count !== undefined) lines.push(`成员数：${info.member_count}`)
-    if (info?.group_founder_openid) lines.push(`群主 openid：${info.group_founder_openid}`)
+    if (official?.group_founder_openid) lines.push(`群主 openid：${official.group_founder_openid}`)
     return lines.join('\n')
   }
 
