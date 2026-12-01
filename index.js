@@ -2984,8 +2984,99 @@ export async function apply(ctx, config) {
     '你算什么东西',
   ]
 
+  // 自动撤回违规内容：色情 / 引流 / 广告（多字词为主，减少误伤；管理员还可以用自己的违禁词补充）
+  const SEX_WORDS = [
+    '约炮', '一夜情', '裸聊', '色情', '黄片', '看片', '成人片', '福利姬', '楼凤', '全套服务',
+    '特殊服务', '包夜', '招嫖', '卖淫', '性服务', '嫖娼', '口交', '强奸', '迷奸', '调教',
+    '私密视频', '裸照', '艳照', '上门服务', '小姐上门', '外围女', '色情直播', '看黄', '撸管',
+    '自慰', '做爱', '性爱', 'SM调教', '未成年萝莉', '萝莉资源', '幼女', '色诱',
+  ]
+  const DRAIN_WORDS = [
+    '加微信', '加vx', '加v信', '加v', 'vx号', '微信号', '加我微信', '加好友', '私聊我', '私信我',
+    '扫码进群', '扫码加', '二维码', '公众号', '关注一下', '抖音号', '快手号', '小红书', '电报群',
+    '飞机号', '进群领', '拉你进群', '拉我进群', '加群', '群号', 'qq群', '企鹅群', '私域', '引流',
+    '免费领取', '领取福利', '扫码领取', '点击领取', '加qq', '加我qq',
+  ]
+  const AD_WORDS = [
+    '代刷', '代练', '刷单', '兼职日结', '日赚', '日入过万', '月入过万', '招代理', '代理加盟',
+    '微商', '低价出售', '一手货源', '博会', '赌场', '下注', '娱乐城', '时时彩', '六合彩',
+    '网赚', '兼职赚钱', '刷赞', '刷粉', '推广位', '广告位', '出售账号', '招学徒', '零门槛',
+    '免费送', '限时特价', '秒杀', '内部渠道', '一手资源', '高仿', '代购', '刷流水',
+  ]
+  const PHONE_PATTERN = /(?<!\d)1[3-9]\d{9}(?!\d)/
+
   /** 违规类型 → 通知文案里的说法 */
-  const MODERATION_LABELS = { word: '违禁词', link: '违规链接', abuse: '违规脏话' }
+  const MODERATION_LABELS = {
+    word: '违禁词', link: '违规链接', abuse: '违规脏话',
+    sex: '色情内容', drain: '引流信息', ad: '广告',
+  }
+
+  /** 色情 / 引流 / 广告检测，命中返回 { reason, word }。 */
+  function findContentViolation(text, compact) {
+    const groups = [['sex', SEX_WORDS], ['drain', DRAIN_WORDS], ['ad', AD_WORDS]]
+    for (const [reason, words] of groups) {
+      const hit = words.find((word) => {
+        const key = compact(word)
+        return key.length > 0 && text.includes(key)
+      })
+      if (hit) return { reason, word: hit }
+    }
+    const phone = PHONE_PATTERN.exec(text)
+    if (phone !== null) return { reason: 'drain', word: phone[0] }
+    return null
+  }
+
+  /**
+   * 官方事件里没有文字的消息（合并转发 / 聊天记录 / 图片），用 NapCat 只读接口尽量把文字捞回来：
+   * 按「同群 + 同一个 QQ 号 + 最近 2 分钟」找到那条消息，再展开合并转发里的文本。
+   * 图片里的字读不了（需要 OCR），这里只能处理转发出来的文字。
+   */
+  async function recoverForwardText(groupOpenid, memberOpenid, memberName) {
+    if (napcatClient.status().connected !== true) return ''
+    const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    if (!target) return ''
+    const groups = await napcatGroups()
+    const groupId = napcatGroupIdFor(target, groups)
+    if (groupId.length === 0) return ''
+    const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
+    const qq = String(meta?.qq ?? '').trim()
+    if (!/^\d{5,}$/.test(qq)) return ''
+    const history = await napcatClient.listMessageHistory(groupId, 30)
+    const cutoff = Date.now() - 120_000
+    const mine = history
+      .filter((item) => String(item?.sender?.user_id ?? '') === qq && Number(item?.time) * 1000 >= cutoff)
+      .sort((a, b) => Number(b.time) - Number(a.time))
+    for (const message of mine.slice(0, 3)) {
+      const texts = await expandForwardText(message)
+      if (texts.length > 0) return texts.join('\n')
+    }
+    return ''
+  }
+
+  /** 把一条 NapCat 消息里的合并转发展开成纯文本。 */
+  async function expandForwardText(message) {
+    const segments = Array.isArray(message?.message) ? message.message : []
+    const ids = segments
+      .filter((segment) => segment && (segment.type === 'forward' || segment.type === 'node'))
+      .map((segment) => String(segment.data?.id ?? segment.data?.message_id ?? ''))
+      .filter((id) => id.length > 0)
+    if (ids.length === 0) {
+      const raw = typeof message?.message === 'string' ? message.message : String(message?.raw_message ?? '')
+      const match = /\[CQ:forward[^\]]*id=([^,\]]+)/.exec(raw)
+      if (match !== null) ids.push(match[1])
+    }
+    if (ids.length === 0) return []
+    const lines = []
+    for (const id of ids.slice(0, 2)) {
+      const nodes = await napcatClient.getForwardMessage(id).catch(() => [])
+      for (const node of (Array.isArray(nodes) ? nodes : [])) {
+        for (const segment of (Array.isArray(node?.message) ? node.message : [])) {
+          if (segment?.type === 'text' && typeof segment.data?.text === 'string') lines.push(segment.data.text)
+        }
+      }
+    }
+    return lines.filter((line) => line.trim().length > 0)
+  }
 
   async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments }) {
     if (memberRole === 'admin' || memberRole === 'owner') return null
