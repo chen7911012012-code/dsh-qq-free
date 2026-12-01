@@ -4761,6 +4761,7 @@ export async function apply(ctx, config) {
         moderationEnabled: body.enabled === true,
         bannedWords: Array.isArray(body.words) ? body.words : String(body.words ?? '').split(/[\n,，、]+/),
         moderationGroups: Array.isArray(body.groups) ? body.groups : String(body.groups ?? '').split(/[\n,，、\s]+/),
+        contentFilterAi: 'contentAi' in body ? body.contentAi === true : liveConfig.contentFilterAi !== false,
         moderationMuteMinutes: Number(body.muteMinutes) || 10,
         moderationMuteAfter: Math.round(Number(muteAfter) || 0),
         moderationKickAfter: Math.round(Number(kickAfter) || 0),
