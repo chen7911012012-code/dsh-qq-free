@@ -30,6 +30,8 @@ let llmFail = false
 let llmEmpty = false
 let membersDenied = false
 let groupMuted = false
+/** 模拟平台拒绝「一条消息里同时有文字和图片」的图文混排 */
+let richRejected = false
 
 class MockWebSocket {
   static instances = []
