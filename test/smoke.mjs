@@ -1264,6 +1264,7 @@ if (napcatSocket) {
   check('申请通知里显示资料卡等级而不是「入群后可见」', joinLevelText.includes('QQ等级：Lv 24')
     && joinLevelText.includes('本群等级：未入群')
     && !joinLevelText.includes('入群后可见'), joinLevelText)
+  clearInterval(napcatPump)
 }
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
 
