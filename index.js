@@ -1706,6 +1706,16 @@ export async function apply(ctx, config) {
     return `${date.getFullYear()}年-${pad(date.getMonth() + 1)}月-${pad(date.getDate())}日-${pad(date.getHours())}:${pad(date.getMinutes())}`
   }
 
+  /** 只到日期：2025年-04月-12日 */
+  function formatJoinDate(value) {
+    const text = String(value ?? '').trim()
+    if (text.length === 0) return ''
+    const date = new Date(text)
+    if (Number.isNaN(date.getTime())) return text
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${date.getFullYear()}年-${pad(date.getMonth() + 1)}月-${pad(date.getDate())}日`
+  }
+
   function joinNoticeText(entry, avatarIncluded) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
@@ -3047,7 +3057,7 @@ export async function apply(ctx, config) {
       `QQ号：${qq.length > 0 ? qq : '未知（官方接口不提供 openid 映射，可用 NapCat 同步）'}`,
       `QQ等级：${qqLevel}`,
       `本群等级：${groupLevel}`,
-      `入群时间：${joinedAt ? formatJoinTime(joinedAt) : '未知'}`,
+      `入群时间：${joinedAt ? formatJoinDate(joinedAt) : '未知'}`,
     ]
     const note = operatorNote(data, memberOpenid)
     if (note.length > 0) lines.push(note)
