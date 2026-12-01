@@ -216,7 +216,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <label>违规几次后禁言（0=不禁言）<input id="modMuteAfter" type="number" min="0" max="100"></label>
         <label>禁言时长（分钟）<input id="modMute" type="number" min="1" max="43200"></label>
         <label>违规几次后踢出（0=不踢）<input id="modKickAfter" type="number" min="0" max="100"></label>
-        <div class="muted">踢出次数必须大于禁言次数；这两个次数只能在 DSH 面板和主网页设置，分群网页只显示。</div>
+        <div class="muted">踢出次数必须大于禁言次数；这两个次数只能在 DSH 面板和主网页设置，分群网页只显示。下面的「群功能开关」里还有「自动撤回链接」「自动撤回脏话」，处罚次数与这里共用。</div>
         <button id="modSave">保存违禁词设置</button>
         <div class="notice hidden" id="modNotice"></div>
         <div class="muted">违规次数</div>
