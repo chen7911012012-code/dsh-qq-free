@@ -3012,8 +3012,7 @@ export async function apply(ctx, config) {
   }
 
   /** 色情 / 引流 / 广告检测，命中返回 { reason, word }。 */
-  function findContentViolation(text, compact) {
-    const groups = [['sex', SEX_WORDS], ['drain', DRAIN_WORDS], ['ad', AD_WORDS]]
+  function findContentViolation(text, compact) {    const groups = [['sex', SEX_WORDS], ['drain', DRAIN_WORDS], ['ad', AD_WORDS]]
     for (const [reason, words] of groups) {
       const hit = words.find((word) => {
         const key = compact(word)
@@ -3078,6 +3077,9 @@ export async function apply(ctx, config) {
     return lines.filter((line) => line.trim().length > 0)
   }
 
+  /** 合并转发探测节流：NapCat 历史接口不要每条空消息都翻一遍。 */
+  let lastForwardProbeAt = 0
+
   async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments }) {
     if (memberRole === 'admin' || memberRole === 'owner') return null
     const preview = String(content ?? '').slice(0, 120)
@@ -3127,14 +3129,21 @@ export async function apply(ctx, config) {
       .replace(/[\uFE0F\u20E3]/g, '')
     let plain = stripMarkup(content)
     let textOnly = cleanText(plain)
-    // 官方事件没有文字（合并转发 / 聊天记录 / 图片）：让 NapCat 只读接口把转发的文字展开
+    // 官方事件没有文字（合并转发 / 聊天记录）：让 NapCat 只读接口把转发的文字展开。
+    // 纯表情/图片消息不探（每张图都去翻 NapCat 历史太重），转发特征或空消息且 3 秒内没探过才试一次。
     const anyAutoRecall = ['linkFilter', 'abuseFilter', 'contentFilter']
       .some((feature) => isGroupFeatureBlocked(groupOpenid, feature) === false)
-    if (compact(textOnly).length === 0 && anyAutoRecall) {
-      const recovered = await recoverForwardText(groupOpenid, memberOpenid, memberName).catch(() => '')
-      if (recovered.length > 0) {
-        plain = recovered
-        textOnly = cleanText(recovered)
+    if (compact(textOnly).length === 0 && anyAutoRecall && napcatClient.status().connected === true) {
+      const looksForward = /<forward|合并转发|聊天记录/i.test(String(content ?? ''))
+        || attachmentTypes.some((type) => /forward|record/i.test(type))
+      const canProbe = looksForward || (attachmentTypes.length === 0 && Date.now() - lastForwardProbeAt > 3000)
+      if (canProbe) {
+        lastForwardProbeAt = Date.now()
+        const recovered = await recoverForwardText(groupOpenid, memberOpenid, memberName).catch(() => '')
+        if (recovered.length > 0) {
+          plain = recovered
+          textOnly = cleanText(recovered)
+        }
       }
     }
     // 表情包 / 纯表情消息不参与检测：去掉表情占位与 emoji 后没有文字就跳过
