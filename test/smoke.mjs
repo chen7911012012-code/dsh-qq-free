@@ -1221,19 +1221,34 @@ if (napcatSocket) {
     .find((item) => item.scope === 'group' && item.openid === GROUP)?.name ?? ''
   const joinSeconds = Math.floor(Date.parse('2026-11-20T09:00:00+08:00') / 1000)
   const napcatMember = { group_id: 1107324121, user_id: 3998645939, nickname: '目标', card: '目标', level: 3, qq_level: 24, join_time: joinSeconds, last_sent_time: joinSeconds }
+  const strangerLevels = { 3998645939: 24, 3888888888: 42 }
   const napcatReplies = {
     get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
     get_group_list: [{ group_id: 1107324121, group_name: napcatTargetName }],
     get_group_member_list: [napcatMember],
     get_group_member_info: napcatMember,
-    get_stranger_info: { user_id: 3998645939, nickname: '目标', qqLevel: 24 },
-    get_group_system_msg: { join_requests: [] },
+    get_stranger_info: (params) => ({ user_id: params.user_id, nickname: '目标', qqLevel: strangerLevels[Number(params.user_id)] ?? 0 }),
+    get_group_system_msg: {
+      invited_requests: [],
+      join_requests: [{
+        request_id: 1796105631479999,
+        invitor_uin: 3888888888,
+        invitor_nick: '新申请人',
+        requester_nick: '新申请人',
+        group_name: napcatTargetName,
+        group_id: 1107324121,
+        message: '想进群',
+        checked: false,
+      }],
+    },
   }
   napcatSocket.onopen?.()
   const napcatPump = setInterval(() => {
     while (napcatSocket.sent.length > 0) {
       const frame = napcatSocket.sent.shift()
-      napcatSocket.emit({ status: 'ok', retcode: 0, echo: frame.echo, data: napcatReplies[frame.action] ?? null })
+      const value = napcatReplies[frame.action]
+      const data = typeof value === 'function' ? value(frame.params ?? {}) : value
+      napcatSocket.emit({ status: 'ok', retcode: 0, echo: frame.echo, data: data ?? null })
     }
   }, 10)
   await sleep(400)
@@ -1679,12 +1694,6 @@ check('停止远程网页', result.status === 200 && result.body.state.remote.ru
 
 // 网关会话落盘：重启后先 RESUME（补收掉线期间的退群等事件），而不是重新 Identify 丢掉这段
 const savedGateway = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8')).gatewaySession
-if (!(savedGateway?.sessionId === 'S1')) {
-  const dbg = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8'))
-  console.log('DBG gateway:', JSON.stringify(dbg.gatewaySession))
-  console.log('DBG recent log:', JSON.stringify(dbg.log.slice(-6).map((item) => `${item.name}:${String(item.text).slice(0, 40)}`)))
-  console.log('DBG channel:', JSON.stringify((await call('/qq-free/state')).body.chat))
-}
 check('网关会话已落盘', savedGateway?.sessionId === 'S1' && Number(savedGateway?.seq) >= 1, JSON.stringify(savedGateway))
 await call('/qq-free/channel', 'POST', { enabled: false })
 await call('/qq-free/channel', 'POST', { enabled: true, confirm: true })
