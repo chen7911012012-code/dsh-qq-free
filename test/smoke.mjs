@@ -870,8 +870,8 @@ if (ws) {
     && infoReply.body.content.includes('QQ号：')
     && infoReply.body.content.includes('QQ等级：')
     && infoReply.body.content.includes('本群等级：')
-    && /\d{4}年-\d{2}月-\d{2}日/.test(infoReply.body.content)
-    && infoReply.body.content.includes('入群时间'), JSON.stringify(infoReply?.body))
+    && infoReply.body.content.includes('入群时间：')
+    && !/入群时间：\d{4}年-\d{2}月-\d{2}日-/.test(infoReply.body.content), JSON.stringify(infoReply?.body))
 
   const beforeInfoDenied = sent.length
   ws.emit({
