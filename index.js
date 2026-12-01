@@ -2955,10 +2955,24 @@ export async function apply(ctx, config) {
     return memberOpenid
   }
 
+  // 自动撤回链接：http(s)://、www. 开头，或者「常见域名后缀」的裸域名（可带路径）
+  const LINK_SUFFIXES = 'com|cn|net|org|top|xyz|cc|tv|io|me|vip|club|shop|site|online|app|link|ink|pro|info|biz|fun|icu|work|live|life|art|pw|tk|ml|ga|cf|gq|kz|ws|su|ltd|group|store|tech|space|website|host|press|cloud|page|dev|bet|win|bid|loan|stream|men|ren|wang|xin|mobi|asia|co|gov|edu|travel|name|tel|hk|tw|jp|kr|sg|in|us|uk|de|fr|ru|au|ca|br|nl|se|no|fi|dk|it|es|ch|at|be|pl|cz|gr|pt|ie|nz|za|mx|ar|cl|tr|il|ae|sa|th|vn|id|my|ph'
+  const LINK_PATTERN = new RegExp(`(?:https?:\\/\\/|www\\.)[^\\s<>]+|\\b[a-z0-9][a-z0-9-]{0,62}\\.(?:${LINK_SUFFIXES})\\b(?:\\/[^\\s<>]*)?`, 'i')
+
+  // 自动撤回脏话/侮辱：常见中文脏话与人身攻击（尽量用多字词，减少「草地/草稿」这类误判）
+  const ABUSE_WORDS = [
+    '傻逼', '傻比', '沙比', '煞笔', '傻屌', '智障', '脑残', '弱智', '脑瘫', '低能',
+    '白痴', '蠢货', '蠢猪', '猪脑子', '废物', '杂种', '野种', '狗杂种', '狗东西', '狗娘养的',
+    '畜生', '禽兽', '人渣', '败类', '王八蛋', '婊子', '贱人', '神经病',
+    '妈的', '他妈的', '尼玛', '你妈死了', '死全家', '全家死光', '草泥马', '妈卖批', '妈了个逼',
+    '操你妈', '草你妈', '日你妈', '干你妈', '操你', '艹你', '我操', '卧槽', '舔狗', '傻狗', '疯狗',
+    '你算什么东西',
+  ]
+
+  /** 违规类型 → 通知文案里的说法 */
+  const MODERATION_LABELS = { word: '违禁词', link: '违规链接', abuse: '违规脏话' }
+
   async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments }) {
-    if (!liveConfig.moderationEnabled) return null
-    const groups = Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : []
-    if (!groups.includes(groupOpenid)) return null
     if (memberRole === 'admin' || memberRole === 'owner') return null
     const preview = String(content ?? '').slice(0, 120)
     const attachmentTypes = (Array.isArray(attachments) ? attachments : [])
@@ -2980,15 +2994,11 @@ export async function apply(ctx, config) {
       state.moderationEvents = [event, ...(Array.isArray(state.moderationEvents) ? state.moderationEvents : [])].slice(0, 20)
       persistState()
     }
-    // 违禁词匹配忽略空格、全角空格和零宽字符，避免「坏 词」这类插空格绕过；英文大小写/全角半角视为同一个
+    // 匹配忽略空格、全角空格和零宽字符，避免「坏 词」这类插空格绕过；英文大小写/全角半角视为同一个
     const compact = (value) => String(value ?? '')
       .normalize('NFKC')
       .toLowerCase()
       .replace(/[\s\u200B-\u200D\uFEFF]+/g, '')
-    const rawWords = (Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : [])
-      .map((word) => ({ raw: String(word).trim(), key: compact(word) }))
-      .filter((item) => item.raw.length > 0 && item.key.length > 0)
-    if (rawWords.length === 0) return null
     // QQ 的 @、表情、图片、语音等都是 <...> 标签，里面还带 base64（字节里可能碰巧出现 cs/sb/88 之类），
     // 先整段去掉这些平台标记，只检测用户真正打的字。
     const stripMarkup = (value) => String(value ?? '')
@@ -3002,7 +3012,7 @@ export async function apply(ctx, config) {
       .replace(/<qqbot-at[^>]*>/gi, '')
       .replace(/<@[^>]*>/g, '')
     const plain = stripMarkup(content)
-    // 表情包 / 纯表情消息不参与违禁词检测：去掉表情占位与 emoji 后没有文字就跳过
+    // 表情包 / 纯表情消息不参与检测：去掉表情占位与 emoji 后没有文字就跳过
     const textOnly = plain
       .replace(/\[(?:表情|动画表情|图片|语音|视频|文件|链接|红包|礼物|小程序)\]/g, '')
       .replace(/\p{Extended_Pictographic}/gu, '')
@@ -3012,14 +3022,46 @@ export async function apply(ctx, config) {
       return null
     }
     const text = compact(plain)
-    const hit = rawWords.find((item) => text.includes(item.key))
-    if (!hit) {
+
+    // 1) 违禁词：管理员自己配的词，受「违禁词」开关和群名单控制
+    const wordsEnabled = liveConfig.moderationEnabled === true
+      && (Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : []).includes(groupOpenid)
+      && !isGroupFeatureBlocked(groupOpenid, 'moderation')
+    const rawWords = wordsEnabled
+      ? (Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : [])
+        .map((word) => ({ raw: String(word).trim(), key: compact(word) }))
+        .filter((item) => item.raw.length > 0 && item.key.length > 0)
+      : []
+    const wordHit = rawWords.find((item) => text.includes(item.key))
+
+    // 2) 自动撤回链接（每个群独立开关；分群网页打开需要申请，关闭立即生效）
+    let linkHit = ''
+    if (isGroupFeatureBlocked(groupOpenid, 'linkFilter') === false) {
+      const match = LINK_PATTERN.exec(plain)
+      if (match !== null) linkHit = String(match[0]).trim().slice(0, 120)
+    }
+
+    // 3) 自动撤回脏话/侮辱（每个群独立开关，规则同上）
+    let abuseHit = ''
+    if (isGroupFeatureBlocked(groupOpenid, 'abuseFilter') === false) {
+      const hit = ABUSE_WORDS.map((word) => ({ raw: word, key: compact(word) }))
+        .find((item) => item.key.length > 0 && text.includes(item.key))
+      if (hit) abuseHit = hit.raw
+    }
+
+    if (wordHit === undefined && linkHit.length === 0 && abuseHit.length === 0) {
       remember('no-hit')
       return null
     }
-    const hitWord = hit.raw
-    remember('hit', { word: hitWord })
+    const reason = wordHit !== undefined ? 'word' : (linkHit.length > 0 ? 'link' : 'abuse')
+    const hitText = wordHit !== undefined ? wordHit.raw : (linkHit.length > 0 ? linkHit : abuseHit)
+    remember('hit', { reason, word: hitText })
+    return enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason, hitText })
+  }
 
+  /** 撤回 + 提示 + 记一次违规：惩罚规则和违禁词完全一样（几次禁言、几次踢出）。 */
+  async function enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason, hitText }) {
+    const label = MODERATION_LABELS[reason] || '违禁词'
     const key = `${groupOpenid}:${memberOpenid}`
     const previous = state.strikes[key]
     const count = (Number(previous?.count) || 0) + 1
@@ -3029,7 +3071,8 @@ export async function apply(ctx, config) {
       memberOpenid,
       groupOpenid,
       lastAt: new Date().toISOString(),
-      lastWord: hitWord,
+      lastWord: hitText,
+      lastReason: label,
     }
     persistState()
 
@@ -3053,7 +3096,7 @@ export async function apply(ctx, config) {
     try {
       if (shouldKick) {
         await groupApi('POST', `${groupPath}/batch_remove_members`, { member_openids: [memberOpenid] })
-        reply = `⚠️ ${name} 的消息含违禁词，已撤回并移出群聊（第 ${count} 次）。`
+        reply = `⚠️ ${name} 的消息含${label}，已撤回并移出群聊（第 ${count} 次）。`
         delete state.strikes[key]
       } else if (shouldMute) {
         const minutes = Math.max(1, Math.min(43200, Number(liveConfig.moderationMuteMinutes) || 10))
@@ -3067,21 +3110,21 @@ export async function apply(ctx, config) {
         } catch {
           await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [{ ...member, op: 'update' }] })
         }
-        reply = `⚠️ ${name} 的消息含违禁词，已撤回并禁言 ${minutes} 分钟（第 ${count} 次）。`
+        reply = `⚠️ ${name} 的消息含${label}，已撤回并禁言 ${minutes} 分钟（第 ${count} 次）。`
       } else {
-        reply = `⚠️ ${name} 的消息含违禁词，已撤回（第 ${count} 次${hint}）。`
+        reply = `⚠️ ${name} 的消息含${label}，已撤回（第 ${count} 次${hint}）。`
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      reply = `⚠️ ${name} 的消息含违禁词，已撤回；后续处理失败：${message}`
+      reply = `⚠️ ${name} 的消息含${label}，已撤回；后续处理失败：${message}`
     }
     persistState()
     appendLog({
       at: new Date().toISOString(),
       scope: 'group',
       openid: groupOpenid,
-      name: '违禁词',
-      text: `${name} 第 ${count} 次命中「${hitWord}」`,
+      name: label,
+      text: `${name} 第 ${count} 次命中${label}「${hitText}」`,
       ok: true,
       kind: 'moderation',
     })
