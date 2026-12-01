@@ -1888,7 +1888,7 @@ export async function apply(ctx, config) {
   }
 
   async function groupInfoReply(groupOpenid) {
-    const saved = findTarget(groupOpenid)
+    const saved = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid) ?? null
     let official = null
     try {
       official = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
