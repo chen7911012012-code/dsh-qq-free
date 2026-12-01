@@ -1265,7 +1265,7 @@ if (napcatSocket) {
   check('NapCat 头像和获取信息合并在一条消息里', napcatInfoReply?.body?.msg_type === 2
     && napcatInfoMarkdown.includes('QQ号：3998645939'), JSON.stringify(napcatInfoReply?.body))
 
-  // 未入群也能看资料卡等级：QQ 号来自本地成员记录、NapCat 申请列表里没有这个人时，也要查一次资料卡
+  // 情况一：QQ 号来自本地成员记录（NapCat 申请列表里没有这个人）→ 也要查一次资料卡
   const beforeJoinLevel = sent.length
   ws.emit({
     op: 0, s: 89, t: 'GROUP_JOIN_REQUEST',
@@ -1277,8 +1277,22 @@ if (napcatSocket) {
   const joinLevelNotice = sent.slice(beforeJoinLevel).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
   const joinLevelText = String(joinLevelNotice?.body?.markdown?.content ?? joinLevelNotice?.body?.content ?? '')
   check('申请通知里显示资料卡等级而不是「入群后可见」', joinLevelText.includes('QQ等级：Lv 24')
-    && joinLevelText.includes('本群等级：未入群')
     && !joinLevelText.includes('入群后可见'), joinLevelText)
+
+  // 情况二：全新的申请人（本地没有记录、也不在群里）→ QQ 号从 NapCat 申请列表来，等级同样是资料卡等级
+  const beforeNewApplicant = sent.length
+  ws.emit({
+    op: 0, s: 90, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'REQNEW0001', join_request_id: 'JOINREQ-NEW', username: '新申请人', apply_at: '2026-12-01T14:05:00+08:00', verify_info: { verify_message: '想进群' } },
+  })
+  await sleep(500)
+  const newApplicantEntry = (await call('/qq-free/state')).body.pendingJoins.find((item) => item.memberOpenid === 'REQNEW0001')
+  check('还没入群的新申请人也能拿到 QQ 号和资料卡等级', newApplicantEntry?.qq === '3888888888' && newApplicantEntry?.qqLevel === 42, JSON.stringify(newApplicantEntry))
+  const newApplicantNotice = sent.slice(beforeNewApplicant).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const newApplicantText = String(newApplicantNotice?.body?.markdown?.content ?? newApplicantNotice?.body?.content ?? '')
+  check('新申请人通知里是资料卡等级、本群等级显示未入群', newApplicantText.includes('QQ等级：Lv 42')
+    && newApplicantText.includes('本群等级：未入群')
+    && newApplicantText.includes('QQ号：3888888888'), newApplicantText)
   clearInterval(napcatPump)
 }
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
