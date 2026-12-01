@@ -1770,7 +1770,31 @@ export async function apply(ctx, config) {
     queueJoinRequest(entry)
   }
 
-  /** 入群申请补充 QQ号/等级：申请人还不是群成员，等级一般拿不到；QQ号用 NapCat 的申请列表补。 */
+  /**
+   * 申请人的 QQ 资料卡等级。
+   * 资料卡（`get_stranger_info`）对陌生人也能查，所以申请人**没入群也能看到等级**；
+   * 只要 NapCat 连着、并且拿到了 QQ 号就行。
+   * @returns {Promise<boolean>} 是否拿到了等级
+   */
+  async function fetchStrangerLevel(entry) {
+    if (napcatClient.status().connected !== true) return false
+    const qq = String(entry.qq ?? '').trim()
+    if (!/^\d{5,}$/.test(qq)) return false
+    if (Number(entry.qqLevel) > 0) return true
+    try {
+      const stranger = await napcatClient.getStrangerInfo(qq)
+      const value = Number(stranger?.qqLevel ?? stranger?.level)
+      if (Number.isFinite(value) && value > 0) {
+        entry.qqLevel = value
+        return true
+      }
+    } catch {
+      // 查不到资料卡就保持未知
+    }
+    return false
+  }
+
+  /** 入群申请补充 QQ号/资料卡等级：申请人还没入群，但资料卡等级不需要入群就能查。 */
   async function enrichJoinRequest(entry) {
     const known = state.members.find((item) => item.groupOpenid === entry.groupOpenid && item.openid === entry.memberOpenid)
     if (known) {
@@ -1778,40 +1802,42 @@ export async function apply(ctx, config) {
       if (Number.isFinite(Number(known.level))) entry.level = Number(known.level)
       if (Number.isFinite(Number(known.qqLevel)) && Number(known.qqLevel) > 0) entry.qqLevel = Number(known.qqLevel)
     }
-    if (napcatClient.status().connected !== true) return
-    const requests = await napcatClient.listJoinRequests()
-    const targetName = normalizeGroupName(state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name)
-    const applicant = normalizeGroupName(entry.username)
-    const matchNames = (item) => [normalizeGroupName(item.requester_nick), normalizeGroupName(item.invitor_nick)]
-    let match = requests.find((item) => {
-      const sameName = applicant.length > 0 && matchNames(item).includes(applicant)
-      if (!sameName) return false
-      if (targetName.length === 0) return true
-      return normalizeGroupName(item.group_name) === targetName
-    })
-    if (!match && applicant.length > 0) {
-      // 群名对不上时，只要昵称唯一命中就先用
-      match = requests.find((item) => matchNames(item).includes(applicant))
-    }
-    let joinQq = match ? String(match.invitor_uin ?? match.user_id ?? '').trim() : ''
-    if (!/^\d{5,}$/.test(joinQq) && applicant.length > 0) {
-      // 申请列表里没有时，用 NapCat 实时推送的入群申请事件补 QQ 号
-      const eventMatch = [...napcatEventCache.requests].reverse().find((item) => /^\d{5,}$/.test(item.userId)
-        && normalizeGroupName(item.nickname) === applicant)
-      if (eventMatch) joinQq = eventMatch.userId
-    }
-    if (/^\d{5,}$/.test(joinQq)) {
-      entry.qq = joinQq
-      // 申请人还不是群成员，但可以查 QQ 资料卡拿 QQ 等级
+    if (napcatClient.status().connected === true) {
       try {
-        const stranger = await napcatClient.getStrangerInfo(joinQq)
-        const qqLevel = Number(stranger?.qqLevel ?? stranger?.level)
-        if (Number.isFinite(qqLevel) && qqLevel > 0) entry.qqLevel = qqLevel
+        const requests = await napcatClient.listJoinRequests()
+        const targetName = normalizeGroupName(state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name)
+        const applicant = normalizeGroupName(entry.username)
+        const matchNames = (item) => [normalizeGroupName(item.requester_nick), normalizeGroupName(item.invitor_nick)]
+        const requesterUin = (item) => String(item?.invitor_uin ?? item?.user_id ?? '').trim()
+        // 同一个昵称可能有多条历史申请，取最新那条（request_id 越大越新）
+        const newest = (list) => list.reduce((best, item) => (Number(item?.request_id ?? 0) >= Number(best?.request_id ?? 0) ? item : best), null)
+        let match = null
+        if (applicant.length > 0) {
+          const sameGroup = requests.filter((item) => matchNames(item).includes(applicant)
+            && (targetName.length === 0 || normalizeGroupName(item.group_name) === targetName))
+          match = sameGroup.length > 0 ? newest(sameGroup) : null
+          if (match === null) {
+            // 群名对不上时，只有「昵称命中且 QQ号唯一」才用，避免拿到别人的等级
+            const loose = requests.filter((item) => matchNames(item).includes(applicant))
+            const uins = [...new Set(loose.map(requesterUin).filter((value) => /^\d{5,}$/.test(value)))]
+            if (uins.length === 1) match = newest(loose.filter((item) => requesterUin(item) === uins[0]))
+          }
+        }
+        let joinQq = match ? requesterUin(match) : ''
+        if (!/^\d{5,}$/.test(joinQq) && applicant.length > 0) {
+          // 申请列表里没有时，用 NapCat 实时推送的入群申请事件补 QQ 号
+          const eventMatch = [...napcatEventCache.requests].reverse().find((item) => /^\d{5,}$/.test(item.userId)
+            && normalizeGroupName(item.nickname) === applicant)
+          if (eventMatch) joinQq = eventMatch.userId
+        }
+        if (/^\d{5,}$/.test(joinQq)) entry.qq = joinQq
       } catch {
-        // 查不到资料卡就保持未知
+        // 申请列表拿不到时继续用本地记录里的 QQ号
       }
-      persistState()
     }
+    // QQ号 不管是本地记录来的还是 NapCat 来的，都查一次资料卡等级（能查资料卡就能看到，未入群也显示）
+    await fetchStrangerLevel(entry)
+    persistState()
   }
 
   function joinNoticeCode(entry) {
@@ -1851,7 +1877,7 @@ export async function apply(ctx, config) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
     const groupLevelValue = Number(entry.level)
-    const qqLevelText = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知（入群后可见）'
+    const qqLevelText = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知（NapCat 未取到资料卡）'
     const groupLevelText = Number.isFinite(groupLevelValue) ? `Lv ${groupLevelValue}` : '未入群'
     const lines = [
       '📥 新入群申请',
