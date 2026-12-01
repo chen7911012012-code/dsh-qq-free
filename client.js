@@ -1106,6 +1106,19 @@ window.__ModuleLoader__.load({
         if (napcatRosterGroup.length > 0) void loadNapcatRoster()
       }
 
+      async function recoverNapcat() {
+        setNapcatRosterBusy(true)
+        try {
+          await request('/qq-free/napcat-recover', {})
+          flash('ok', '已重新检查 NapCat：成员昵称/QQ号/等级已重新同步，QQ等级后台补全中。')
+          await reload()
+        } catch (error) {
+          flash('error', error instanceof Error ? error.message : String(error))
+        } finally {
+          setNapcatRosterBusy(false)
+        }
+      }
+
       async function loadNapcatRoster() {
         const groupOpenid = String(napcatRosterGroup || '').trim()
         if (groupOpenid.length === 0) {
@@ -2707,7 +2720,11 @@ window.__ModuleLoader__.load({
                 h('button', {
                   className: 'qqf-btn', disabled: napcatRosterBusy || napcatRosterGroup.length === 0 || data.napcat?.connected !== true,
                   onClick: () => void loadNapcatRoster(),
-                }, napcatRosterBusy ? '加载中…' : '加载群成员名单')),
+                }, napcatRosterBusy ? '加载中…' : '加载群成员名单'),
+                h('button', {
+                  className: 'qqf-btn qqf-btn--sm', disabled: napcatRosterBusy || data.napcat?.connected !== true,
+                  onClick: () => void recoverNapcat(),
+                }, napcatRosterBusy ? '检查中…' : '重新检查/恢复')),
               napcatRoster.length > 0
                 ? h('ul', { className: 'qqf-targets' },
                   napcatRoster.slice(0, 200).map((member, index) => h('li', { key: `${member.qq}-${index}`, className: 'qqf-target' },
