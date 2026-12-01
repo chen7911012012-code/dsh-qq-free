@@ -3503,7 +3503,41 @@ export async function apply(ctx, config) {
     }
   }
 
-  const napcatClient = createNapCatClient({ getConfig: () => liveConfig, logger, onEvent: handleNapCatEvent })
+  let napcatRecovering = null
+  async function recoverAfterNapcatLogin() {
+    if (napcatRecovering !== null) return napcatRecovering
+    napcatRecovering = (async () => {
+      // NapCat 重新登录后：清掉群列表/名单缓存，重新同步成员，后台补等级
+      napcatGroupsCache = { at: 0, groups: [] }
+      napcatRosterCache.clear()
+      let synced = 0
+      try {
+        const result = await syncMemberNamesFromNapCat()
+        synced = (result.updated || 0) + (result.enriched || 0)
+      } catch (error) {
+        logger.warn(`qq-free: NapCat 登录后自动恢复失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      void syncAllQqLevels()
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'system',
+        name: 'NapCat 登录恢复',
+        text: `NapCat 重新登录，已自动检查并重新同步成员（更新 ${synced} 项），QQ等级后台补全中`,
+        ok: true,
+        kind: 'member-names',
+      })
+    })().finally(() => {
+      napcatRecovering = null
+    })
+    return napcatRecovering
+  }
+
+  const napcatClient = createNapCatClient({
+    getConfig: () => liveConfig,
+    logger,
+    onEvent: handleNapCatEvent,
+    onLogin: () => { void recoverAfterNapcatLogin() },
+  })
 
   function applyNapCatState() {
     if (liveConfig.napcatSyncEnabled === true) napcatClient.start()
