@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 1.64.0
+
+- **入群申请通知：头像和通知合成同一条消息**（`msg_type=7` 富媒体带 `content`，即图文混排），不再先单独发一张头像图片；不再多耗主动消息配额。
+- **「@某人 获取信息」也带头像**：头像用 NapCat 匹配到的 QQ 号拼 QQ 头像直链（NapCat 本身没有头像接口，实测 `get_user_avatar` / `nc_get_user_avatar` / `get_qq_avatar` 一律 1404，`get_stranger_info`、`get_group_member_info` 也不带头像字段）；拿不到 QQ 号时退回官方用户信息接口的头像，都没有就只发文字。
+- **图文合并不被平台接受时自动改成「文字一条 + 头像一条」**，并且**头像那条引用前面那条文字**（`message_reference`），不会出现两条互不相干的消息。
+- 被动回复的 `msg_seq` 改为逐条递增，降级重试也占序号，避免同一条 `msg_id` 回复冲突。
+- 新增 `napcat.js` 导出 `qqAvatarUrl(qq, size)`（纯函数，可单测）。
+- 面板提示更新为「和通知合在同一条消息里；QQ 号来自 NapCat」。
+- 测试新增：头像直链生成、通知与头像合并成一条、图文被拒时文字+引用头像、获取信息带 NapCat 头像；NapCat 模拟连接覆盖「头像优先用 NapCat 的 QQ 号」。
+
 ## 1.63.1
 
 - 修复「获取群信息」里找不到本地群目标导致 NapCat 群资料/成员数拿不到的问题（`findTarget` 参数用错，改为按 openid 直接查 target）；建群时间、群成员数量现在能正常显示。
