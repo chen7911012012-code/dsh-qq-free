@@ -97,6 +97,8 @@ const DEFAULT_CONFIG = {
   // 违规第几次禁言 / 第几次踢出；0 表示该处罚不启用
   moderationMuteAfter: 2,
   moderationKickAfter: 3,
+  // 「自动撤回违规内容」里，规则词库没命中时再用模型判断一次（广告/引流/色情很难靠词穷举）
+  contentFilterAi: true,
   cloudEnabled: false,
   cloudUrl: '',
   cloudUser: '',
@@ -268,6 +270,8 @@ function pickConfig(input) {
       if (!Number.isFinite(times)) continue
       out[key] = Math.max(0, Math.min(100, Math.round(times)))
     } else if (key === 'moderationEnabled') {
+      out[key] = value === true || value === 'true'
+    } else if (key === 'contentFilterAi') {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinVerifyEnabled') {
       out[key] = value === true || value === 'true'
