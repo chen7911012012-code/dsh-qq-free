@@ -1321,6 +1321,18 @@ if (napcatSocket) {
         checked: false,
       }],
     },
+    get_group_msg_history: [{
+      message_id: 9001,
+      sender: { user_id: 3998645939, nickname: '目标' },
+      time: Math.floor(Date.now() / 1000),
+      message: [{ type: 'forward', data: { id: 'FWD1' } }],
+    }],
+    get_forward_msg: [{
+      message: [
+        { type: 'text', data: { text: '代刷 日赚三百' } },
+        { type: 'image', data: { file: 'x.jpg' } },
+      ],
+    }],
   }
   napcatSocket.onopen?.()
   const napcatPump = setInterval(() => {
@@ -1373,6 +1385,35 @@ if (napcatSocket) {
   check('新申请人通知里是资料卡等级、本群等级显示未入群', newApplicantText.includes('QQ等级：Lv 42')
     && newApplicantText.includes('本群等级：未入群')
     && newApplicantText.includes('QQ号：3888888888'), newApplicantText)
+
+  // 合并转发：官方事件只有 <forward>，文字让 NapCat 展开后再按违规内容判断
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['contentFilter'] })
+  const beforeForward = sent.length
+  ws.emit({
+    op: 0, s: 91, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-FORWARD1', content: '<forward id="FWD1"/>', group_openid: GROUP, mentions: [], author: { member_openid: 'TARGET123456', member_nickname: '目标', member_role: 'member' } },
+  })
+  await sleep(800)
+  const forwardCalls = sent.slice(beforeForward)
+  check('合并转发的文字用 NapCat 展开后仍然撤回广告', forwardCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-FORWARD1'))
+    && forwardCalls.some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && String(item.body?.content ?? '').includes('广告')),
+    JSON.stringify(forwardCalls.map((item) => ({ m: item.method, t: item.target, c: item.body?.content }))))
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+
+  // 沉默清理的等级用 NapCat 识别：NapCat 本群等级 Lv 3 > 阈值 1，不会被当成「低等级」误踢
+  await call('/qq-free/config', 'POST', {
+    inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupMode: 'daily',
+    inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
+  })
+  const beforeCleanup = sent.length
+  await call('/qq-free/inactive-cleanup', 'POST', { action: 'run' })
+  const cleanupRemoves = sent.slice(beforeCleanup)
+    .filter((item) => item.method === 'POST' && item.target.includes('/batch_remove_members'))
+  const cleanupRemovedIds = cleanupRemoves.flatMap((item) => item.body?.member_openids ?? [])
+  const cleanupResult = (await call('/qq-free/state')).body.lastCleanup
+  check('沉默清理用 NapCat 的本群等级判断，Lv3 的人不会被低等级清理误踢', !cleanupRemovedIds.includes('TARGET123456'),
+    JSON.stringify({ cleanupRemovedIds, cleanupResult }))
+  await call('/qq-free/config', 'POST', { inactiveCleanupEnabled: false, inactiveCleanupGroups: [] })
   clearInterval(napcatPump)
 }
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
