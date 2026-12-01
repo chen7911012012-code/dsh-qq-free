@@ -53,6 +53,8 @@ export function avatarMarkdown(text, avatar) {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
+    // 方括号会让昵称被当成 Markdown 链接，这里换成全角，避免出现「[点我](http://…)」这种假链接
+    .map((line) => line.replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］')))
     .join('\n\n')
   return `![头像 #100px #100px](${avatar})\n\n${body}`
 }
