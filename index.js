@@ -3295,7 +3295,7 @@ export async function apply(ctx, config) {
   }
 
   // 群功能开关：新进群默认全部关闭；「获取信息」是常开功能，不在这个列表里。
-  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'commands', 'moderation', 'linkFilter', 'abuseFilter']
+  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'commands', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter']
 
   function getGroupBlock(groupOpenid) {
     return state.groupBlocks.find((item) => item.groupOpenid === groupOpenid) ?? null
@@ -5197,7 +5197,7 @@ export async function apply(ctx, config) {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
     commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
-    abuseFilter: '自动撤回脏话', info: '获取信息',
+    abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', info: '获取信息',
   }
 
   /** 申请内容摘要：具体申请开了什么、带什么参数，写进申请记录里方便回查。 */
