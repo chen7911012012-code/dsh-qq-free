@@ -477,6 +477,21 @@ export async function apply(ctx, config) {
   state.featureBlocks = Array.isArray(state.featureBlocks)
     ? state.featureBlocks.filter((item) => item && typeof item.groupOpenid === 'string' && typeof item.feature === 'string').slice(-500)
     : []
+  // 新增「自动撤回链接」「自动撤回脏话」两个群功能：老版本的群屏蔽列表里没有这两个 key，
+  // 按「没列出=开启」会被当成默认打开，等于升级后突然开始删链接/删脏话。
+  // 升级时一次性把它们补进已有的屏蔽列表（= 默认关闭），之后完全以群功能开关为准。
+  state.migrations = state.migrations !== null && typeof state.migrations === 'object' ? state.migrations : {}
+  if (state.migrations.autoRecallDefaultsOff !== true) {
+    for (const block of state.groupBlocks) {
+      if (block.all === true) continue
+      const features = new Set(Array.isArray(block.features) ? block.features : [])
+      features.add('linkFilter')
+      features.add('abuseFilter')
+      block.features = [...features]
+    }
+    state.migrations.autoRecallDefaultsOff = true
+    persistState()
+  }
   state.memberJoins = state.memberJoins !== null && typeof state.memberJoins === 'object' ? state.memberJoins : {}
   state.announcements = Array.isArray(state.announcements)
     ? state.announcements.filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string').slice(-100)
