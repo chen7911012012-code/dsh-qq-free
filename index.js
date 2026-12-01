@@ -3116,15 +3116,30 @@ export async function apply(ctx, config) {
       .replace(/<file[^>]*>/gi, '')
       .replace(/<reply[^>]*>/gi, '')
       .replace(/<qqbot-at[^>]*>/gi, '')
+      .replace(/<forward[^>]*>/gi, '')
+      .replace(/<json[^>]*>/gi, '')
+      .replace(/<ark[^>]*>/gi, '')
+      .replace(/<markdown[^>]*>/gi, '')
       .replace(/<@[^>]*>/g, '')
-    const plain = stripMarkup(content)
-    // 表情包 / 纯表情消息不参与检测：去掉表情占位与 emoji 后没有文字就跳过
-    const textOnly = plain
-      .replace(/\[(?:表情|动画表情|图片|语音|视频|文件|链接|红包|礼物|小程序)\]/g, '')
+    const cleanText = (value) => String(value ?? '')
+      .replace(/\[(?:表情|动画表情|图片|语音|视频|文件|链接|红包|礼物|小程序|聊天记录|合并转发)\]/g, '')
       .replace(/\p{Extended_Pictographic}/gu, '')
       .replace(/[\uFE0F\u20E3]/g, '')
+    let plain = stripMarkup(content)
+    let textOnly = cleanText(plain)
+    // 官方事件没有文字（合并转发 / 聊天记录 / 图片）：让 NapCat 只读接口把转发的文字展开
+    const anyAutoRecall = ['linkFilter', 'abuseFilter', 'contentFilter']
+      .some((feature) => isGroupFeatureBlocked(groupOpenid, feature) === false)
+    if (compact(textOnly).length === 0 && anyAutoRecall) {
+      const recovered = await recoverForwardText(groupOpenid, memberOpenid, memberName).catch(() => '')
+      if (recovered.length > 0) {
+        plain = recovered
+        textOnly = cleanText(recovered)
+      }
+    }
+    // 表情包 / 纯表情消息不参与检测：去掉表情占位与 emoji 后没有文字就跳过
     if (compact(textOnly).length === 0) {
-      remember('skipped-emoji')
+      remember(attachmentTypes.length > 0 ? 'skipped-image' : 'skipped-emoji')
       return null
     }
     const text = compact(plain)
@@ -3155,14 +3170,24 @@ export async function apply(ctx, config) {
       if (hit) abuseHit = hit.raw
     }
 
-    if (wordHit === undefined && linkHit.length === 0 && abuseHit.length === 0) {
+    // 4) 自动撤回违规内容：色情 / 引流 / 广告（每个群独立开关，规则同上）
+    let contentHit = null
+    if (isGroupFeatureBlocked(groupOpenid, 'contentFilter') === false) {
+      contentHit = findContentViolation(text, compact)
+    }
+
+    const hits = []
+    if (wordHit !== undefined) hits.push({ reason: 'word', word: wordHit.raw })
+    if (linkHit.length > 0) hits.push({ reason: 'link', word: linkHit })
+    if (abuseHit.length > 0) hits.push({ reason: 'abuse', word: abuseHit })
+    if (contentHit !== null) hits.push(contentHit)
+    if (hits.length === 0) {
       remember('no-hit')
       return null
     }
-    const reason = wordHit !== undefined ? 'word' : (linkHit.length > 0 ? 'link' : 'abuse')
-    const hitText = wordHit !== undefined ? wordHit.raw : (linkHit.length > 0 ? linkHit : abuseHit)
-    remember('hit', { reason, word: hitText })
-    return enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason, hitText })
+    const first = hits[0]
+    remember('hit', { reason: first.reason, word: first.word })
+    return enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason: first.reason, hitText: first.word })
   }
 
   /** 撤回 + 提示 + 记一次违规：惩罚规则和违禁词完全一样（几次禁言、几次踢出）。 */
