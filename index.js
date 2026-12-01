@@ -3604,6 +3604,7 @@ export async function apply(ctx, config) {
   const chatChannel = createChatChannel({
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
+    uploadMedia: (openid, url) => uploadImageFile({ scope: 'group', openid, name: '' }, url),
     searchQa: (question) => findQaMatch(question),
     recordQaHit: (entry) => {
       entry.hits = (Number(entry.hits) || 0) + 1
