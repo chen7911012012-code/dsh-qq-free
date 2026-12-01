@@ -512,7 +512,10 @@ if (ws) {
   })
   await sleep(150)
   const delegateReply = sent.slice(beforeDelegate).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-DELEGATE')
-  check('代管可获取群信息', Boolean(delegateReply) && delegateReply.body.content.includes('群 openid：') && delegateReply.body.content.includes(GROUP))
+  check('代管可获取群信息', Boolean(delegateReply) && delegateReply.body.content.includes('群 openid：') && delegateReply.body.content.includes(GROUP)
+    && delegateReply.body.content.includes('群名称：')
+    && delegateReply.body.content.includes('建群时间：')
+    && delegateReply.body.content.includes('群成员：'), JSON.stringify(delegateReply?.body))
   await call('/qq-free/group-managers', 'POST', { action: 'remove', groupOpenid: GROUP, memberOpenid: 'DELEGATE1' })
 
   const beforeCommand = sent.length
@@ -867,6 +870,7 @@ if (ws) {
     && infoReply.body.content.includes('QQ号：')
     && infoReply.body.content.includes('QQ等级：')
     && infoReply.body.content.includes('本群等级：')
+    && /\d{4}年-\d{2}月-\d{2}日/.test(infoReply.body.content)
     && infoReply.body.content.includes('入群时间'), JSON.stringify(infoReply?.body))
 
   const beforeInfoDenied = sent.length
