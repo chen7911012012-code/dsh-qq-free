@@ -211,6 +211,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       <div class="card">
         <strong style="font-size:14px">违禁词与处罚</strong>
         <label class="row"><input type="checkbox" id="modEnabled" style="flex:0 0 auto"> <span>启用违禁词检测</span></label>
+        <label class="row"><input type="checkbox" id="modContentAi" style="flex:0 0 auto"> <span>违规内容用模型辅助判断（词库没命中时再判一次，广告/引流/色情更准）</span></label>
         <label>违禁词（每行一个）<textarea id="modWords"></textarea></label>
         <label>生效群 group_openid（每行一个）<textarea id="modGroups"></textarea></label>
         <label>违规几次后禁言（0=不禁言）<input id="modMuteAfter" type="number" min="0" max="100"></label>
@@ -530,6 +531,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
     if (state.moderation) {
       $('modEnabled').checked = state.moderation.enabled === true
+      $('modContentAi').checked = state.moderation.contentAi !== false
       $('modWords').value = (state.moderation.words || []).join('\n')
       $('modGroups').value = (state.moderation.groups || []).join('\n')
       $('modMute').value = state.moderation.muteMinutes || 10
@@ -1371,6 +1373,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       enabled: $('modEnabled').checked,
       words: $('modWords').value,
       groups: $('modGroups').value,
+      contentAi: $('modContentAi').checked,
       muteMinutes: Number($('modMute').value),
       muteAfter: Number($('modMuteAfter').value),
       kickAfter: Number($('modKickAfter').value),
