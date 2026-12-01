@@ -3247,7 +3247,10 @@ export async function apply(ctx, config) {
     ]
     const note = operatorNote(data, memberOpenid)
     if (note.length > 0) lines.push(note)
-    return lines.join('\n')
+    // 头像：优先用 NapCat 同步到的 QQ 号（NapCat 没有头像接口，用 QQ 头像直链）；
+    // 没有 QQ 号时退回官方用户信息接口；都拿不到就只发文字。
+    const avatar = avatarFromQq(qq) || await fetchUserAvatar(memberOpenid)
+    return { text: lines.join('\n'), avatar }
   }
 
   function handleBlocklist(body) {
