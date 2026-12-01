@@ -156,6 +156,10 @@ globalThis.fetch = async (url, init = {}) => {
         members: [],
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
+    if (method === 'POST' && /\/messages$/.test(target) && richRejected
+      && body && body.msg_type === 7 && typeof body.content === 'string' && body.content.length > 0) {
+      return new Response(JSON.stringify({ code: 40034000, message: '不支持图文混排' }), { status: 400, headers: { 'content-type': 'application/json' } })
+    }
     if (method === 'POST' && target.endsWith('/files')) {
       return new Response(JSON.stringify({ file_uuid: 'f1', file_info: 'F1', ttl: 300, id: 'IMG-1' }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
@@ -468,9 +472,13 @@ if (ws) {
   await sleep(200)
   const joinCalls = sent.slice(beforeJoin)
   const avatarUpload = joinCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/files`))
-  const joinNotice = joinCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
-  check('申请头像已上传', Boolean(avatarUpload) && avatarUpload.body.url === 'https://example.com/avatar.png' && avatarUpload.body.srv_send_msg === true, JSON.stringify(avatarUpload?.body))
-  check('入群申请通知已发到对应群', Boolean(joinNotice) && joinNotice.body.content.includes('申请人'), JSON.stringify(joinNotice?.body))
+  const joinNotices = joinCalls.filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const joinNotice = joinNotices[0]
+  check('申请头像已上传（只上传，不单独发一张图片）', Boolean(avatarUpload) && avatarUpload.body.url === 'https://example.com/avatar.png' && avatarUpload.body.srv_send_msg === false, JSON.stringify(avatarUpload?.body))
+  check('入群申请通知和头像合并成同一条消息', joinNotices.length === 1
+    && joinNotice?.body?.msg_type === 7
+    && joinNotice?.body?.media?.file_info === 'F1'
+    && joinNotice?.body?.content.includes('申请人'), JSON.stringify(joinNotices.map((item) => item.body)))
   check('通知含申请时间与验证答案', Boolean(joinNotice) && joinNotice.body.content.includes('申请时间') && joinNotice.body.content.includes('回答：想交流'), JSON.stringify(joinNotice?.body))
   check('入群申请通知显示 QQ等级/本群等级/QQ号，不显示 openid', Boolean(joinNotice) && joinNotice.body.content.includes('QQ等级：') && joinNotice.body.content.includes('本群等级：') && joinNotice.body.content.includes('QQ号：') && !joinNotice.body.content.includes('成员 openid：') && !joinNotice.body.content.includes('群 openid：'), JSON.stringify(joinNotice?.body))
   check('通知不再出现 <@...> 或申请号', Boolean(joinNotice) && !joinNotice.body.content.includes('<@') && !joinNotice.body.content.includes('申请号'), JSON.stringify(joinNotice?.body))
