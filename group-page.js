@@ -382,8 +382,8 @@ function fmtJoinTime(value) {
   if (muteAfter > 0) parts.push('违规 ' + muteAfter + ' 次禁言 ' + muteMinutes + ' 分钟');
   if (kickAfter > 0) parts.push('违规 ' + kickAfter + ' 次移出群聊');
   $('modPolicy').textContent = parts.length > 0
-    ? '违禁词处罚：' + parts.join('，') + '。（次数由 DSH 面板 / 主网页设置，本页只显示）'
-    : '违禁词处罚：未启用处罚（可在 DSH 面板 / 主网页设置违规几次禁言、几次踢出）。';
+    ? '违规处罚（违禁词 / 违规链接 / 违规脏话共用）：' + parts.join('，') + '。（次数由 DSH 面板 / 主网页设置，本页只显示）'
+    : '违规处罚：未启用处罚（可在 DSH 面板 / 主网页设置违规几次禁言、几次踢出）。';
   const pending = data.pendingRequests || [];
   const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群' };
   const FEATURE_NAMES = {
