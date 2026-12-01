@@ -1223,6 +1223,145 @@ export async function apply(ctx, config) {
     return { messageId, fileInfo: uploadBody.file_info, type: fileType, label }
   }
 
+  // ── 头像：NapCat 拿 QQ 号 → QQ 头像直链 → 和文字并成一条消息 ─────────────
+
+  /** 头像直链：QQ 号来自 NapCat（NapCat 本身没有头像接口），头像用 QQ 官方头像地址。 */
+  function avatarFromQq(qq) {
+    return qqAvatarUrl(qq, 640)
+  }
+
+  /** 群/私聊消息的通用 POST，返回平台响应体；失败抛出可读错误。 */
+  async function postTargetMessage(target, payload) {
+    const cfg = liveConfig
+    const token = await getAccessToken(cfg)
+    const base = String(cfg.apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
+    const path = target.scope === 'c2c'
+      ? `/v2/users/${encodeURIComponent(target.openid)}/messages`
+      : `/v2/groups/${encodeURIComponent(target.openid)}/messages`
+    const response = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { authorization: `QQBot ${token}`, 'content-type': 'application/json', 'user-agent': 'dsh-qq-free/1.7' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30_000),
+    })
+    const raw = await response.text()
+    let body = null
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      body = null
+    }
+    if (!response.ok) {
+      const code = body && (body.code ?? body.err_code)
+      const message = (body && body.message) || raw.slice(0, 200) || response.statusText
+      throw new Error(`QQ 平台拒绝了这次发送：HTTP ${response.status} ${message}${code !== undefined ? `（平台错误码 ${code}）` : ''}`)
+    }
+    return body
+  }
+
+  /** 上传一张网络图片，只拿 file_info，不单独发消息。 */
+  async function uploadImageFile(target, url) {
+    const cfg = liveConfig
+    const value = String(url ?? '').trim()
+    if (!/^https?:\/\//i.test(value)) throw new Error('头像地址不是 http(s) 链接')
+    if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
+    if (!target.openid) throw new Error('缺少目标 openid')
+    const token = await getAccessToken(cfg)
+    const base = String(cfg.apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
+    const targetPath = target.scope === 'c2c'
+      ? `/v2/users/${encodeURIComponent(target.openid)}`
+      : `/v2/groups/${encodeURIComponent(target.openid)}`
+    const response = await fetch(`${base}${targetPath}/files`, {
+      method: 'POST',
+      headers: { authorization: `QQBot ${token}`, 'content-type': 'application/json', 'user-agent': 'dsh-qq-free/1.7' },
+      body: JSON.stringify({ file_type: 1, url: value, srv_send_msg: false }),
+      signal: AbortSignal.timeout(60_000),
+    })
+    const raw = await response.text()
+    let body = null
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      body = null
+    }
+    if (!response.ok || body === null || typeof body.file_info !== 'string') {
+      const message = (body && body.message) || raw.slice(0, 200) || response.statusText
+      throw new Error(`头像上传失败：HTTP ${response.status} ${message}`)
+    }
+    return body.file_info
+  }
+
+  /** 用量 +1 并写一条发送记录（合并消息和普通文字共用）。 */
+  function recordSent(target, text, messageId, kind) {
+    const key = `${todayKey()}|${targetKey(target)}`
+    state.usage[key] = usageFor(target) + 1
+    appendLog({
+      at: new Date().toISOString(),
+      scope: target.scope,
+      openid: target.openid,
+      name: target.name || (target.scope === 'c2c' ? '私聊' : '群聊'),
+      text,
+      ok: true,
+      messageId,
+      kind: kind || 'manual',
+    })
+  }
+
+  /**
+   * 「文字 + 头像」放在同一条消息里（富媒体消息 msg_type=7 带 content 就是图文混排）。
+   * 平台拒绝合并时退回「文字一条 → 头像一条，并引用前面那条文字」，绝不发两条互不相干的。
+   * @returns {'one'|'quoted'|'text'} 文字最终怎么送出去的
+   */
+  async function sendTextWithAvatar(target, text, avatar, meta = {}) {
+    const cfg = liveConfig
+    const trimmed = String(text ?? '').trim()
+    if (trimmed.length === 0) throw new Error('消息内容不能为空')
+    if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
+    if (!target.openid) throw new Error('缺少目标 openid')
+    if (target.scope === 'group' && isGroupAllBlocked(target.openid)) throw new Error('这个群已屏蔽所有功能，不会发送消息')
+    if (quotaExceeded(target) && meta.ignoreDailyLimit !== true) {
+      throw new Error(`今天给这个会话的主动消息已达到上限（${liveConfig.dailyLimit} 条），可在「连接与模型」里调高每日配额`)
+    }
+    let fileInfo = ''
+    try {
+      fileInfo = await uploadImageFile(target, avatar)
+    } catch (error) {
+      logger.warn(`qq-free: 头像上传失败，改为纯文字通知: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (fileInfo.length > 0) {
+      try {
+        const body = await postTargetMessage(target, { content: trimmed, msg_type: 7, media: { file_info: fileInfo } })
+        const messageId = body && typeof body.id === 'string' ? body.id : ''
+        recordSent(target, trimmed, messageId, meta.kind)
+        return 'one'
+      } catch (error) {
+        logger.warn(`qq-free: 图文合并消息被拒绝，改为「文字 + 引用头像」: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // 分开就只能引用：先发文字，再发引用那条文字的头像
+    const sent = await sendText(target, trimmed, meta)
+    if (fileInfo.length > 0) {
+      try {
+        await postTargetMessage(target, {
+          content: '头像',
+          msg_type: 7,
+          media: { file_info: fileInfo },
+          ...(sent.messageId ? { message_reference: { message_id: sent.messageId } } : {}),
+        })
+        return 'quoted'
+      } catch (error) {
+        logger.warn(`qq-free: 引用头像发送失败，改为普通图片: ${error instanceof Error ? error.message : String(error)}`)
+        try {
+          await postTargetMessage(target, { content: '头像', msg_type: 7, media: { file_info: fileInfo } })
+          return 'text'
+        } catch (again) {
+          logger.warn(`qq-free: 头像图片发送失败: ${again instanceof Error ? again.message : String(again)}`)
+        }
+      }
+    }
+    return 'text'
+  }
+
   async function sendTargets(input, text, meta = {}) {
     const targets = resolveTargets(input)
     const results = []
