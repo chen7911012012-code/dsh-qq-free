@@ -1899,7 +1899,7 @@ window.__ModuleLoader__.load({
                   type: 'checkbox', checked: welcomeForm?.joinAvatar ?? true,
                   onChange: (event) => setWelcomeForm({ ...welcomeForm, joinAvatar: event.target.checked }),
                 }),
-                h('span', null, '申请通知附带头像（会多耗一条主动消息；取不到头像时用链接代替）')),
+                h('span', null, '申请通知附带头像（和通知合在同一条消息里；QQ 号来自 NapCat，取不到时退回官方头像）')),
               h('textarea', {
                 className: 'qqf-textarea', value: welcomeForm?.text ?? '',
                 placeholder: '欢迎语，支持 {member_openid} / {group_openid} 占位符',
