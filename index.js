@@ -1859,7 +1859,12 @@ export async function apply(ctx, config) {
     return `${date.getFullYear()}年-${pad(date.getMonth() + 1)}月-${pad(date.getDate())}日`
   }
 
-  function joinNoticeText(entry, avatarIncluded) {
+  /**
+   * 入群申请通知文本。
+   * @param {object} entry 申请记录
+   * @param {'attached'|'none'} avatarState 头像是否已经和这条文字合成一条消息
+   */
+  function joinNoticeText(entry, avatarState) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
     const groupLevelValue = Number(entry.level)
@@ -1880,14 +1885,14 @@ export async function apply(ctx, config) {
       if (qa.answer) lines.push(`回答：${qa.answer}`)
     }
     if (entry.riskTips) lines.push(`提示：${entry.riskTips}`)
-    if (!avatarIncluded && entry.avatar) lines.push(`头像：${entry.avatar}`)
+    if (avatarState !== 'attached' && entry.avatar) lines.push(`头像：${entry.avatar}`)
     lines.push(`管理员在群里回复「同意 ${name}」或「拒绝 ${name}」处理。`)
     return lines.join('\n')
   }
 
-  /** 申请人的头像：事件不带时，尝试用用户信息接口补一次（失败就省略）。 */
-  async function fetchJoinAvatar(entry) {
-    for (const openid of [entry.memberOpenid, entry.unionOpenid]) {
+  /** 官方用户信息接口里的头像：NapCat 没匹配到 QQ 号时用它兜底（失败就省略）。 */
+  async function fetchUserAvatar(...openids) {
+    for (const openid of openids) {
       if (!openid) continue
       try {
         const info = await groupApi('GET', `/v2/users/${encodeURIComponent(openid)}/info`)
@@ -1899,34 +1904,41 @@ export async function apply(ctx, config) {
     return ''
   }
 
-  async function sendGroupImage(groupOpenid, url) {
-    await groupApi('POST', `/v2/groups/${encodeURIComponent(groupOpenid)}/files`, {
-      file_type: 1,
-      url,
-      srv_send_msg: true,
-    })
+  /**
+   * 入群申请人的头像：优先用 NapCat 匹配到的 QQ 号拼 QQ 头像直链；
+   * 拿不到 QQ 号时退回官方申请事件 / 用户信息接口给的头像。
+   */
+  async function resolveJoinAvatar(entry) {
+    await enrichJoinRequest(entry).catch(() => {})
+    const napcatAvatar = avatarFromQq(entry.qq)
+    if (napcatAvatar.length > 0) return { url: napcatAvatar, source: 'napcat' }
+    if (!entry.avatar) entry.avatar = await fetchUserAvatar(entry.memberOpenid, entry.unionOpenid)
+    if (entry.avatar) return { url: entry.avatar, source: 'official' }
+    return { url: '', source: '' }
   }
 
   async function sendJoinNotice(entry) {
-    if (!entry.avatar) {
-      entry.avatar = await fetchJoinAvatar(entry)
-      if (entry.avatar) persistState()
-    }
-    let avatarIncluded = false
-    if (entry.avatar && liveConfig.joinNoticeAvatar !== false) {
-      try {
-        await sendGroupImage(entry.groupOpenid, entry.avatar)
-        avatarIncluded = true
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        logger.warn(`qq-free: 申请头像发送失败，改为文字链接: ${message}`)
+    const target = { scope: 'group', openid: entry.groupOpenid, name: '入群申请通知' }
+    const wantAvatar = liveConfig.joinNoticeAvatar !== false
+    let avatar = ''
+    if (wantAvatar) {
+      const resolved = await resolveJoinAvatar(entry)
+      avatar = resolved.url
+      if (avatar.length > 0 && entry.avatar !== avatar) {
+        entry.avatar = avatar
+        persistState()
       }
     }
-    await sendText(
-      { scope: 'group', openid: entry.groupOpenid, name: '入群申请通知' },
-      joinNoticeText(entry, avatarIncluded),
-      { kind: 'join-notice', ignoreDailyLimit: true },
-    )
+    if (avatar.length === 0) {
+      await sendText(target, joinNoticeText(entry, 'none'), { kind: 'join-notice', ignoreDailyLimit: true })
+      return
+    }
+    // 头像和通知必须在一起：先试一条消息；平台不接受时 sendTextWithAvatar 会改成「文字 + 引用头像」
+    const mode = await sendTextWithAvatar(target, joinNoticeText(entry, 'attached'), avatar, {
+      kind: 'join-notice',
+      ignoreDailyLimit: true,
+    })
+    if (mode === 'one') logger.info(`qq-free: 入群申请通知已带上头像（同一条消息）`)
   }
 
   /**
