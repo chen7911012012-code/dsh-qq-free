@@ -4485,6 +4485,48 @@ export async function apply(ctx, config) {
     }
   }
 
+  /**
+   * 沉默清理用：一次拉回 NapCat 的群成员列表（只读），批量识别真实本群等级。
+   * NapCat 没连、群对不上都返回 null，调用方退回本地估算。
+   */
+  async function napcatRosterForLevels(groupOpenid) {
+    if (napcatClient.status().connected !== true) return null
+    const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    if (!target) return null
+    const groups = await napcatGroups()
+    const groupId = napcatGroupIdFor(target, groups)
+    if (groupId.length === 0) return null
+    const members = await napcatClient.listMembers(groupId)
+    return Array.isArray(members) && members.length > 0 ? members : null
+  }
+
+  /**
+   * 用 NapCat 成员列表匹配出「本群等级」：先按本地记录里的 QQ 号，再按入群时间（±2 秒唯一），
+   * 最后按群名片/昵称唯一命中；都对不上返回 NaN。
+   */
+  function napcatLevelForMember(napcatMembers, groupOpenid, memberOpenid, memberName) {
+    const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+    const qq = String(record?.qq ?? '').trim()
+    if (/^\d{5,}$/.test(qq)) {
+      const hit = napcatMembers.find((item) => String(item?.user_id ?? '') === qq)
+      if (hit) return Number(hit.level)
+    }
+    const joinSeconds = joinTimeSeconds(state.memberJoins[`${groupOpenid}:${memberOpenid}`])
+    if (joinSeconds > 0) {
+      const found = napcatMembers.filter((item) => Math.abs((Number(item?.join_time) || 0) - joinSeconds) <= 2)
+      if (found.length === 1) return Number(found[0].level)
+    }
+    const key = normalizeGroupName(memberName ?? record?.name)
+    if (key.length > 0) {
+      const found = napcatMembers.filter((item) => {
+        const keys = [normalizeGroupName(item?.card), normalizeGroupName(item?.nickname)]
+        return keys.some((value) => value.length > 0 && value === key)
+      })
+      if (found.length === 1) return Number(found[0].level)
+    }
+    return NaN
+  }
+
   ctx.effect(() => {
     applyNapCatState()
     return () => napcatClient.stop()
