@@ -545,6 +545,7 @@ export function createChatChannel(deps) {
           memberRole: String(data.author?.member_role ?? ''),
           content: data.content,
           attachments: Array.isArray(data.attachments) ? data.attachments : [],
+          timestamp: data.timestamp,
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
