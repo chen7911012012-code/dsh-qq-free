@@ -1243,7 +1243,6 @@ if (napcatSocket) {
     d: { id: 'EV-INFO-NAPCAT', content: '<@TARGET123456> 获取信息', group_openid: GROUP, mentions: [{ bot: true, is_you: true }, { member_openid: 'TARGET123456', username: '目标' }], author: { member_openid: 'NORMALUSER1', member_role: 'admin' } },
   })
   await sleep(500)
-  clearInterval(napcatPump)
   const napcatInfoCalls = sent.slice(beforeNapcatInfo)
   const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT')
   const napcatInfoMarkdown = String(napcatInfoReply?.body?.markdown?.content ?? '')
