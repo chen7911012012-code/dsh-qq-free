@@ -70,6 +70,8 @@ export function createChatChannel(deps) {
   const onVerifyCode = deps.onVerifyCode
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
+  /** 上传图片拿 file_info（由插件主模块提供：群/私聊共用同一套鉴权与地址）。 */
+  const uploadMedia = deps.uploadMedia
   const logger = deps.logger ?? console
 
   let socket = null
@@ -546,8 +548,12 @@ export function createChatChannel(deps) {
       } catch (error) {
         logger.warn(`qq-free channel: 查询成员信息失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      if (typeof infoReply === 'string' && infoReply.length > 0) {
-        await sendReply('group', openid, id, infoReply)
+      const info = typeof infoReply === 'string'
+        ? { text: infoReply, avatar: '' }
+        : (infoReply !== null && typeof infoReply === 'object' ? infoReply : null)
+      const infoText = String(info?.text ?? '')
+      if (infoText.length > 0) {
+        await sendReply('group', openid, id, infoText, { avatar: info?.avatar })
         return
       }
     }
