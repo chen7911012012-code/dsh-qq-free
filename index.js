@@ -689,6 +689,10 @@ export async function apply(ctx, config) {
       name: keepName,
       role: String(memberRole || existing?.role || ''),
       at: new Date().toISOString(),
+      // 保留已经同步到的 QQ号/等级，不能被后续事件清空
+      qq: String(existing?.qq ?? ''),
+      level: existing?.level,
+      qqLevel: existing?.qqLevel,
     })
     if (state.members.length > 5000) state.members = state.members.slice(-5000)
     if (membersPersistTimer === null) {
