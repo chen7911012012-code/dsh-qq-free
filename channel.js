@@ -632,7 +632,7 @@ export function createChatChannel(deps) {
         ? options.mention
         : ''
       if (index === 0 && avatar.length > 0) {
-        const delivered = await sendReplyWithAvatar(token, path, scope, openid, msgId, chunks[index], avatar, nextSeq)
+        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq)
         if (delivered) {
           sent += 1
           continue
@@ -671,7 +671,7 @@ export function createChatChannel(deps) {
    * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
    * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
    */
-  async function sendReplyWithAvatar(token, path, scope, openid, msgId, text, avatar, nextSeq) {
+  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq) {
     if (typeof uploadMedia !== 'function') return false
     let fileInfo = ''
     try {
