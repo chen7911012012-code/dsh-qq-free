@@ -41,6 +41,23 @@ function chunkText(text, size = 1400) {
 }
 
 /**
+ * 头像 + 文字合成一条 Markdown 消息的内容：图片放在最上面，
+ * 正文每个换行改成空行（QQ Markdown 靠空行分段，单个换行不会换行）。
+ * @param {string} text 纯文本正文（日志、降级发送都用原文）
+ * @param {string} avatar 头像直链
+ * @returns {string} markdown 内容
+ */
+export function avatarMarkdown(text, avatar) {
+  const body = String(text ?? '')
+    .trim()
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join('\n\n')
+  return `![头像 #100px #100px](${avatar})\n\n${body}`
+}
+
+/**
  * @param {object} deps
  * @param {() => object} deps.getConfig 读取生效配置
  * @param {() => Promise<string>} deps.getAccessToken 取 access_token
@@ -667,27 +684,17 @@ export function createChatChannel(deps) {
   }
 
   /**
-   * 「文字 + 头像」一条消息（富媒体 msg_type=7 带 content 就是图文混排）。
+   * 「文字 + 头像」一条消息：Markdown 消息内嵌头像图片（msg_type=2）。
    * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
    * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
    */
   async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq) {
-    if (typeof uploadMedia !== 'function') return false
-    let fileInfo = ''
-    try {
-      fileInfo = String(await uploadMedia(openid, avatar) ?? '')
-    } catch (error) {
-      logger.warn(`qq-free channel: 头像上传失败，改为纯文字: ${error instanceof Error ? error.message : String(error)}`)
-      return false
-    }
-    if (fileInfo.length === 0) return false
     try {
       await apiRequest(token, 'POST', path, {
         msg_id: msgId,
         msg_seq: nextSeq(),
-        content: text,
-        msg_type: 7,
-        media: { file_info: fileInfo },
+        msg_type: 2,
+        markdown: { content: avatarMarkdown(text, avatar), force_verify_image_resource: true },
       })
       return true
     } catch (error) {
@@ -701,6 +708,15 @@ export function createChatChannel(deps) {
       logger.warn(`qq-free channel: 文字回复失败，交回普通路径重发: ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
+    if (typeof uploadMedia !== 'function') return true
+    let fileInfo = ''
+    try {
+      fileInfo = String(await uploadMedia(openid, avatar) ?? '')
+    } catch (error) {
+      logger.warn(`qq-free channel: 头像上传失败，只发文字: ${error instanceof Error ? error.message : String(error)}`)
+      return true
+    }
+    if (fileInfo.length === 0) return true
     try {
       await apiRequest(token, 'POST', path, {
         msg_id: msgId,
@@ -710,17 +726,7 @@ export function createChatChannel(deps) {
         ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
       })
     } catch (error) {
-      logger.warn(`qq-free channel: 引用头像发送失败，改为普通图片: ${error instanceof Error ? error.message : String(error)}`)
-      try {
-        await apiRequest(token, 'POST', path, {
-          msg_id: msgId,
-          msg_seq: nextSeq(),
-          msg_type: 7,
-          media: { file_info: fileInfo },
-        })
-      } catch (again) {
-        logger.warn(`qq-free channel: 头像图片发送失败: ${again instanceof Error ? again.message : String(again)}`)
-      }
+      logger.warn(`qq-free channel: 引用头像发送失败: ${error instanceof Error ? error.message : String(error)}`)
     }
     return true
   }
