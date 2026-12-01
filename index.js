@@ -1891,12 +1891,12 @@ export async function apply(ctx, config) {
    * 拿不到 QQ 号时退回官方申请事件 / 用户信息接口给的头像。
    */
   async function resolveJoinAvatar(entry) {
-    await enrichJoinRequest(entry).catch(() => {})
+    // recordJoinRequest 已经补过一次 QQ号，这里只在缺的时候再查，避免重复请求 NapCat
+    if (!/^\d{5,}$/.test(String(entry.qq ?? ''))) await enrichJoinRequest(entry).catch(() => {})
     const napcatAvatar = avatarFromQq(entry.qq)
-    if (napcatAvatar.length > 0) return { url: napcatAvatar, source: 'napcat' }
+    if (napcatAvatar.length > 0) return napcatAvatar
     if (!entry.avatar) entry.avatar = await fetchUserAvatar(entry.memberOpenid, entry.unionOpenid)
-    if (entry.avatar) return { url: entry.avatar, source: 'official' }
-    return { url: '', source: '' }
+    return entry.avatar || ''
   }
 
   async function sendJoinNotice(entry) {
@@ -1904,8 +1904,7 @@ export async function apply(ctx, config) {
     const wantAvatar = liveConfig.joinNoticeAvatar !== false
     let avatar = ''
     if (wantAvatar) {
-      const resolved = await resolveJoinAvatar(entry)
-      avatar = resolved.url
+      avatar = await resolveJoinAvatar(entry)
       if (avatar.length > 0 && entry.avatar !== avatar) {
         entry.avatar = avatar
         persistState()
