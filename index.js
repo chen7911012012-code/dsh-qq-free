@@ -4147,6 +4147,10 @@ export async function apply(ctx, config) {
     async napcatSync() {
       return syncMemberNamesFromNapCat()
     },
+    async napcatRecover() {
+      await recoverAfterNapcatLogin()
+      return { ok: true }
+    },
     async napcatRoster(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       const members = await napcatRosterFor(groupOpenid, { force: true, levels: true })
@@ -5641,6 +5645,17 @@ export async function apply(ctx, config) {
         if (!requirePost(req, res)) return
         const result = await syncMemberNamesFromNapCat()
         sendJson(res, 200, { ok: true, ...result, state: snapshot() })
+      }),
+    }))
+
+    // 手动触发一次 NapCat 登录后的检查/恢复（自动恢复失败时用）
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/napcat-recover',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        await recoverAfterNapcatLogin()
+        sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
 
