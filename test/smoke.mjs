@@ -929,6 +929,27 @@ if (ws) {
   emitBy('EV-ABUSE4', '傻逼', 'ABUSEUSER3')
   await sleep(200)
   check('关闭「自动撤回脏话」立即生效', !sent.slice(beforeClose).some((item) => item.method === 'DELETE'))
+
+  // 自动撤回违规内容：色情 / 引流 / 广告
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['contentFilter'] })
+  const contentCase = async (id, text, memberOpenid, expectWord) => {
+    const before = sent.length
+    emitBy(id, text, memberOpenid)
+    await sleep(200)
+    const deleted = sent.slice(before).some((item) => item.method === 'DELETE' && item.target.includes(`/messages/${id}`))
+    const reply = sent.slice(before).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+    check(`自动撤回违规内容：${text.slice(0, 8)}… 命中「${expectWord}」`, deleted
+      && String(reply?.body?.content ?? '').includes(expectWord), String(reply?.body?.content ?? ''))
+  }
+  await contentCase('EV-SEX1', '约炮私聊我', 'CONTENTUSER1', '色情内容')
+  await contentCase('EV-DRAIN1', '扫码进群领福利', 'CONTENTUSER2', '引流信息')
+  await contentCase('EV-AD1', '代刷 日赚三百', 'CONTENTUSER3', '广告')
+  await contentCase('EV-PHONE1', '有事联系 13812345678', 'CONTENTUSER4', '引流信息')
+  const beforeContentOff = sent.length
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat'] })
+  emitBy('EV-AD2', '代刷 日赚三百', 'CONTENTUSER5')
+  await sleep(200)
+  check('关闭「自动撤回违规内容」立即生效', !sent.slice(beforeContentOff).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-AD2')))
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
 
   result = await call('/qq-free/blocklist', 'POST', { action: 'add', groupOpenid: GROUP, memberOpenid: 'BLOCKED1', name: '被屏蔽的人' })
