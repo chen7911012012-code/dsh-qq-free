@@ -527,12 +527,13 @@ export function createChatChannel(deps) {
       return
     }
 
-    // 违规消息处理：违禁词 / 自动撤回链接 / 自动撤回脏话，命中后撤回/禁言/踢人，并回一条警告，不再走 AI。
-    // 三个开关里只要有一个开着就往主模块送一次，由那边决定具体命中哪一类。
+    // 违规消息处理：违禁词 / 自动撤回链接 / 自动撤回脏话 / 自动撤回违规内容，命中后撤回/禁言/踢人，
+    // 并回一条警告，不再走 AI。四个开关里只要有一个开着就往主模块送一次，由那边决定具体命中哪一类。
     const moderationBlocked = typeof onGroupFeatureBlocked === 'function'
       && onGroupFeatureBlocked(openid, 'moderation')
       && onGroupFeatureBlocked(openid, 'linkFilter')
       && onGroupFeatureBlocked(openid, 'abuseFilter')
+      && onGroupFeatureBlocked(openid, 'contentFilter')
     if (scope === 'group' && typeof onGroupModeration === 'function' && !moderationBlocked) {
       let moderation = null
       try {
