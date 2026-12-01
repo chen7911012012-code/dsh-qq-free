@@ -19,7 +19,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { homedir, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createChatChannel } from './channel.js'
+import { avatarMarkdown, createChatChannel } from './channel.js'
 import { createNapCatClient, qqAvatarUrl } from './napcat.js'
 import { createRemoteServer } from './remote.js'
 import { createCloudSync } from './cloud.js'
@@ -1305,12 +1305,6 @@ export async function apply(ctx, config) {
       messageId,
       kind: kind || 'manual',
     })
-  }
-
-  /** 头像 + 文字并成一条 Markdown 消息：图片用公网地址，平台会下载转存。 */
-  function avatarMarkdown(text, avatar) {
-    const body = String(text ?? '').trim().split('\n').map((line) => line.trim()).filter((line) => line.length > 0).join('\n\n')
-    return `![头像 #100px #100px](${avatar})\n\n${body}`
   }
 
   /**
