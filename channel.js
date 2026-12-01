@@ -525,9 +525,13 @@ export function createChatChannel(deps) {
       return
     }
 
-    // 违禁词：命中后撤回/禁言/踢人，并回一条警告，不再走 AI
-    if (scope === 'group' && typeof onGroupModeration === 'function'
-      && !(typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'moderation'))) {
+    // 违规消息处理：违禁词 / 自动撤回链接 / 自动撤回脏话，命中后撤回/禁言/踢人，并回一条警告，不再走 AI。
+    // 三个开关里只要有一个开着就往主模块送一次，由那边决定具体命中哪一类。
+    const moderationBlocked = typeof onGroupFeatureBlocked === 'function'
+      && onGroupFeatureBlocked(openid, 'moderation')
+      && onGroupFeatureBlocked(openid, 'linkFilter')
+      && onGroupFeatureBlocked(openid, 'abuseFilter')
+    if (scope === 'group' && typeof onGroupModeration === 'function' && !moderationBlocked) {
       let moderation = null
       try {
         moderation = await onGroupModeration({
@@ -542,7 +546,7 @@ export function createChatChannel(deps) {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         setStatus({ lastError: message })
-        logger.warn(`qq-free channel: 违禁词处理失败: ${message}`)
+        logger.warn(`qq-free channel: 违规消息处理失败: ${message}`)
       }
       if (moderation !== null && moderation.handled === true) {
         if (typeof moderation.reply === 'string' && moderation.reply.length > 0) {
@@ -551,7 +555,7 @@ export function createChatChannel(deps) {
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
             setStatus({ lastError: message })
-            logger.warn(`qq-free channel: 违禁词警告发送失败: ${message}`)
+            logger.warn(`qq-free channel: 违规警告发送失败: ${message}`)
           }
         }
         return
