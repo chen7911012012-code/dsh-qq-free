@@ -3663,6 +3663,7 @@ export async function apply(ctx, config) {
       seq: Math.max(0, Number(session !== null && typeof session === 'object' ? session.seq : 0) || 0),
       savedAt: new Date().toISOString(),
     }
+    if (state.gatewaySession.sessionId === '') console.log('DBG empty session save:', new Error().stack.split('\n').slice(1, 5).join(' || '))
     persistState()
   }
 
