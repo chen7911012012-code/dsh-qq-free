@@ -3034,6 +3034,9 @@ export async function apply(ctx, config) {
     '微商', '低价出售', '一手货源', '博会', '赌场', '下注', '娱乐城', '时时彩', '六合彩',
     '网赚', '兼职赚钱', '刷赞', '刷粉', '推广位', '广告位', '出售账号', '招学徒', '零门槛',
     '免费送', '限时特价', '秒杀', '内部渠道', '一手资源', '高仿', '代购', '刷流水',
+    // 常见的机房/支付/灰产广告词（正常的数码讨论一般不会连着出现这些）
+    '支付通道', '接口对接', '抗投诉', 'USDT', '大宽带', '高防', '机房', '包月', '招租',
+    '收号', '卖号', '跑分', '套现', '日结', '招商', '加盟', '代充',
   ]
   const PHONE_PATTERN = /(?<!\d)1[3-9]\d{9}(?!\d)/
 
@@ -3055,6 +3058,63 @@ export async function apply(ctx, config) {
     const phone = PHONE_PATTERN.exec(text)
     if (phone !== null) return { reason: 'drain', word: phone[0] }
     return null
+  }
+
+  // 规则词库命中不了时，再让模型判断一次：广告/引流/色情这类没法靠词穷举
+  const contentVerdictCache = new Map()
+
+  /** 值不值得让模型看：太短、纯闲聊的直接跳过，省调用。 */
+  function looksSuspicious(plain) {
+    const value = String(plain ?? '').trim()
+    if (value.length < 20) return false
+    if (value.length >= 80) return true
+    const digits = (value.match(/\d+/g) ?? []).length
+    const latin = (value.match(/[A-Za-z]{2,}/g) ?? []).length
+    const soft = /(元|块|月|天|年|万|折|价|费|优惠|套餐|包月|充值|提现|返利|代理|批发|客服|联系|扫码|加群|私聊|直连|带宽|服务器|节点|通道|接口|对接|支持|稳定|秒到|抗|高防|USDT|API|H5)/i.test(value)
+    if (digits >= 2 && soft) return true
+    if (latin >= 2 && (soft || digits >= 1)) return true
+    return false
+  }
+
+  /** 模型判断违规内容，返回 { reason, word }；判为正常 / 调用失败都返回 null。 */
+  async function classifyContentWithAi(plain) {
+    if (liveConfig.contentFilterAi === false) return null
+    const text = String(plain ?? '').trim().slice(0, 600)
+    if (text.length === 0) return null
+    if (contentVerdictCache.has(text)) return contentVerdictCache.get(text)
+    const system = '你是 QQ 群聊的违规内容分类器，只输出一行 JSON，不要解释。'
+    const prompt = [
+      '判断下面这条 QQ 群消息是否属于违规：',
+      'ad=广告/推广/售卖/招商/博彩/诈骗/拉客；drain=引导加好友/加群/私聊/扫码/留联系方式；porn=色情/招嫖/擦边；none=正常聊天。',
+      '正常的技术讨论、闲聊、问价、吐槽都不算违规；只有明显在打广告、拉人、色情才判违规。',
+      '只输出 {"type":"ad"} 这种 JSON。',
+      `消息：<<<${text}>>>`,
+    ].join('\n')
+    let verdict = null
+    let timer = null
+    try {
+      const answer = await Promise.race([
+        generateText({ system, prompt, maxTokens: 30 }),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(''), 8000)
+          timer.unref?.()
+        }),
+      ]).finally(() => clearTimeout(timer))
+      const match = /"(ad|drain|porn|none)"/i.exec(String(answer ?? ''))
+      const type = match ? match[1].toLowerCase() : 'none'
+      const map = {
+        ad: { reason: 'ad', word: '疑似广告' },
+        drain: { reason: 'drain', word: '疑似引流' },
+        porn: { reason: 'sex', word: '疑似色情' },
+      }
+      verdict = map[type] ?? null
+    } catch (error) {
+      logger.warn(`qq-free: 违规内容 AI 判断失败: ${error instanceof Error ? error.message : String(error)}`)
+      verdict = null
+    }
+    if (contentVerdictCache.size > 400) contentVerdictCache.clear()
+    contentVerdictCache.set(text, verdict)
+    return verdict
   }
 
   /**
@@ -3224,6 +3284,10 @@ export async function apply(ctx, config) {
     let contentHit = null
     if (isGroupFeatureBlocked(groupOpenid, 'contentFilter') === false) {
       contentHit = findContentViolation(text, compact)
+      // 词库没命中时再用模型判断一次：广告/引流/色情很难靠词穷举
+      if (contentHit === null && looksSuspicious(plain)) {
+        contentHit = await classifyContentWithAi(plain)
+      }
     }
 
     const hits = []
