@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { qqAvatarUrl } from '../napcat.js'
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
 process.env.DSH_PROFILE_DIR = dataRoot
@@ -21,6 +22,11 @@ function check(name, condition, detail = '') {
 }
 
 const GROUP = 'GROUPOPENID1234'
+
+check('QQ 头像直链按 QQ 号生成，非法 QQ 号返回空', qqAvatarUrl(123456) === 'https://q1.qlogo.cn/g?b=qq&nk=123456&s=640'
+  && qqAvatarUrl(123456, 100) === 'https://q1.qlogo.cn/g?b=qq&nk=123456&s=100'
+  && qqAvatarUrl('') === ''
+  && qqAvatarUrl('abc') === '', qqAvatarUrl(123456))
 
 const routes = new Map()
 const tools = []
