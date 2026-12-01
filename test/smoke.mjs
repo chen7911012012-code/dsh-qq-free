@@ -874,6 +874,63 @@ if (ws) {
   await sleep(100)
   check('管理员不被违禁词处罚', !sent.slice(beforeAdminBad).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-BAD4')))
 
+  // 自动撤回链接 / 自动撤回脏话：两个独立开关，可以同时打开，处罚规则和违禁词一样
+  await call('/qq-free/config', 'POST', { bannedWords: ['坏词'], moderationGroups: [GROUP], moderationEnabled: true })
+  const emitBy = (id, content, memberOpenid) => ws.emit({
+    op: 0, s: 60 + (id.length % 20), t: 'GROUP_MESSAGE_CREATE',
+    d: { id, content, group_openid: GROUP, mentions: [], author: { member_openid: memberOpenid, member_nickname: '违规人', member_role: 'member' } },
+  })
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: [] })
+  const beforeFiltersOff = sent.length
+  emitBy('EV-LINK-OFF', '看一下 https://example.com/abc', 'LINKUSER0')
+  emitBy('EV-ABUSE-OFF', '你个傻逼', 'ABUSEUSER0')
+  await sleep(200)
+  check('两个自动撤回开关没开时不处理链接和脏话', !sent.slice(beforeFiltersOff).some((item) => item.method === 'DELETE'))
+
+  // 只开「自动撤回链接」
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['linkFilter'] })
+  const beforeLinkOn = sent.length
+  emitBy('EV-LINK1', '看一下 https://example.com/abc', 'LINKUSER1')
+  await sleep(200)
+  check('自动撤回链接：命中就撤回并提示', sent.slice(beforeLinkOn).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-LINK1'))
+    && sent.slice(beforeLinkOn).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.content?.includes('违规链接')))
+  const beforeLinkBare = sent.length
+  emitBy('EV-LINK2', '这个站点 www.example.com 不错', 'LINKUSER2')
+  await sleep(150)
+  check('裸域名 / 带 www 的链接也能识别', sent.slice(beforeLinkBare).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-LINK2')))
+  const beforeNotLink = sent.length
+  emitBy('EV-NOTLINK', '版本 v1.2.3 更新了', 'LINKUSER9')
+  await sleep(150)
+  check('普通数字/版本号不算链接', !sent.slice(beforeNotLink).some((item) => item.method === 'DELETE'))
+  const beforeAbuseOff = sent.length
+  emitBy('EV-ABUSE1', '你个傻逼', 'ABUSEUSER1')
+  await sleep(150)
+  check('只开链接时不撤回脏话', !sent.slice(beforeAbuseOff).some((item) => item.method === 'DELETE'))
+
+  // 两个开关同时打开
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['linkFilter', 'abuseFilter'] })
+  const beforeBoth = sent.length
+  emitBy('EV-LINK3', 'https://example.org/x', 'LINKUSER3')
+  emitBy('EV-ABUSE3', '你妈的', 'ABUSEUSER2')
+  await sleep(300)
+  check('两个开关能同时打开：链接和脏话都撤回', sent.slice(beforeBoth).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-LINK3'))
+    && sent.slice(beforeBoth).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-ABUSE3')))
+  check('脏话提示写的是违规脏话', sent.slice(beforeBoth).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.content?.includes('违规脏话')))
+
+  // 处罚次数与违禁词共用：同一个人第 2 次触发禁言（此时禁言阈值是 2）
+  const beforeSharedStrike = sent.length
+  emitBy('EV-LINK4', '再发一次 https://example.net/y', 'LINKUSER3')
+  await sleep(250)
+  check('自动撤回也走同一套违规次数（第 2 次禁言）', sent.slice(beforeSharedStrike).some((item) => item.method === 'POST' && item.target.includes('/restrict_chat_setting') && item.body?.members?.[0]?.member_openid === 'LINKUSER3'))
+
+  // 关闭立即生效
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['linkFilter'] })
+  const beforeClose = sent.length
+  emitBy('EV-ABUSE4', '傻逼', 'ABUSEUSER3')
+  await sleep(200)
+  check('关闭「自动撤回脏话」立即生效', !sent.slice(beforeClose).some((item) => item.method === 'DELETE'))
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+
   result = await call('/qq-free/blocklist', 'POST', { action: 'add', groupOpenid: GROUP, memberOpenid: 'BLOCKED1', name: '被屏蔽的人' })
   check('添加屏蔽成员', result.status === 200 && result.body.state.blockedMembers.some((entry) => entry.memberOpenid === 'BLOCKED1'))
   const beforeBlocked = sent.length
