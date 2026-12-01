@@ -4023,6 +4023,20 @@ export async function apply(ctx, config) {
         if (found.length === 1) match = found[0]
       }
     }
+    // 还没有入群时间/名字时：用最近发言时间、首次出现时间分别对 NapCat 的 last_sent_time / join_time（±5 秒唯一）
+    if (match === null) {
+      const activity = state.memberActivity[`${groupOpenid}:${memberOpenid}`]
+      const seconds = [joinTimeSeconds(activity?.lastAt), joinTimeSeconds(record?.at)].filter((value) => value > 0)
+      const found = []
+      for (const second of seconds) {
+        const byLastSent = members.filter((member) => Math.abs((Number(member.last_sent_time) || 0) - second) <= 5)
+        if (byLastSent.length === 1) found.push(byLastSent[0])
+        const byJoinTime = members.filter((member) => Math.abs((Number(member.join_time) || 0) - second) <= 5)
+        if (byJoinTime.length === 1) found.push(byJoinTime[0])
+      }
+      const unique = [...new Set(found)]
+      if (unique.length === 1) match = unique[0]
+    }
     if (match === null) {
       // 匹配不到群成员，但本地已有 QQ号：至少把 QQ 资料卡等级查出来
       const qq = String(record?.qq ?? '').trim()
