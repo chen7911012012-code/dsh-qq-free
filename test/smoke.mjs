@@ -108,9 +108,12 @@ const llm = {
         .map((part) => part.text ?? '')
         .join('\n')
       const isClassifier = String(options?.system ?? '').includes('意图分类器')
-      const pieces = isClassifier
-        ? [promptText.includes('你好') ? 'QUESTION' : 'CHAT']
-        : ['今天', '也是', '摸鱼的一天']
+      const isContentClassifier = String(options?.system ?? '').includes('违规内容分类器')
+      const pieces = isContentClassifier
+        ? [/(usdt|支付通道|机场节点|招嫖)/i.test(promptText) ? '{"type":"ad"}' : '{"type":"none"}']
+        : isClassifier
+          ? [promptText.includes('你好') ? 'QUESTION' : 'CHAT']
+          : ['今天', '也是', '摸鱼的一天']
       for (const piece of pieces) yield { type: 'text-delta', index: 0, text: piece }
       yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 3 } }
       yield { type: 'finish', reason: { kind: 'stop' } }
@@ -945,6 +948,22 @@ if (ws) {
   await contentCase('EV-DRAIN1', '扫码进群领福利', 'CONTENTUSER2', '引流信息')
   await contentCase('EV-AD1', '代刷 日赚三百', 'CONTENTUSER3', '广告')
   await contentCase('EV-PHONE1', '有事联系 13812345678', 'CONTENTUSER4', '引流信息')
+
+  // 词库没命中的广告：交给模型判断（contentFilterAi）
+  const beforeAiAd = sent.length
+  emitBy('EV-AIAD1', '香港轻量 2H2G 10M 15一月 支持USDT提现 通道稳定 秒到结算', 'AICONTENT1')
+  await sleep(700)
+  const aiAdCalls = sent.slice(beforeAiAd)
+  check('词库没命中的广告由模型判断后撤回', aiAdCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-AIAD1'))
+    && aiAdCalls.some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && String(item.body?.content ?? '').includes('广告')),
+    JSON.stringify(aiAdCalls.map((item) => ({ m: item.method, c: item.body?.content }))))
+  await call('/qq-free/config', 'POST', { contentFilterAi: false })
+  const beforeAiOff = sent.length
+  emitBy('EV-AIAD2', '香港轻量 4H4G 20M 25一月 支持USDT提现 通道稳定 秒到结算', 'AICONTENT2')
+  await sleep(500)
+  check('关闭模型辅助判断后不再靠 AI 撤回', !sent.slice(beforeAiOff).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-AIAD2')))
+  await call('/qq-free/config', 'POST', { contentFilterAi: true })
+
   const beforeContentOff = sent.length
   await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat'] })
   emitBy('EV-AD2', '代刷 日赚三百', 'CONTENTUSER5')
