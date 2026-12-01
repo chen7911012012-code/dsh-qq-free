@@ -508,8 +508,9 @@ if (ws) {
   richRejected = false
   const splitCalls = sent.slice(beforeSplit).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
   const splitText = splitCalls.find((item) => item.body?.msg_type === 0 && item.body?.content?.includes('拆开发送'))
-  const splitImage = splitCalls.find((item) => item.body?.msg_type === 7 && item.body?.media?.file_info === 'F1' && typeof item.body?.content !== 'string')
-  check('图文合并被拒时文字照常发出', Boolean(splitText), JSON.stringify(splitCalls.map((item) => item.body)))
+  const splitUpload = sent.slice(beforeSplit).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/files`))
+  const splitImage = splitCalls.find((item) => item.body?.msg_type === 7 && item.body?.media?.file_info === 'F1')
+  check('图文合并被拒时文字照常发出', Boolean(splitText) && Boolean(splitUpload), JSON.stringify(splitCalls.map((item) => item.body)))
   check('分开的头像消息引用了前面那条文字', Boolean(splitImage)
     && /^MSG-/.test(String(splitImage?.body?.message_reference?.message_id ?? '')), JSON.stringify(splitImage?.body))
 
