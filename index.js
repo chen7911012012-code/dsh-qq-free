@@ -3808,8 +3808,21 @@ export async function apply(ctx, config) {
           cursor += 1
           try {
             const info = await napcatClient.getMemberInfo(groupId, member.qq)
-            const qqLevel = Number(info?.qq_level)
-            if (Number.isFinite(qqLevel) && qqLevel > 0) member.qqLevel = qqLevel
+            let qqLevel = Number(info?.qq_level)
+            if (!(qqLevel > 0)) {
+              // 成员详情偶尔返回 0，再用资料卡查一次
+              try {
+                const stranger = await napcatClient.getStrangerInfo(member.qq)
+                const value = Number(stranger?.qqLevel ?? stranger?.level)
+                if (Number.isFinite(value) && value > 0) qqLevel = value
+              } catch {
+                // 保持未知
+              }
+            }
+            if (Number.isFinite(qqLevel) && qqLevel > 0) {
+              member.qqLevel = qqLevel
+              state.napcatLevels[member.qq] = qqLevel
+            }
             const level = Number(info?.level)
             if (Number.isFinite(level)) member.level = level
           } catch {
@@ -3856,7 +3869,16 @@ export async function apply(ctx, config) {
               const qq = String(member.user_id)
               try {
                 const info = await napcatClient.getMemberInfo(groupId, qq)
-                const value = Number(info?.qq_level)
+                let value = Number(info?.qq_level)
+                if (!(value > 0)) {
+                  try {
+                    const stranger = await napcatClient.getStrangerInfo(qq)
+                    const fallbackValue = Number(stranger?.qqLevel ?? stranger?.level)
+                    if (Number.isFinite(fallbackValue) && fallbackValue > 0) value = fallbackValue
+                  } catch {
+                    // 资料卡也失败就跳过
+                  }
+                }
                 if (Number.isFinite(value) && value > 0) state.napcatLevels[qq] = value
               } catch {
                 // 单个失败跳过
