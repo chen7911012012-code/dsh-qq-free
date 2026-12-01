@@ -1204,6 +1204,46 @@ check('主网页可设置低等级清理排期', remoteCleanupSave.status === 20
 check('主网页有低等级清理设置控件', remotePageHtml2.includes('id="clEnabled"')
   && remotePageHtml2.includes('id="clMode"') && remotePageHtml2.includes('id="clSave"'))
 await call('/qq-free/config', 'POST', { inactiveCleanupEnabled: false, inactiveCleanupGroups: [] })
+
+// NapCat 连上后：「获取信息」的头像优先用 NapCat 匹配到的 QQ 号（NapCat 没有头像接口，用 QQ 头像直链）
+const napcatSocket = MockWebSocket.instances.find((item) => String(item.url).includes('3999'))
+check('NapCat 客户端已发起连接', Boolean(napcatSocket))
+if (napcatSocket) {
+  const napcatTargetName = (await call('/qq-free/state')).body.targets
+    .find((item) => item.scope === 'group' && item.openid === GROUP)?.name ?? ''
+  const joinSeconds = Math.floor(Date.parse('2026-11-20T09:00:00+08:00') / 1000)
+  const napcatMember = { group_id: 1107324121, user_id: 3998645939, nickname: '目标', card: '目标', level: 3, qq_level: 24, join_time: joinSeconds, last_sent_time: joinSeconds }
+  const napcatReplies = {
+    get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
+    get_group_list: [{ group_id: 1107324121, group_name: napcatTargetName }],
+    get_group_member_list: [napcatMember],
+    get_group_member_info: napcatMember,
+    get_stranger_info: { user_id: 3998645939, nickname: '目标', qqLevel: 24 },
+    get_group_system_msg: { join_requests: [] },
+  }
+  napcatSocket.onopen?.()
+  const napcatPump = setInterval(() => {
+    while (napcatSocket.sent.length > 0) {
+      const frame = napcatSocket.sent.shift()
+      napcatSocket.emit({ status: 'ok', retcode: 0, echo: frame.echo, data: napcatReplies[frame.action] ?? null })
+    }
+  }, 10)
+  await sleep(400)
+  const beforeNapcatInfo = sent.length
+  ws.emit({
+    op: 0, s: 88, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-INFO-NAPCAT', content: '<@TARGET123456> 获取信息', group_openid: GROUP, mentions: [{ bot: true, is_you: true }, { member_openid: 'TARGET123456', username: '目标' }], author: { member_openid: 'NORMALUSER1', member_role: 'admin' } },
+  })
+  await sleep(500)
+  clearInterval(napcatPump)
+  const napcatInfoCalls = sent.slice(beforeNapcatInfo)
+  const napcatInfoUpload = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/files`))
+  const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT')
+  check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoUpload?.body?.url === 'https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640', JSON.stringify(napcatInfoUpload?.body))
+  check('NapCat 头像和获取信息合并在一条消息里', napcatInfoReply?.body?.msg_type === 7
+    && napcatInfoReply?.body?.content?.includes('QQ号：3998645939')
+    && napcatInfoReply?.body?.media?.file_info === 'F1', JSON.stringify(napcatInfoReply?.body))
+}
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
 
 result = await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: false, expiresAt: '' })
