@@ -3108,7 +3108,7 @@ export async function apply(ctx, config) {
   /** 合并转发探测节流：NapCat 历史接口不要每条空消息都翻一遍。 */
   let lastForwardProbeAt = 0
 
-  async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments }) {
+  async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments, timestamp }) {
     if (memberRole === 'admin' || memberRole === 'owner') return null
     const preview = String(content ?? '').slice(0, 120)
     const attachmentTypes = (Array.isArray(attachments) ? attachments : [])
@@ -3157,26 +3157,26 @@ export async function apply(ctx, config) {
       .replace(/[\uFE0F\u20E3]/g, '')
     let plain = stripMarkup(content)
     let textOnly = cleanText(plain)
-    // 官方事件没有文字（合并转发 / 聊天记录）：让 NapCat 只读接口把转发的文字展开。
-    // 纯表情/图片消息不探（每张图都去翻 NapCat 历史太重），转发特征或空消息且 3 秒内没探过才试一次。
+    // 只有「确实是合并转发/聊天记录」的消息才去 NapCat 展开内容：普通表情/图片不探，
+    // 免得把这个人上一条转发里的文字套到这条消息上。
     const anyAutoRecall = ['linkFilter', 'abuseFilter', 'contentFilter']
       .some((feature) => isGroupFeatureBlocked(groupOpenid, feature) === false)
-    if (compact(textOnly).length === 0 && anyAutoRecall && napcatClient.status().connected === true) {
-      const looksForward = /<forward|合并转发|聊天记录/i.test(String(content ?? ''))
-        || attachmentTypes.some((type) => /forward|record/i.test(type))
-      const canProbe = looksForward || (attachmentTypes.length === 0 && Date.now() - lastForwardProbeAt > 3000)
-      if (canProbe) {
-        lastForwardProbeAt = Date.now()
-        const recovered = await recoverForwardText(groupOpenid, memberOpenid, memberName).catch(() => '')
-        if (recovered.length > 0) {
-          plain = recovered
-          textOnly = cleanText(recovered)
-        }
+    const looksForward = /<forward|合并转发|聊天记录/i.test(String(content ?? ''))
+      || attachmentTypes.some((type) => /forward|record/i.test(type))
+    let forwardDenied = false
+    if (compact(textOnly).length === 0 && anyAutoRecall && looksForward && napcatClient.status().connected === true) {
+      const recovered = await recoverForwardText(groupOpenid, memberOpenid, memberName, timestamp).catch(() => '')
+      if (recovered.length > 0) {
+        plain = recovered
+        textOnly = cleanText(recovered)
+      } else {
+        forwardDenied = true
       }
     }
     // 表情包 / 纯表情消息不参与检测：去掉表情占位与 emoji 后没有文字就跳过
     if (compact(textOnly).length === 0) {
-      remember(attachmentTypes.length > 0 ? 'skipped-image' : 'skipped-emoji')
+      if (forwardDenied) remember('forward-unmatched')
+      else remember(attachmentTypes.length > 0 ? 'skipped-image' : 'skipped-emoji')
       return null
     }
     const text = compact(plain)
