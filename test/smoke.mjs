@@ -1245,6 +1245,8 @@ check('主网页可保存等级自动同意', remoteJoinLevel.status === 200
 check('主网页有等级自动同意入口', remotePageHtml2.includes('id="joinLevelList"') && remotePageHtml2.includes('id="joinLevelNotice"'))
 await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, minLevel: 28 })
 check('主网页有 NapCat 成员名单入口', remotePageHtml2.includes('id="memberRosterLoad"') && remotePageHtml2.includes('id="memberRoster"'))
+// 名单渲染用 esc() 转义昵称，页面脚本里必须定义它，否则点「加载 NapCat 群成员名单」会报 esc is not defined
+check('主网页脚本里定义了 esc 转义函数', remotePageHtml2.includes('function esc('))
 const mainRosterFail = await httpCall(`${remoteBase}/api/napcatRoster`, {
   method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
   body: { groupOpenid: GROUP },
