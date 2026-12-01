@@ -107,6 +107,8 @@ export function createChatChannel(deps) {
   // 而不是直接 identify 丢掉这段事件（退群事件丢了就再也收不到）。
   function persistGatewaySession(force = false) {
     if (typeof saveGatewaySession !== 'function') return
+    // 通道已停 / 还没拿到 session 时不要写，否则会用空的 sessionId 把上次落盘的会话冲掉
+    if (!force && (running !== true || sessionId === null)) return
     if (!force && Date.now() - sessionSavedAt < 10_000) return
     sessionSavedAt = Date.now()
     try {
