@@ -1846,12 +1846,8 @@ export async function apply(ctx, config) {
     return `${date.getFullYear()}年-${pad(date.getMonth() + 1)}月-${pad(date.getDate())}日`
   }
 
-  /**
-   * 入群申请通知文本。
-   * @param {object} entry 申请记录
-   * @param {'attached'|'none'} avatarState 头像是否已经和这条文字合成一条消息
-   */
-  function joinNoticeText(entry, avatarState) {
+  /** 入群申请通知文本（纯文本；带头像时由 avatarMarkdown 合成一条消息）。 */
+  function joinNoticeText(entry) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
     const groupLevelValue = Number(entry.level)
@@ -1872,7 +1868,6 @@ export async function apply(ctx, config) {
       if (qa.answer) lines.push(`回答：${qa.answer}`)
     }
     if (entry.riskTips) lines.push(`提示：${entry.riskTips}`)
-    if (avatarState !== 'attached' && entry.avatar) lines.push(`头像：${entry.avatar}`)
     lines.push(`管理员在群里回复「同意 ${name}」或「拒绝 ${name}」处理。`)
     return lines.join('\n')
   }
@@ -1917,11 +1912,11 @@ export async function apply(ctx, config) {
       }
     }
     if (avatar.length === 0) {
-      await sendText(target, joinNoticeText(entry, 'none'), { kind: 'join-notice', ignoreDailyLimit: true })
+      await sendText(target, joinNoticeText(entry), { kind: 'join-notice', ignoreDailyLimit: true })
       return
     }
     // 头像和通知必须在一起：先试一条消息；平台不接受时 sendTextWithAvatar 会改成「文字 + 引用头像」
-    const mode = await sendTextWithAvatar(target, joinNoticeText(entry, 'attached'), avatar, {
+    const mode = await sendTextWithAvatar(target, joinNoticeText(entry), avatar, {
       kind: 'join-notice',
       ignoreDailyLimit: true,
     })
