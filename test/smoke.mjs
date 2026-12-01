@@ -484,6 +484,28 @@ if (ws) {
   check('通知不再出现 <@...> 或申请号', Boolean(joinNotice) && !joinNotice.body.content.includes('<@') && !joinNotice.body.content.includes('申请号'), JSON.stringify(joinNotice?.body))
   check('入群申请已记录', (await call('/qq-free/state')).body.pendingJoins.length === 1)
 
+  // 平台不支持图文合并时：文字、头像只能分开，但头像必须引用那条文字
+  richRejected = true
+  const beforeSplit = sent.length
+  ws.emit({
+    op: 0, s: 7, t: 'GROUP_JOIN_REQUEST',
+    d: {
+      group_openid: GROUP,
+      member_openid: 'MEMBERREQ2',
+      join_request_id: 'JOINREQ222222',
+      username: '拆开发送',
+      apply_at: '2026-11-22T10:00:00+08:00',
+    },
+  })
+  await sleep(250)
+  richRejected = false
+  const splitCalls = sent.slice(beforeSplit).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const splitText = splitCalls.find((item) => item.body?.msg_type === 0 && item.body?.content?.includes('拆开发送'))
+  const splitImage = splitCalls.find((item) => item.body?.msg_type === 7 && item.body?.media?.file_info === 'F1' && typeof item.body?.content !== 'string')
+  check('图文合并被拒时文字照常发出', Boolean(splitText), JSON.stringify(splitCalls.map((item) => item.body)))
+  check('分开的头像消息引用了前面那条文字', Boolean(splitImage)
+    && /^MSG-/.test(String(splitImage?.body?.message_reference?.message_id ?? '')), JSON.stringify(splitImage?.body))
+
   ws.emit({
     op: 0, s: 7, t: 'GROUP_JOIN_REQUEST',
     d: {
@@ -874,7 +896,9 @@ if (ws) {
     d: { id: 'EV-INFO', content: '<@TARGET123456> 获取信息', group_openid: GROUP, mentions: [{ bot: true, is_you: true }, { member_openid: 'TARGET123456', username: '目标' }], author: { member_openid: 'NORMALUSER1', member_role: 'admin' } },
   })
   await sleep(150)
-  const infoReply = sent.slice(beforeInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO')
+  const infoCallRange = sent.slice(beforeInfo)
+  const infoReply = infoCallRange.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO')
+  const infoAvatarUpload = infoCallRange.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/files`))
   check('@某人 获取信息显示 openid、QQ号、QQ等级、本群等级和入群时间', Boolean(infoReply)
     && infoReply.body.content.includes('openid：TARGET123456')
     && infoReply.body.content.includes('QQ号：')
@@ -882,6 +906,9 @@ if (ws) {
     && infoReply.body.content.includes('本群等级：')
     && infoReply.body.content.includes('入群时间：')
     && !/入群时间：\d{4}年-\d{2}月-\d{2}日-/.test(infoReply.body.content), JSON.stringify(infoReply?.body))
+  check('获取信息和对方头像合并成同一条消息', Boolean(infoAvatarUpload) && infoAvatarUpload.body.url === 'https://example.com/avatar.png'
+    && infoReply?.body?.msg_type === 7
+    && infoReply?.body?.media?.file_info === 'F1', JSON.stringify({ upload: infoAvatarUpload?.body, message: infoReply?.body }))
 
   const beforeInfoDenied = sent.length
   ws.emit({
