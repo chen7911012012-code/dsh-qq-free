@@ -1307,13 +1307,19 @@ export async function apply(ctx, config) {
     })
   }
 
+  /** 头像 + 文字并成一条 Markdown 消息：图片用公网地址，平台会下载转存。 */
+  function avatarMarkdown(text, avatar) {
+    const body = String(text ?? '').trim().split('\n').map((line) => line.trim()).filter((line) => line.length > 0).join('\n\n')
+    return `![头像 #100px #100px](${avatar})\n\n${body}`
+  }
+
   /**
-   * 「文字 + 头像」放在同一条消息里（富媒体消息 msg_type=7 带 content 就是图文混排）。
-   * 平台拒绝合并时退回「文字一条 → 头像一条，并引用前面那条文字」，绝不发两条互不相干的。
+   * 「文字 + 头像」放在同一条消息里：用 Markdown 消息（msg_type=2）内嵌头像图片。
+   * 平台拒绝合并（或图片转存失败）时退回「文字一条 → 头像一条，并引用前面那条文字」，
+   * 绝不发两条互不相干的。
    * @returns {'one'|'quoted'|'text'} 文字最终怎么送出去的
    */
   async function sendTextWithAvatar(target, text, avatar, meta = {}) {
-    const cfg = liveConfig
     const trimmed = String(text ?? '').trim()
     if (trimmed.length === 0) throw new Error('消息内容不能为空')
     if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
@@ -1322,41 +1328,29 @@ export async function apply(ctx, config) {
     if (quotaExceeded(target) && meta.ignoreDailyLimit !== true) {
       throw new Error(`今天给这个会话的主动消息已达到上限（${liveConfig.dailyLimit} 条），可在「连接与模型」里调高每日配额`)
     }
-    let fileInfo = ''
     try {
-      fileInfo = await uploadImageFile(target, avatar)
+      const body = await postTargetMessage(target, {
+        msg_type: 2,
+        markdown: { content: avatarMarkdown(trimmed, avatar), force_verify_image_resource: true },
+      })
+      const messageId = body && typeof body.id === 'string' ? body.id : ''
+      recordSent(target, trimmed, messageId, meta.kind)
+      return 'one'
     } catch (error) {
-      logger.warn(`qq-free: 头像上传失败，改为纯文字通知: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (fileInfo.length > 0) {
-      try {
-        const body = await postTargetMessage(target, { content: trimmed, msg_type: 7, media: { file_info: fileInfo } })
-        const messageId = body && typeof body.id === 'string' ? body.id : ''
-        recordSent(target, trimmed, messageId, meta.kind)
-        return 'one'
-      } catch (error) {
-        logger.warn(`qq-free: 图文合并消息被拒绝，改为「文字 + 引用头像」: ${error instanceof Error ? error.message : String(error)}`)
-      }
+      logger.warn(`qq-free: 图文合并消息被拒绝，改为「文字 + 引用头像」: ${error instanceof Error ? error.message : String(error)}`)
     }
     // 分开就只能引用：先发文字，再发引用那条文字的头像
     const sent = await sendText(target, trimmed, meta)
-    if (fileInfo.length > 0) {
-      try {
-        await postTargetMessage(target, {
-          msg_type: 7,
-          media: { file_info: fileInfo },
-          ...(sent.messageId ? { message_reference: { message_id: sent.messageId } } : {}),
-        })
-        return 'quoted'
-      } catch (error) {
-        logger.warn(`qq-free: 引用头像发送失败，改为普通图片: ${error instanceof Error ? error.message : String(error)}`)
-        try {
-          await postTargetMessage(target, { msg_type: 7, media: { file_info: fileInfo } })
-          return 'text'
-        } catch (again) {
-          logger.warn(`qq-free: 头像图片发送失败: ${again instanceof Error ? again.message : String(again)}`)
-        }
-      }
+    try {
+      const fileInfo = await uploadImageFile(target, avatar)
+      await postTargetMessage(target, {
+        msg_type: 7,
+        media: { file_info: fileInfo },
+        ...(sent.messageId ? { message_reference: { message_id: sent.messageId } } : {}),
+      })
+      return 'quoted'
+    } catch (error) {
+      logger.warn(`qq-free: 引用头像发送失败: ${error instanceof Error ? error.message : String(error)}`)
     }
     return 'text'
   }
