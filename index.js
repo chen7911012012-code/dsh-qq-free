@@ -2655,6 +2655,14 @@ export async function apply(ctx, config) {
               groupResult.warning = '官方成员列表为空，改用本地已知成员'
             }
           }
+          // 等级以 NapCat 识别到的「本群等级」为准：一次拉全群名单，避免逐个请求
+          let napcatMembers = null
+          try {
+            napcatMembers = await napcatRosterForLevels(groupOpenid)
+          } catch (error) {
+            logger.warn(`qq-free: 清理时拉 NapCat 成员失败: ${error instanceof Error ? error.message : String(error)}`)
+            napcatMembers = null
+          }
           const remove = []
           for (const member of members) {
             const memberOpenid = String(member.member_openid ?? '')
@@ -2665,9 +2673,18 @@ export async function apply(ctx, config) {
             const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
             const levelRaw = member.level ?? member.member_level ?? member.group_level ?? record?.level
             let level = Number(levelRaw)
+            // 官方接口没有等级、本地也还没同步到：用 NapCat 的成员列表识别真实本群等级
+            if (!Number.isFinite(level) && Array.isArray(napcatMembers) && napcatMembers.length > 0) {
+              const napcatLevel = napcatLevelForMember(napcatMembers, groupOpenid, memberOpenid, member.username)
+              if (Number.isFinite(napcatLevel)) {
+                level = napcatLevel
+                if (record) record.level = napcatLevel
+              }
+            }
             if (!Number.isFinite(level)) {
-              // 没有 QQ 群等级时用本地发言次数估算：少于 10 条按 1 级
+              // NapCat 也识别不到时，才退回本地发言次数估算：少于 10 条按 1 级
               level = (Number(member.local_count) || 0) >= 10 ? 2 : 1
+              groupResult.unknownLevel += 1
             }
             if (level > maxLevel) { groupResult.skipped += 1; continue }
             const activity = state.memberActivity[`${groupOpenid}:${memberOpenid}`]
@@ -2683,7 +2700,8 @@ export async function apply(ctx, config) {
             groupResult.removed = remove.length
             appendLog({
               at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: target?.name || '沉默清理',
-              text: `清理 ${remove.length} 名沉默低等级成员`, ok: true, kind: 'inactive-cleanup',
+              text: `清理 ${remove.length} 名沉默低等级成员${groupResult.unknownLevel > 0 ? `（${groupResult.unknownLevel} 人 NapCat 也取不到群等级，按发言估算）` : ''}`,
+              ok: true, kind: 'inactive-cleanup',
             })
           }
         } catch (error) {
