@@ -1540,6 +1540,22 @@ const chatApprove = await call('/qq-free/group-requests', 'POST', { action: 'app
 check('同意申请后 AI 聊天重新打开', chatApprove.status === 200
   && !chatApprove.body.state.groupBlocks.some((item) => item.groupOpenid === GROUP && (item.features || []).includes('chat')))
 
+// 自动撤回链接 / 自动撤回脏话：分群网页打开要申请、关闭立即生效
+const gpAbuseEnable = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'save-blocks', all: false, features: ['abuseFilter'] },
+})
+check('分群网页打开「自动撤回脏话」只生成申请', Boolean(gpAbuseEnable.json().request)
+  && (gpAbuseEnable.json().request.payload.unblock || []).includes('abuseFilter'), String(gpAbuseEnable.body))
+const abuseApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpAbuseEnable.json().request.id })
+check('同意后「自动撤回脏话」打开', abuseApprove.status === 200
+  && !abuseApprove.body.state.groupBlocks.some((item) => item.groupOpenid === GROUP && (item.features || []).includes('abuseFilter')))
+const gpLinkClose = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'save-blocks', all: false, features: ['linkFilter'] },
+})
+check('分群网页关闭「自动撤回链接」立即生效', gpLinkClose.status === 200 && !gpLinkClose.json().request
+  && (await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)).json().blocks?.features?.includes('linkFilter'))
+await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, all: false, features: [] })
+
 // 新群默认「全部屏蔽」：分群网页应看到全部关闭，任何开启都要申请
 await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, all: true, features: [] })
 const gpAllBlocked = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
