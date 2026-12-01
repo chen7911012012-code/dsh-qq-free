@@ -1302,6 +1302,7 @@ if (napcatSocket) {
   const joinSeconds = Math.floor(Date.parse('2026-11-20T09:00:00+08:00') / 1000)
   const napcatMember = { group_id: 1107324121, user_id: 3998645939, nickname: '目标', card: '目标', level: 3, qq_level: 24, join_time: joinSeconds, last_sent_time: joinSeconds }
   const strangerLevels = { 3998645939: 24, 3888888888: 42 }
+  let napcatForwardText = '代刷 日赚三百'
   const napcatReplies = {
     get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
     get_group_list: [{ group_id: 1107324121, group_name: napcatTargetName }],
@@ -1321,15 +1322,15 @@ if (napcatSocket) {
         checked: false,
       }],
     },
-    get_group_msg_history: [{
+    get_group_msg_history: () => [{
       message_id: 9001,
       sender: { user_id: 3998645939, nickname: '目标' },
       time: Math.floor(Date.now() / 1000),
       message: [{ type: 'forward', data: { id: 'FWD1' } }],
     }],
-    get_forward_msg: [{
+    get_forward_msg: () => [{
       message: [
-        { type: 'text', data: { text: '代刷 日赚三百' } },
+        { type: 'text', data: { text: napcatForwardText } },
         { type: 'image', data: { file: 'x.jpg' } },
       ],
     }],
@@ -1398,6 +1399,27 @@ if (napcatSocket) {
   check('合并转发的文字用 NapCat 展开后仍然撤回广告', forwardCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-FORWARD1'))
     && forwardCalls.some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && String(item.body?.content ?? '').includes('广告')),
     JSON.stringify(forwardCalls.map((item) => ({ m: item.method, t: item.target, c: item.body?.content }))))
+
+  // 普通聊天内容转发进来不能撤回：只撤「转发内容里确实违规」的
+  napcatForwardText = '今晚吃什么，你定'
+  const beforeInnocentForward = sent.length
+  ws.emit({
+    op: 0, s: 92, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-FORWARD2', content: '<forward id="FWD2"/>', timestamp: new Date().toISOString(), group_openid: GROUP, mentions: [], author: { member_openid: 'TARGET123456', member_nickname: '目标', member_role: 'member' } },
+  })
+  await sleep(700)
+  const innocentCalls = sent.slice(beforeInnocentForward)
+  check('转发里没有违规内容时不会撤回', !innocentCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-FORWARD2')),
+    JSON.stringify(innocentCalls.map((item) => ({ m: item.method, t: item.target }))))
+
+  // 刚才发过广告转发的人，再发一条纯表情：不能拿上一条转发的内容顶替
+  const beforeSticker = sent.length
+  ws.emit({
+    op: 0, s: 93, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-STICKER1', content: '<emoji type="1"/>', timestamp: new Date().toISOString(), group_openid: GROUP, mentions: [], author: { member_openid: 'TARGET123456', member_nickname: '目标', member_role: 'member' } },
+  })
+  await sleep(500)
+  check('普通表情消息不会被上一条转发记录连坐', !sent.slice(beforeSticker).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-STICKER1')))
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
 
   // 沉默清理的等级用 NapCat 识别：NapCat 本群等级 Lv 3 > 阈值 1，不会被当成「低等级」误踢
