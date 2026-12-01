@@ -3054,11 +3054,11 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 官方事件里没有文字的消息（合并转发 / 聊天记录 / 图片），用 NapCat 只读接口尽量把文字捞回来：
-   * 按「同群 + 同一个 QQ 号 + 最近 2 分钟」找到那条消息，再展开合并转发里的文本。
-   * 图片里的字读不了（需要 OCR），这里只能处理转发出来的文字。
+   * 官方事件里没有文字、但确实是合并转发/聊天记录的消息：用 NapCat 只读接口把里面**这一条**的文字展开。
+   * 只认「同群 + 同一个 QQ 号 + 发送时间和这条消息对得上（±20 秒）+ 确实带合并转发段」的那条，
+   * 绝不拿这个人上一条转发顶替，避免把普通消息误判成违规。
    */
-  async function recoverForwardText(groupOpenid, memberOpenid, memberName) {
+  async function recoverForwardText(groupOpenid, memberOpenid, memberName, timestamp) {
     if (napcatClient.status().connected !== true) return ''
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     if (!target) return ''
@@ -3068,16 +3068,28 @@ export async function apply(ctx, config) {
     const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
     const qq = String(meta?.qq ?? '').trim()
     if (!/^\d{5,}$/.test(qq)) return ''
-    const history = await napcatClient.listMessageHistory(groupId, 30)
-    const cutoff = Date.now() - 120_000
-    const mine = history
-      .filter((item) => String(item?.sender?.user_id ?? '') === qq && Number(item?.time) * 1000 >= cutoff)
-      .sort((a, b) => Number(b.time) - Number(a.time))
-    for (const message of mine.slice(0, 3)) {
-      const texts = await expandForwardText(message)
+    const expected = Date.parse(String(timestamp ?? ''))
+    const expectedSeconds = Number.isFinite(expected) ? Math.floor(expected / 1000) : Math.floor(Date.now() / 1000)
+    const history = await napcatClient.listMessageHistory(groupId, 50)
+    const candidates = history
+      .map((item) => ({ item, seconds: Number(item?.time) || 0 }))
+      .filter((entry) => String(entry.item?.sender?.user_id ?? '') === qq)
+      .filter((entry) => Math.abs(entry.seconds - expectedSeconds) <= 20)
+      .filter((entry) => hasForwardSegment(entry.item))
+      .sort((a, b) => Math.abs(a.seconds - expectedSeconds) - Math.abs(b.seconds - expectedSeconds))
+    for (const candidate of candidates.slice(0, 2)) {
+      const texts = await expandForwardText(candidate.item)
       if (texts.length > 0) return texts.join('\n')
     }
     return ''
+  }
+
+  /** 这条 NapCat 消息里有没有合并转发段（没有就不展开，免得把普通消息当转发）。 */
+  function hasForwardSegment(message) {
+    const segments = Array.isArray(message?.message) ? message.message : []
+    if (segments.some((segment) => segment && (segment.type === 'forward' || segment.type === 'node'))) return true
+    const raw = typeof message?.message === 'string' ? message.message : String(message?.raw_message ?? '')
+    return /\[CQ:forward/.test(raw)
   }
 
   /** 把一条 NapCat 消息里的合并转发展开成纯文本。 */
@@ -3104,9 +3116,6 @@ export async function apply(ctx, config) {
     }
     return lines.filter((line) => line.trim().length > 0)
   }
-
-  /** 合并转发探测节流：NapCat 历史接口不要每条空消息都翻一遍。 */
-  let lastForwardProbeAt = 0
 
   async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments, timestamp }) {
     if (memberRole === 'admin' || memberRole === 'owner') return null
