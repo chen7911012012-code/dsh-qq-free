@@ -705,7 +705,6 @@ export function createChatChannel(deps) {
       await apiRequest(token, 'POST', path, {
         msg_id: msgId,
         msg_seq: nextSeq(),
-        content: '头像',
         msg_type: 7,
         media: { file_info: fileInfo },
         ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
@@ -716,7 +715,6 @@ export function createChatChannel(deps) {
         await apiRequest(token, 'POST', path, {
           msg_id: msgId,
           msg_seq: nextSeq(),
-          content: '头像',
           msg_type: 7,
           media: { file_info: fileInfo },
         })
