@@ -4620,6 +4620,20 @@ export async function apply(ctx, config) {
     return null
   }
 
+  /** 撤回事件偶尔不带 message_id：用「这个群、这个人」最近一条缓存兜底。 */
+  function findLatestCachedMessageFrom(groupId, userId) {
+    const gid = String(groupId ?? '')
+    const uid = String(userId ?? '')
+    for (let index = napcatEventCache.messages.length - 1; index >= 0; index -= 1) {
+      const item = napcatEventCache.messages[index]
+      if (String(item.groupId) !== gid) continue
+      if (String(item.userId) !== uid) continue
+      if (Date.now() - Number(item.at ?? 0) > 10 * 60_000) continue
+      return item
+    }
+    return null
+  }
+
   /** OneBot 的群号 → 插件里的官方群会话目标。 */
   async function targetForOneBotGroup(groupId) {
     const id = String(groupId ?? '').trim()
@@ -4679,10 +4693,11 @@ export async function apply(ctx, config) {
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'recall')) return
-    const cached = findCachedNapcatMessage(groupId, messageId)
+    const cached = findCachedNapcatMessage(groupId, messageId) ?? findLatestCachedMessageFrom(groupId, senderId)
     let senderName = String(cached?.nickname ?? '').trim()
     let text = String(cached?.text ?? '').trim()
     let link = cached?.link === true
+    if (messageId.length === 0 && cached !== null) messageId = String(cached.messageId ?? '')
     // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次
     if (text.length === 0 || senderName.length === 0) {
       try {
