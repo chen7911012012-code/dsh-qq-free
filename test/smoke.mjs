@@ -1968,6 +1968,19 @@ result = await call('/qq-free/generate', 'POST', { topic: '失败' })
 check('模型失败有明确错误', result.status === 400 && /AUTH/.test(result.body.error))
 llmFail = false
 
+// 换机器人账号后清理旧数据（面板「切换账号后清理旧数据」按钮走这个接口）
+const beforeResetState = (await call('/qq-free/state')).body
+const resetNoConfirm = await call('/qq-free/reset-account', 'POST', {})
+check('清理旧账号数据需要确认', resetNoConfirm.status === 409 && resetNoConfirm.body.requiresConfirm === true, JSON.stringify(resetNoConfirm.body))
+const resetDone = await call('/qq-free/reset-account', 'POST', { confirm: true })
+const afterResetState = (await call('/qq-free/state')).body
+check('清理旧账号数据后群列表、成员、签到都清空', resetDone.status === 200
+  && beforeResetState.targets.length > 0
+  && afterResetState.targets.length === 0
+  && afterResetState.members.length === 0
+  && afterResetState.checkins.total === 0
+  && afterResetState.boards.length === 0, JSON.stringify({ before: beforeResetState.targets.length, targets: afterResetState.targets.length, members: afterResetState.members.length }))
+
 for (const dispose of cleanups) if (typeof dispose === 'function') await dispose()
 rmSync(dataRoot, { recursive: true, force: true })
 console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)
