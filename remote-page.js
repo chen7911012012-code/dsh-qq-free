@@ -422,16 +422,18 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   function showLogin(message) { $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden'); if (message) notice($('loginNotice'), message, 'err') }
   function showApp() { $('loginCard').classList.add('hidden'); $('app').classList.remove('hidden') }
   // 输进来的 token 也可能是分群网页的口令：问一句 /gapi/state，是就跳到对应的分群网页
+  // 返回 'group'（已跳转）/ 'expired'（分群网页过期）/ ''（不是分群网页 token）
   async function jumpToGroupPage(value) {
     try {
       var res = await fetch('gapi/state?token=' + encodeURIComponent(value), { cache: 'no-store' })
       var data = await res.json()
       if (res.ok && data && data.ok === true && data.group) {
         location.replace('g/' + encodeURIComponent(value))
-        return true
+        return 'group'
       }
+      if (res.status === 410) return 'expired'
     } catch (error) { /* 不是分群网页 token，按控制台口令继续 */ }
-    return false
+    return ''
   }
 
   async function request(path, options) {
