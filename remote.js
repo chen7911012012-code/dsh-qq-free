@@ -114,6 +114,17 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
   async function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      // 分群网页 token 也能直接拼在首页地址后面（?token=xxx），跳到对应分群网页，
+      // 这样群友只要记住一个域名，输 token 就行，不用记 /g/ 路径。
+      const queryToken = String(url.searchParams.get('token') ?? '').trim()
+      if (queryToken.length > 0 && typeof groupPage?.resolve === 'function') {
+        const resolved = groupPage.resolve(queryToken)
+        if (resolved.status === 'ok') {
+          res.writeHead(302, { location: `/g/${encodeURIComponent(queryToken)}`, 'cache-control': 'no-store' })
+          res.end()
+          return
+        }
+      }
       html(req, res, 200, REMOTE_PAGE)
       return
     }
