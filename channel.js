@@ -547,6 +547,8 @@ export function createChatChannel(deps) {
           content: data.content,
           attachments: Array.isArray(data.attachments) ? data.attachments : [],
           timestamp: data.timestamp,
+          messageType: Number(data.message_type) || 0,
+          hasArk: data.ark_data != null,
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
