@@ -1039,6 +1039,7 @@ export async function apply(ctx, config) {
   }
 
   /** 收到新群事件时自动把群加进会话目标，面板下一次轮询就能看到。 */
+  // 新发现的群默认「屏蔽全部功能」（只有获取信息恒开），除非调用方显式传 defaultBlock: false。
   function rememberGroupTarget({ groupOpenid, groupName, defaultBlock }) {
     const openid = String(groupOpenid ?? '').trim()
     if (!/^[A-Za-z0-9_-]{8,}$/.test(openid)) return
