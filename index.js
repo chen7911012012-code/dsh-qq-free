@@ -1895,6 +1895,7 @@ export async function apply(ctx, config) {
   }
 
   async function sendWelcome(data) {
+    logger.info('DEBUG sendWelcome group=' + String(data.group_openid) + ' member=' + String(data.member_openid))
     const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
     if (groupOpenid.length === 0) return
