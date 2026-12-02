@@ -6553,6 +6553,11 @@ export async function apply(ctx, config) {
           return
         }
         reloadConfig()
+        // 换了 appId 就自动清掉旧账号的群/成员数据，并强制用新账号重新连接
+        if (maybeResetForAccountSwitch()) {
+          try { chatChannel.stop() } catch { /* ignore */ }
+          try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+        }
         applyNapCatState()
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
