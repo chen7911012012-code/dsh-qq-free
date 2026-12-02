@@ -4576,6 +4576,14 @@ export async function apply(ctx, config) {
         else if (type === 'video') parts.push('[视频]')
         else if (type === 'file') parts.push('[文件]')
         else if (type === 'forward') parts.push('[聊天记录]')
+        else if (type === 'json' || type === 'xml' || type === 'share') parts.push('[链接/卡片]')
+        else if (type === 'music') parts.push('[音乐]')
+        else if (type === 'markdown') parts.push('[卡片]')
+        else if (type === 'dice') parts.push('[骰子]')
+        else if (type === 'rps') parts.push('[猜拳]')
+        else if (type === 'contact') parts.push('[名片]')
+        else if (type === 'location') parts.push('[位置]')
+        else if (type === 'poke') parts.push('[戳一戳]')
         else if (type === 'reply') continue
       }
     } else if (typeof message === 'string' && message.length > 0) {
@@ -4584,6 +4592,20 @@ export async function apply(ctx, config) {
     const text = parts.join('').replace(/\[CQ:[^\]]+\]/g, '').trim()
     if (text.length === 0 && rawMessage) return String(rawMessage).replace(/\[CQ:[^\]]+\]/g, '').trim()
     return text
+  }
+
+  // 链接 / 卡片类消息：撤回复述时一律跳过（用户要求：链接不要复述）
+  const RECALL_LINK_PATTERNS = [
+    /https?:\/\//i, /www\./i, /\bt\.cn\//i, /\burl\.cn\//i, /\bdwz\.cn\//i, /\bb23\.tv\//i,
+    /\bv\.qq\.com\//i, /\bqm\.qq\.com\//i, /\bweixin\.qq\.com\//i, /\[CQ:(?:json|xml|share|music)[,\]]/i,
+  ]
+  function isLinkOrCardMessage(message, rawMessage = '', text = '') {
+    const joined = `${String(text ?? '')} ${String(rawMessage ?? '')}`
+    if (RECALL_LINK_PATTERNS.some((pattern) => pattern.test(joined))) return true
+    return Array.isArray(message) && message.some((segment) => {
+      const type = String(segment?.type ?? '')
+      return type === 'json' || type === 'xml' || type === 'share' || type === 'music' || type === 'markdown'
+    })
   }
 
   /** 在缓存里找某条群消息（从新到旧）。 */
