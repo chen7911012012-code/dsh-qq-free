@@ -1522,6 +1522,14 @@ const groupToken = result.body.state?.groupPages?.[0]?.token
 check('生成分群网页', result.status === 200 && typeof groupToken === 'string' && groupToken.length === 6)
 const groupPageUrl = result.body.state?.groupPages?.[0]?.url
 check('分群网页链接是固定公网地址（不是相对路径）', groupPageUrl === `${fixedBase}/g/${groupToken}`, groupPageUrl)
+// 群友只打开公网首页，输入分群网页密码就直接跳到对应分群网页（?token= 也走同样的 302）
+const gpRootRedirect = await httpCall(`${remoteBase}/?token=${encodeURIComponent(groupToken)}`)
+check('首页输分群 token 会 302 跳到对应分群网页', gpRootRedirect.status === 302
+  && gpRootRedirect.headers.location === `/g/${groupToken}`, `${gpRootRedirect.status} ${gpRootRedirect.headers.location}`)
+const gpRootPage = await httpCall(`${remoteBase}/?token=test12`)
+check('首页输控制台 token 照旧打开完整控制台', gpRootPage.status === 200
+  && gpRootPage.text.includes('QQ 自由发言控制台'), String(gpRootPage.status))
+check('登录卡片提示可输入分群网页 token', (await httpCall(`${remoteBase}/`)).text.includes('会直接跳到对应的分群网页'))
 // 主网页也能创建该群的分群网页链接，并直接按「开启」保存群功能
 const remotePageSave = await httpCall(`${remoteBase}/api/groupPages`, {
   method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
