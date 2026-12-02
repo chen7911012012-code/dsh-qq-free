@@ -4671,7 +4671,7 @@ export async function apply(ctx, config) {
    */
   async function handleRecallEvent(event) {
     const groupId = String(event?.group_id ?? '')
-    const messageId = String(event?.message_id ?? event?.msg_id ?? '')
+    let messageId = String(event?.message_id ?? event?.msg_id ?? '')
     const senderId = String(event?.user_id ?? '')
     const operatorId = String(event?.operator_id ?? event?.user_id ?? '')
     if (groupId.length === 0 || senderId.length === 0) return
@@ -4681,15 +4681,6 @@ export async function apply(ctx, config) {
     }
     const selfId = String(napcatClient.status().loginUser ?? '')
     if (selfId.length > 0 && senderId === selfId) return
-    const dedupeKey = `${groupId}:${messageId}`
-    if (messageId.length > 0) {
-      const seen = recallHandled.get(dedupeKey)
-      if (typeof seen === 'number' && Date.now() - seen < 10 * 60_000) return
-      recallHandled.set(dedupeKey, Date.now())
-      for (const [key, at] of recallHandled) {
-        if (Date.now() - at > 10 * 60_000) recallHandled.delete(key)
-      }
-    }
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'recall')) return
@@ -4698,6 +4689,14 @@ export async function apply(ctx, config) {
     let text = String(cached?.text ?? '').trim()
     let link = cached?.link === true
     if (messageId.length === 0 && cached !== null) messageId = String(cached.messageId ?? '')
+    // 同一个 message_id 只复述一次（保留 10 分钟；没有 message_id 时按分钟去重）
+    const dedupeKey = `${groupId}:${messageId || `${senderId}:${Math.floor(Date.now() / 60_000)}`}`
+    const seen = recallHandled.get(dedupeKey)
+    if (typeof seen === 'number' && Date.now() - seen < 10 * 60_000) return
+    recallHandled.set(dedupeKey, Date.now())
+    for (const [key, at] of recallHandled) {
+      if (Date.now() - at > 10 * 60_000) recallHandled.delete(key)
+    }
     // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次
     if (text.length === 0 || senderName.length === 0) {
       try {
