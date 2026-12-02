@@ -584,6 +584,11 @@ export async function apply(ctx, config) {
   state.botAccount = state.botAccount !== null && typeof state.botAccount === 'object'
     ? { appId: String(state.botAccount.appId ?? ''), at: String(state.botAccount.at ?? '') }
     : null
+  // 第一次记录账号时（从没有 botAccount 的旧版本升级上来），无法确认网关 session 属于哪个账号，
+  // 清掉一次强制重新 IDENTIFY，避免切换账号后一直 RESUME 旧账号的会话、看起来「连不上」
+  if (state.botAccount === null) {
+    state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
+  }
 
   /**
    * 换 QQ 机器人账号（appId 变了）后：旧账号的群 openid、成员、签到、申请、网关 session 全部作废。
