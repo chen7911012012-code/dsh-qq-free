@@ -790,6 +790,59 @@ export async function apply(ctx, config) {
   }
   if (groupPagesChanged) persistState()
 
+  /**
+   * 启动验证：每次插件启动联网核对最新版本与正版身份。
+   * - 身份/署名被改动（非正版）：直接停止加载；
+   * - 有新版本：写日志并在面板提示，但继续运行；
+   * - 联网失败：记一条警告继续运行（不能因为断网把机器人卡死）。
+   */
+  async function runStartupVerification() {
+    const identity = verifyLocalIdentity()
+    const check = {
+      at: new Date().toISOString(),
+      local: PACKAGE_VERSION,
+      latest: '',
+      upToDate: true,
+      genuine: identity.ok,
+      online: false,
+      error: '',
+    }
+    try {
+      const latest = await fetchLatestVersion()
+      if (latest.length > 0) {
+        check.online = true
+        check.latest = latest
+        check.upToDate = compareVersion(PACKAGE_VERSION, latest) >= 0
+      } else {
+        check.error = '无法获取线上最新版本（网络不可用或接口失败）'
+      }
+    } catch (error) {
+      check.error = error instanceof Error ? error.message : String(error)
+    }
+    state.startupCheck = check
+    persistState()
+    if (!identity.ok) {
+      logger.error(`qq-free: 启动验证未通过：插件身份/署名被改动（包名 ${identity.name || '空'}，作者 ${identity.authorText || '空'}）`)
+      throw new Error('启动验证未通过：缺少原作者「都有文明每天」的署名信息，插件已停止加载。请使用官方正版：https://github.com/chen7911012012-code/dsh-qq-free')
+    }
+    if (check.online && !check.upToDate) {
+      logger.warn(`qq-free: 启动验证：发现新版本 ${check.latest}（当前 ${PACKAGE_VERSION}）`)
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'system',
+        name: '启动验证',
+        text: `发现新版本 ${check.latest}（当前 ${PACKAGE_VERSION}），建议更新`,
+        ok: true,
+        kind: 'startup-check',
+      })
+    } else {
+      logger.info(`qq-free: 启动验证通过（当前 ${PACKAGE_VERSION}${check.online ? `，线上最新 ${check.latest}` : '，未能联网'}）`)
+    }
+    return check
+  }
+
+  await runStartupVerification()
+
   // 只保留今天的配额计数
   const today = todayKey()
   for (const key of Object.keys(state.usage)) {
@@ -6340,6 +6393,7 @@ export async function apply(ctx, config) {
         appId: cfg.appId || '',
         source: credentialSource,
       },
+      startupCheck: state.startupCheck ?? null,
       model: {
         provider: cfg.provider || '',
         model: cfg.model || '',
