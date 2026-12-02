@@ -3134,25 +3134,19 @@ export async function apply(ctx, config) {
     '定位找人', '四件套', '银行卡四件套', '实名信息', '扒皮', '查个人信息', '查开房', '人肉搜索',
     '私家侦探', '手机定位', '基站定位', '户籍地址',
   ]
-  // 宣群 / 推广群
-  const PROMO_WORDS = [
-    '宣群', '群推广', '推广群', '拉群', '新群', '进群福利', '群链接', '进群领福利', '本群引流',
-    '换群', '扩列', '互推', '群宣', '开群', '新建的群', '欢迎大家进群',
-  ]
 
   /** 违规类型 → 通知文案里的说法 */
   const MODERATION_LABELS = {
     word: '违禁词', link: '违规链接', abuse: '违规脏话',
     sex: '色情内容', drain: '引流信息', ad: '广告',
-    cheat: '外挂/作弊内容', dox: '社工/开盒内容', promo: '宣群信息',
-    card: '卡片消息', repeat: '复读刷屏', shake: '抖动/戳一戳',
+    cheat: '外挂/作弊内容', dox: '社工/开盒内容',
   }
 
-  /** 色情 / 引流 / 广告 / 外挂 / 社工 / 宣群检测，命中返回 { reason, word }。 */
+  /** 色情 / 引流 / 广告 / 外挂 / 社工检测，命中返回 { reason, word }。 */
   function findContentViolation(text, compact) {
     const groups = [
       ['sex', SEX_WORDS], ['drain', DRAIN_WORDS], ['ad', AD_WORDS],
-      ['cheat', CHEAT_WORDS], ['dox', DOX_WORDS], ['promo', PROMO_WORDS],
+      ['cheat', CHEAT_WORDS], ['dox', DOX_WORDS],
     ]
     for (const [reason, words] of groups) {
       const hit = words.find((word) => {
@@ -3164,26 +3158,6 @@ export async function apply(ctx, config) {
     const phone = PHONE_PATTERN.exec(text)
     if (phone !== null) return { reason: 'drain', word: phone[0] }
     return null
-  }
-
-  // 复读机：同一句连续出现 ≥3 次（2 分钟内）就撤回
-  const repeatTracker = new Map()
-
-  /** 记录连续相同消息次数，返回当前连续次数。 */
-  function trackRepeat(groupOpenid, text) {
-    const value = String(text ?? '').trim()
-    if (value.length < 2) return 0
-    const now = Date.now()
-    const previous = repeatTracker.get(groupOpenid)
-    if (previous && previous.text === value && now - previous.at <= 120_000) {
-      previous.count += 1
-      previous.at = now
-      if (repeatTracker.size > 2000) repeatTracker.clear()
-      return previous.count
-    }
-    repeatTracker.set(groupOpenid, { text: value, count: 1, at: now })
-    if (repeatTracker.size > 2000) repeatTracker.clear()
-    return 1
   }
 
 
