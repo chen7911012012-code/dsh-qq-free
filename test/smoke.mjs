@@ -1242,6 +1242,32 @@ if (ws) {
   check('今日运势保存在本地', (await call('/qq-free/state')).body.fortunes.some((entry) => entry.memberOpenid === 'FORTUNE1' && entry.date.length === 10))
   await call('/qq-free/config', 'POST', { fortuneEnabled: false, fortuneGroups: [] })
 
+  // 签到：发「签到」或「@机器人 签到」都算，每天一次，随机 +1~5 积分
+  const beforeCheckin = sent.length
+  ws.emit({ op: 0, s: 46, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN1', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN1', member_nickname: '签到员', member_role: 'member' } } })
+  await sleep(200)
+  const checkinReply = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN1')
+  const checkinText = String(checkinReply?.body?.content ?? '')
+  const checkinGain = Number((/今日 \+(\d+) 积分/.exec(checkinText) || [])[1])
+  check('发「签到」即可签到并随机加 1~5 积分', Boolean(checkinReply)
+    && checkinText.includes('签到成功')
+    && Number.isInteger(checkinGain) && checkinGain >= 1 && checkinGain <= 5, checkinText)
+  check('签到回复带今日祝语', checkinText.includes('今日祝语：'))
+  const checkinState = (await call('/qq-free/state')).body.checkins
+  check('签到记录保存在本地', checkinState.total >= 1
+    && checkinState.top.some((entry) => entry.memberOpenid === 'CHECKIN1' && entry.points === checkinGain && entry.days === 1), JSON.stringify(checkinState))
+  const beforeCheckinAgain = sent.length
+  ws.emit({ op: 0, s: 47, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN2', content: '签到！', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN1', member_nickname: '签到员', member_role: 'member' } } })
+  await sleep(200)
+  const checkinAgain = sent.slice(beforeCheckinAgain).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN2')
+  check('同一天重复签到不再加积分', Boolean(checkinAgain) && String(checkinAgain.body?.content ?? '').includes('已经签到过')
+    && !String(checkinAgain.body?.content ?? '').includes('签到成功'), String(checkinAgain?.body?.content ?? ''))
+  const beforeCheckinMention = sent.length
+  ws.emit({ op: 0, s: 48, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN3', content: '<@!BOT> 签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN2', member_nickname: '另一个', member_role: 'member' } } })
+  await sleep(200)
+  const checkinMention = sent.slice(beforeCheckinMention).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN3')
+  check('「@机器人 签到」也能签到', Boolean(checkinMention) && String(checkinMention.body?.content ?? '').includes('签到成功'), String(checkinMention?.body?.content ?? ''))
+
   result = await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
   })
