@@ -1895,13 +1895,12 @@ export async function apply(ctx, config) {
   }
 
   async function sendWelcome(data) {
-    logger.info('DEBUG sendWelcome group=' + String(data.group_openid) + ' member=' + String(data.member_openid))
     const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
     if (groupOpenid.length === 0) return
-    if (isGroupFeatureBlocked(groupOpenid, 'welcome')) { logger.info('DEBUG welcome blocked'); return }
+    if (isGroupFeatureBlocked(groupOpenid, 'welcome')) return
     const welcome = getGroupWelcome(groupOpenid)
-    if (!welcome.enabled) { logger.info('DEBUG welcome disabled text=' + JSON.stringify(welcome.text)); return }
+    if (!welcome.enabled) return
     let text = String(welcome.text ?? '').trim()
     if (text.length === 0) return
     text = text
