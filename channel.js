@@ -86,6 +86,7 @@ export function createChatChannel(deps) {
   const onGroupFeatureBlocked = deps.onGroupFeatureBlocked
   const onInfoCommand = deps.onInfoCommand
   const onFortune = deps.onFortune
+  const onCheckIn = deps.onCheckIn
   const onVerifyCode = deps.onVerifyCode
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
