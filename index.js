@@ -580,6 +580,15 @@ export async function apply(ctx, config) {
       .filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string')
       .slice(-50)
     : []
+  // 机器人账号（appId）：换了账号后旧账号的群 openid / 成员 / 签到等全部作废
+  state.botAccount = state.botAccount !== null && typeof state.botAccount === 'object'
+    ? { appId: String(state.botAccount.appId ?? ''), at: String(state.botAccount.at ?? '') }
+    : null
+  const currentAppId = String(liveConfig.appId ?? '').trim()
+  if (state.botAccount === null) {
+    state.botAccount = { appId: currentAppId, at: new Date().toISOString() }
+    persistState()
+  }
 
   // 网页密码只补齐空值，绝不因重启重置已保存的 token
   const usedWebPasswords = new Set()
