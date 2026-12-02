@@ -4682,12 +4682,14 @@ export async function apply(ctx, config) {
     const cached = findCachedNapcatMessage(groupId, messageId)
     let senderName = String(cached?.nickname ?? '').trim()
     let text = String(cached?.text ?? '').trim()
+    let link = cached?.link === true
     // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次
     if (text.length === 0 || senderName.length === 0) {
       try {
         const data = await napcatClient.getMessage(messageId)
         if (data !== null && typeof data === 'object') {
           if (text.length === 0) text = oneBotMessageText(data.message, data.raw_message)
+          if (!link) link = isLinkOrCardMessage(data.message, data.raw_message, text)
           if (senderName.length === 0) {
             senderName = String(data.sender?.card ?? '').trim() || String(data.sender?.nickname ?? '').trim() || String(data.sender?.nick ?? '').trim()
           }
@@ -4697,10 +4699,35 @@ export async function apply(ctx, config) {
       }
     }
     text = String(text ?? '').trim()
-    if (text.length === 0) return
-    if (text.length > 300) text = `${text.slice(0, 300)}…`
     const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === senderId) ?? null
     const displayName = senderName || record?.name || senderId
+    // 链接 / 卡片类消息不复述
+    if (link || isLinkOrCardMessage(null, '', text)) {
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: `${displayName} 撤回的是链接/卡片消息，已跳过复述`,
+        ok: true,
+        kind: 'recall-echo',
+      })
+      logger.info('qq-free: 撤回的是链接/卡片消息，未复述')
+      return
+    }
+    if (text.length === 0) {
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: `${displayName} 撤回的消息取不到文字内容，已跳过复述`,
+        ok: false,
+        kind: 'recall-echo',
+      })
+      return
+    }
+    if (text.length > 300) text = `${text.slice(0, 300)}…`
     if (containsRecallProhibitedWord(text)) {
       appendLog({
         at: new Date().toISOString(),
@@ -4754,6 +4781,7 @@ export async function apply(ctx, config) {
           role: String(event.sender?.role ?? ''),
           nickname: String(event.sender?.card ?? '').trim() || String(event.sender?.nickname ?? event.sender?.nick ?? '').trim(),
           text: oneBotMessageText(event.message, event.raw_message),
+          link: isLinkOrCardMessage(event.message, event.raw_message, ''),
           time: Number(event.time ?? 0),
           at: Date.now(),
         })
