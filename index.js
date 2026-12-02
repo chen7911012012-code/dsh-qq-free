@@ -4735,7 +4735,12 @@ export async function apply(ctx, config) {
           time: Number(event.time ?? 0),
           at: Date.now(),
         })
-        if (napcatEventCache.messages.length > 800) napcatEventCache.messages.splice(0, napcatEventCache.messages.length - 800)
+        // 只保留最近 30 分钟的消息（撤回复述够用），最多留 2000 条
+        const cutoff = Date.now() - 30 * 60_000
+        if (napcatEventCache.messages.length > 0 && napcatEventCache.messages[0].at < cutoff) {
+          napcatEventCache.messages = napcatEventCache.messages.filter((item) => item.at >= cutoff)
+        }
+        if (napcatEventCache.messages.length > 2000) napcatEventCache.messages.splice(0, napcatEventCache.messages.length - 2000)
       } else if (event?.post_type === 'notice'
         && (event.notice_type === 'group_recall' || event.notice_type === 'group_msg_recall' || event.notice_type === 'group_message_recall')) {
         safeBackground(handleRecallEvent(event), '撤回消息复述')
