@@ -585,6 +585,20 @@ export function createChatChannel(deps) {
       }
     }
 
+    // 签到：发「签到」或「@机器人 签到」都算，每天一次，本地保存积分
+    if (scope === 'group' && typeof onCheckIn === 'function') {
+      let checkinReply = null
+      try {
+        checkinReply = await onCheckIn(data)
+      } catch (error) {
+        logger.warn(`qq-free channel: 签到失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (typeof checkinReply === 'string' && checkinReply.length > 0) {
+        await sendReply('group', openid, id, checkinReply)
+        return
+      }
+    }
+
     // 今日运势：无需 @机器人，任何人发「今日运势」都触发，每天一次
     if (scope === 'group' && typeof onFortune === 'function') {
       let fortuneReply = null
