@@ -3160,6 +3160,29 @@ export async function apply(ctx, config) {
     return null
   }
 
+  // 违规链接：短链、IP 直链、灰产常用后缀，或链接里带「领取/中奖/免费/赌/色」这类字眼
+  const SHORT_LINK_HOSTS = /^(?:t\.cn|url\.cn|dwz\.cn|suo\.im|bit\.ly|tinyurl\.com|rebrand\.ly|is\.gd|0x3\.me|x\.co)$/i
+  const RISKY_LINK_WORDS = /(领取|中奖|免费|红包|返利|充值|开奖|贷款|博彩|赌场|色情|成人|裸聊|兼职|日赚|刷单)/i
+  const RISKY_TLDS = /\.(?:tk|ml|ga|cf|gq|top|xyz|click|link|loan|bid|win|review|stream|download|racing|party|date|faith|trade|webcam|cricket|accountant|men|ren|wang|xin|shop|vip|club|online|site|icu|fun|host|press|space|website|hosting|work)$/i
+
+  /** 找出消息里的「违规链接」，命中返回链接本身。普通链接不在这里管（那是 linkFilter 的事）。 */
+  function findSuspiciousLink(plain) {
+    const text = String(plain ?? '')
+    const regex = new RegExp(LINK_PATTERN.source, 'gi')
+    let match = regex.exec(text)
+    while (match !== null) {
+      const raw = String(match[0]).trim()
+      const host = raw.replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0].split(':')[0].replace(/^www\./i, '')
+      const suspicious = SHORT_LINK_HOSTS.test(host)
+        || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)
+        || RISKY_TLDS.test(host)
+        || RISKY_LINK_WORDS.test(raw)
+      if (suspicious) return raw.slice(0, 120)
+      match = regex.exec(text)
+    }
+    return ''
+  }
+
 
   // 规则词库命中不了时，再让模型判断一次：广告/引流/色情这类没法靠词穷举
   const contentVerdictCache = new Map()
@@ -3384,10 +3407,15 @@ export async function apply(ctx, config) {
       if (hit) abuseHit = hit.raw
     }
 
-    // 4) 自动撤回违规内容：色情 / 引流 / 广告 / 外挂 / 社工（每个群独立开关）
+    // 4) 自动撤回违规内容：色情 / 引流 / 广告 / 外挂 / 社工 / 违规链接（每个群独立开关）
     let contentHit = null
     if (contentFilterOn) {
       contentHit = findContentViolation(text, compact)
+      // 违规链接（短链 / IP 直链 / 灰产后缀 / 链接里带「领取中奖免费」等）：普通链接归「自动撤回链接」
+      if (contentHit === null) {
+        const riskyLink = findSuspiciousLink(plain)
+        if (riskyLink.length > 0) contentHit = { reason: 'link', word: riskyLink }
+      }
       // 词库没命中时再用模型判断一次：广告/引流/色情很难靠词穷举
       if (contentHit === null && looksSuspicious(plain)) {
         contentHit = await classifyContentWithAi(plain)
