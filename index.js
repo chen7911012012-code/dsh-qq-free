@@ -3305,6 +3305,48 @@ export async function apply(ctx, config) {
     return lines.filter((line) => line.trim().length > 0)
   }
 
+  /** 官方撤回接口失败时，用 NapCat 兜底撤回：按「同群 + 同一 QQ 号 + 时间 ±20 秒 + 文本对得上」找到那条消息再删。 */
+  async function recallViaNapCat(groupOpenid, memberOpenid, memberName, timestamp, contentText) {
+    if (napcatClient.status().connected !== true) return false
+    const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    if (!target) return false
+    const groups = await napcatGroups()
+    const groupId = napcatGroupIdFor(target, groups)
+    if (groupId.length === 0) return false
+    const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
+    const qq = String(meta?.qq ?? '').trim()
+    if (!/^\d{5,}$/.test(qq)) return false
+    const expected = Date.parse(String(timestamp ?? ''))
+    const expectedSeconds = Number.isFinite(expected) ? Math.floor(expected / 1000) : Math.floor(Date.now() / 1000)
+    const hint = String(contentText ?? '').replace(/\s+/g, '').slice(0, 40)
+    const history = await napcatClient.listMessageHistory(groupId, 30)
+    const candidates = history
+      .map((item) => ({ item, seconds: Number(item?.time) || 0, text: oneBotText(item) }))
+      .filter((entry) => String(entry.item?.sender?.user_id ?? '') === qq)
+      .filter((entry) => Math.abs(entry.seconds - expectedSeconds) <= 20)
+    if (candidates.length === 0) return false
+    candidates.sort((a, b) => {
+      const aMatch = hint.length > 0 && a.text.includes(hint.slice(0, 8)) ? 0 : 1
+      const bMatch = hint.length > 0 && b.text.includes(hint.slice(0, 8)) ? 0 : 1
+      if (aMatch !== bMatch) return aMatch - bMatch
+      return Math.abs(a.seconds - expectedSeconds) - Math.abs(b.seconds - expectedSeconds)
+    })
+    const messageIdToDelete = candidates[0].item?.message_id
+    if (messageIdToDelete === undefined || messageIdToDelete === null || String(messageIdToDelete).length === 0) return false
+    await napcatClient.deleteMessage(messageIdToDelete)
+    return true
+  }
+
+  /** 把一条 OneBot 消息的文本段拼起来（用于和官方事件内容比对）。 */
+  function oneBotText(message) {
+    const segments = Array.isArray(message?.message) ? message.message : []
+    const parts = segments
+      .filter((segment) => segment?.type === 'text' && typeof segment.data?.text === 'string')
+      .map((segment) => String(segment.data.text))
+    if (parts.length === 0) return String(message?.raw_message ?? '').replace(/\s+/g, '')
+    return parts.join('').replace(/\s+/g, '')
+  }
+
   async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments, timestamp }) {
     if (memberRole === 'admin' || memberRole === 'owner') return null
     const rawContent = String(content ?? '')
@@ -3433,7 +3475,7 @@ export async function apply(ctx, config) {
     }
     const first = hits[0]
     remember('hit', { reason: first.reason, word: first.word })
-    return enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason: first.reason, hitText: first.word })
+    return enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason: first.reason, hitText: first.word, timestamp, contentText: text })
   }
 
   /** 撤回 + 提示 + 记一次违规：惩罚规则和违禁词完全一样（几次禁言、几次踢出）。 */
