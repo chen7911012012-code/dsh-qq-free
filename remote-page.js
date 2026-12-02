@@ -60,9 +60,10 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
   <div class="card" id="loginCard">
     <label>访问 token
-      <input id="tokenInput" type="password" placeholder="在 DSH 面板「远程发言网页」里复制" autocomplete="off">
+      <input id="tokenInput" type="password" placeholder="控制台口令，或分群网页的 token" autocomplete="off">
     </label>
     <button id="loginBtn">进入</button>
+    <div class="muted">输入分群网页的 token（面板「分群网页」里那个 6 位口令），会直接跳到对应的分群网页。</div>
     <div class="notice hidden" id="loginNotice"></div>
   </div>
 
@@ -420,6 +421,18 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   function notice(el, text, kind) { el.className = 'notice' + (kind ? ' ' + kind : ''); el.textContent = text; el.classList.remove('hidden') }
   function showLogin(message) { $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden'); if (message) notice($('loginNotice'), message, 'err') }
   function showApp() { $('loginCard').classList.add('hidden'); $('app').classList.remove('hidden') }
+  // 输进来的 token 也可能是分群网页的口令：问一句 /gapi/state，是就跳到对应的分群网页
+  async function jumpToGroupPage(value) {
+    try {
+      var res = await fetch('gapi/state?token=' + encodeURIComponent(value), { cache: 'no-store' })
+      var data = await res.json()
+      if (res.ok && data && data.ok === true && data.group) {
+        location.replace('g/' + encodeURIComponent(value))
+        return true
+      }
+    } catch (error) { /* 不是分群网页 token，按控制台口令继续 */ }
+    return false
+  }
 
   async function request(path, options) {
     var res = await fetch(path, options || { headers: headers(), cache: 'no-store' })
@@ -1267,10 +1280,15 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     reader.readAsDataURL(file)
   }
 
-  $('loginBtn').onclick = function () {
-    token = $('tokenInput').value.trim(); if (!token) return
+  $('loginBtn').onclick = async function () {
+    var value = $('tokenInput').value.trim(); if (!value) return
+    if (await jumpToGroupPage(value)) return
+    token = value
     localStorage.setItem('qqf_remote_token', token); loadState(false)
   }
+  $('tokenInput').addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') { event.preventDefault(); $('loginBtn').click() }
+  })
   $('logoutBtn').onclick = function () { localStorage.removeItem('qqf_remote_token'); token = ''; showLogin('') }
   $('refreshBtn').onclick = function () { loadState(true) }
   $('sendBtn').onclick = sendText
@@ -1431,9 +1449,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     }
   })
 
-  var queryToken = new URLSearchParams(location.search).get('token')
-  if (queryToken) { token = queryToken; localStorage.setItem('qqf_remote_token', token) }
-  if (token) { loadState(false) } else { showLogin('') }
+  ;(async function boot() {
+    var queryToken = new URLSearchParams(location.search).get('token')
+    if (queryToken) token = queryToken
+    if (!token) { showLogin(''); return }
+    if (await jumpToGroupPage(token)) return
+    localStorage.setItem('qqf_remote_token', token)
+    loadState(false)
+  })()
 })()
 </script>
 </body>
