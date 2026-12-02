@@ -6557,9 +6557,15 @@ export async function apply(ctx, config) {
           sendJson(res, 500, { ok: false, error: `无法写入配置文件：${CONFIG_FILE}` })
           return
         }
+        const previousAppId = String(liveConfig.appId ?? '')
         reloadConfig()
-        // 换了 appId 就自动清掉旧账号的群/成员数据，并强制用新账号重新连接
-        if (maybeResetForAccountSwitch()) {
+        const nextAppId = String(liveConfig.appId ?? '')
+        const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
+        // 换了 appId：清掉旧账号的群/成员数据、旧网关 session，并用新账号重新连接
+        const resetBySwitch = maybeResetForAccountSwitch()
+        if (accountChanged || resetBySwitch) {
+          state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
+          persistState()
           try { chatChannel.stop() } catch { /* ignore */ }
           try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
         }
