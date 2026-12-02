@@ -584,11 +584,97 @@ export async function apply(ctx, config) {
   state.botAccount = state.botAccount !== null && typeof state.botAccount === 'object'
     ? { appId: String(state.botAccount.appId ?? ''), at: String(state.botAccount.at ?? '') }
     : null
-  const currentAppId = String(liveConfig.appId ?? '').trim()
-  if (state.botAccount === null) {
-    state.botAccount = { appId: currentAppId, at: new Date().toISOString() }
+
+  /**
+   * 换 QQ 机器人账号（appId 变了）后：旧账号的群 openid、成员、签到、申请、网关 session 全部作废。
+   * 清掉这些数据，并清掉配置里按群 openid 记的名单；人设/违禁词/阈值/端口/token 等保留。
+   */
+  function resetAccountBoundData(reason = '') {
+    const cleared = {
+      targets: state.targets.length,
+      members: state.members.length,
+      checkins: Object.keys(state.checkins).length,
+      groupBlocks: state.groupBlocks.length,
+    }
+    try {
+      writeJson(join(DATA_DIR, 'state.before-account-switch.json'), state)
+    } catch {
+      // 备份失败不影响清理
+    }
+    state.targets = []
+    state.members = []
+    state.memberJoins = {}
+    state.memberActivity = {}
+    state.napcatLevels = {}
+    state.pendingJoins = []
+    state.joinVerifications = []
+    state.joinAnswers = {}
+    state.joinLevelRules = {}
+    state.groupWelcomes = {}
+    state.groupBlocks = []
+    state.featureBlocks = []
+    state.groupPages = []
+    state.groupManagers = []
+    state.groupChangeRequests = []
+    state.groupRequestHistory = []
+    state.pageAnnouncements = []
+    state.announcements = []
+    state.boards = []
+    state.checkins = {}
+    state.fortunes = {}
+    state.strikes = {}
+    state.cleanupSlots = {}
+    state.moderationEvents = []
+    state.lastModerationEvent = null
+    state.lastCleanup = null
+    state.lastApproval = null
+    state.chatLog = []
+    state.usage = {}
+    state.lastAutoAt = 0
+    state.lastError = ''
+    state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
+    state.botAccount = { appId: String(liveConfig.appId ?? '').trim(), at: new Date().toISOString() }
     persistState()
+    try {
+      saveConfigPatch({
+        defaultTarget: '',
+        autoTarget: '',
+        ownerOpenid: '',
+        moderationGroups: [],
+        fortuneGroups: [],
+        joinVerifyGroups: [],
+        inactiveCleanupGroups: [],
+        welcomeGroups: [],
+      })
+    } catch {
+      // 配置清理失败不影响状态清理
+    }
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'system',
+      name: '账号切换',
+      text: `${reason ? `${reason}，` : ''}已清理旧账号数据（群 ${cleared.targets}、成员 ${cleared.members}、签到 ${cleared.checkins}）`,
+      ok: true,
+      kind: 'account-switch',
+    })
+    return cleared
   }
+
+  /** appId 变了就自动清一次旧账号数据；第一次运行只记录当前账号。 */
+  function maybeResetForAccountSwitch() {
+    const appId = String(liveConfig.appId ?? '').trim()
+    if (appId.length === 0) return false
+    if (state.botAccount === null) {
+      state.botAccount = { appId, at: new Date().toISOString() }
+      persistState()
+      return false
+    }
+    if (String(state.botAccount.appId ?? '') === appId) return false
+    resetAccountBoundData(`检测到机器人账号切换（${state.botAccount.appId || '未记录'} → ${appId}）`)
+    return true
+  }
+
+  maybeResetForAccountSwitch()
 
   // 网页密码只补齐空值，绝不因重启重置已保存的 token
   const usedWebPasswords = new Set()
