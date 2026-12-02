@@ -3437,7 +3437,7 @@ export async function apply(ctx, config) {
   }
 
   /** 撤回 + 提示 + 记一次违规：惩罚规则和违禁词完全一样（几次禁言、几次踢出）。 */
-  async function enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason, hitText }) {
+  async function enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason, hitText, timestamp, contentText }) {
     const label = MODERATION_LABELS[reason] || '违禁词'
     const key = `${groupOpenid}:${memberOpenid}`
     const previous = state.strikes[key]
@@ -3457,7 +3457,9 @@ export async function apply(ctx, config) {
     try {
       await groupApi('DELETE', `${groupPath}/messages/${encodeURIComponent(messageId)}`)
     } catch (error) {
-      logger.warn(`qq-free: 撤回违规消息失败: ${error instanceof Error ? error.message : String(error)}`)
+      logger.warn(`qq-free: 官方撤回失败（${error instanceof Error ? error.message : String(error)}），改用 NapCat 兜底`)
+      const recalled = await recallViaNapCat(groupOpenid, memberOpenid, memberName, timestamp, contentText).catch(() => false)
+      if (!recalled) logger.warn('qq-free: NapCat 兜底撤回也没成功')
     }
 
     const name = memberName || memberOpenid
