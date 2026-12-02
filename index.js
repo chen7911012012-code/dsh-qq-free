@@ -2525,6 +2525,8 @@ export async function apply(ctx, config) {
 
   function verifyGroupEnabled(groupOpenid) {
     if (liveConfig.joinVerifyEnabled !== true) return false
+    // 群功能开关里关掉「入群人机验证」也视为关闭（两处配置保持一致）
+    if (isGroupFeatureBlocked(groupOpenid, 'joinVerify')) return false
     const groups = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
     return groups.includes(groupOpenid)
   }
@@ -3957,6 +3959,35 @@ export async function apply(ctx, config) {
     // 入群申请处理被关掉时清掉待处理申请
     if (!has('joinRequest')) {
       state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
+    }
+  }
+
+  /**
+   * 面板/主网页里的「全局功能设置」（入群验证、今日运势、入群欢迎的群名单）改动后，
+   * 把这些改动同步到各群的「功能开关」，避免两处显示不一致。
+   */
+  function syncFeatureBlocksFromGlobalConfig(previous) {
+    const groupOpenids = new Set(state.targets.filter((target) => target.scope === 'group').map((target) => target.openid))
+
+    const verifyGroups = new Set(Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [])
+    for (const openid of groupOpenids) {
+      const before = previous.joinVerify.has(openid) && previous.joinVerifyEnabled === true
+      const after = verifyGroups.has(openid) && liveConfig.joinVerifyEnabled === true
+      if (before !== after) setGroupBlockFeatureEnabled(openid, 'joinVerify', after)
+    }
+
+    const fortuneGroups = new Set(Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : [])
+    for (const openid of groupOpenids) {
+      const before = previous.fortune.has(openid) && previous.fortuneEnabled === true
+      const after = fortuneGroups.has(openid) && liveConfig.fortuneEnabled === true
+      if (before !== after) setGroupBlockFeatureEnabled(openid, 'fortune', after)
+    }
+
+    const welcomeGroups = new Set(Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : [])
+    for (const openid of groupOpenids) {
+      const before = previous.welcome.has(openid) && previous.welcomeEnabled === true
+      const after = welcomeGroups.has(openid) && liveConfig.welcomeEnabled === true
+      if (before !== after) setGroupBlockFeatureEnabled(openid, 'welcome', after)
     }
   }
 
@@ -5535,7 +5566,8 @@ export async function apply(ctx, config) {
         joinNotice: liveConfig.joinNoticeEnabled !== false,
       },
       joinVerify: {
-        enabled: liveConfig.joinVerifyEnabled === true && verifyGroups.includes(groupOpenid),
+        enabled: liveConfig.joinVerifyEnabled === true && verifyGroups.includes(groupOpenid)
+          && !isGroupFeatureBlocked(groupOpenid, 'joinVerify'),
         globalEnabled: liveConfig.joinVerifyEnabled === true,
         failAction: joinVerifyFailAction(),
         muteMinutes: joinVerifyMuteMinutes(),
@@ -6033,6 +6065,8 @@ export async function apply(ctx, config) {
         ? [...new Set([...current, groupOpenid])]
         : current.filter((item) => item !== groupOpenid)
       saveConfigPatch({ fortuneEnabled: payload.enabled === true || groups.length > 0, fortuneGroups: groups })
+      // 单独板块开关 ↔ 群功能开关里的「今日运势」，保持一致
+      setGroupBlockFeatureEnabled(groupOpenid, 'fortune', payload.enabled === true)
       return
     }
     throw new Error('未知的申请类型')
