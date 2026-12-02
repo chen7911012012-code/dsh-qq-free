@@ -205,6 +205,8 @@ const DEFAULT_CONFIG = {
   // NapCat / OneBot 只读同步：只用来读群成员昵称，不回复任何消息（电脑版 QQ 扫码登录 NapCat）
   napcatSyncEnabled: false,
   napcatWsUrl: 'ws://127.0.0.1:3001',
+  // 新发现的群默认关闭全部功能（获取信息恒开）；老版本默认关闭该策略，保持原有行为
+  defaultBlockNewGroups: false,
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
 }
@@ -290,6 +292,8 @@ function pickConfig(input) {
     } else if (key === 'webEnabled') {
       out[key] = value === true || value === 'true'
     } else if (key === 'napcatSyncEnabled') {
+      out[key] = value === true || value === 'true'
+    } else if (key === 'defaultBlockNewGroups') {
       out[key] = value === true || value === 'true'
     } else if (key === 'napcatWsUrl') {
       const url = String(value ?? '').trim()
@@ -6856,6 +6860,14 @@ export async function apply(ctx, config) {
           return
         }
         const previousAppId = String(liveConfig.appId ?? '')
+        const previousFeatureConfig = {
+          joinVerify: new Set(Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []),
+          joinVerifyEnabled: liveConfig.joinVerifyEnabled === true,
+          fortune: new Set(Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []),
+          fortuneEnabled: liveConfig.fortuneEnabled === true,
+          welcome: new Set(Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []),
+          welcomeEnabled: liveConfig.welcomeEnabled === true,
+        }
         reloadConfig()
         const nextAppId = String(liveConfig.appId ?? '')
         const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
@@ -6868,6 +6880,8 @@ export async function apply(ctx, config) {
           try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
         }
         applyNapCatState()
+        // 全局功能设置（入群验证 / 今日运势 / 入群欢迎）改动后，同步各群功能开关
+        syncFeatureBlocksFromGlobalConfig(previousFeatureConfig)
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
