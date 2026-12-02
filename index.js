@@ -4737,18 +4737,52 @@ export async function apply(ctx, config) {
       // 再用唯一昵称补齐 QQ 号/等级；重名时不写，避免认错人。
       const byName = new Map()
       for (const member of members) {
-        const key = normalizeGroupName(member.card ?? member.nickname)
+        const displayName = String(member.card ?? '').trim() || String(member.nickname ?? '').trim()
+        const key = normalizeGroupName(displayName)
         if (key.length === 0) continue
         if (!byName.has(key)) byName.set(key, [])
         byName.get(key).push(member)
       }
       for (const record of localRecords) {
-        if (matched.has(record.openid) && record.qq) continue
+        if (record.qq) continue
         const key = normalizeGroupName(record.name)
         if (key.length === 0) continue
         const bucket = byName.get(key)
         if (!bucket || bucket.length !== 1) continue
         applyMeta(record, bucket[0])
+      }
+      // 群名片和 QQ 昵称经常差一个 emoji / 装饰字符：再用宽松归一化匹配一次（仍要求唯一）
+      const byNameLoose = new Map()
+      for (const member of members) {
+        const keys = new Set([
+          normalizeNameLoose(member.card),
+          normalizeNameLoose(member.nickname),
+        ])
+        for (const key of keys) {
+          if (key.length === 0) continue
+          if (!byNameLoose.has(key)) byNameLoose.set(key, [])
+          byNameLoose.get(key).push(member)
+        }
+      }
+      for (const record of localRecords) {
+        if (record.qq) continue
+        const key = normalizeNameLoose(record.name)
+        if (key.length === 0) continue
+        const bucket = byNameLoose.get(key)
+        if (!bucket || bucket.length !== 1) continue
+        applyMeta(record, bucket[0])
+      }
+      // 机器人自己的官方成员记录：名字等于 OneBot 登录昵称的，直接对应登录的 QQ 号
+      const selfUin = String(napcatStatus.loginUser ?? '').trim()
+      const selfNickLoose = normalizeNameLoose(napcatStatus.loginNickname ?? '')
+      if (selfUin.length > 0 && selfNickLoose.length > 0) {
+        const selfMember = members.find((item) => String(item.user_id ?? '') === selfUin) ?? null
+        for (const record of localRecords) {
+          if (record.qq) continue
+          if (normalizeNameLoose(record.name) !== selfNickLoose) continue
+          if (selfMember !== null) applyMeta(record, selfMember)
+          else record.qq = selfUin
+        }
       }
       // 本地已有 QQ 号的成员：直接按 QQ 号对上，补名字/等级
       const byQq = new Map()
