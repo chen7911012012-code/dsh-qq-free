@@ -587,6 +587,18 @@ export async function apply(ctx, config) {
     state.migrations.contentFilterDefaultsOff = true
     persistState()
   }
+  // 新增「撤回复述」功能：老群的屏蔽列表里没有这个 key，按「没列出=开启」会被默认打开，
+  // 升级时一次性补进屏蔽列表（= 默认关闭），要用再在群功能开关里打开。
+  if (state.migrations.recallEchoDefaultsOff !== true) {
+    for (const block of state.groupBlocks) {
+      if (block.all === true) continue
+      const features = new Set(Array.isArray(block.features) ? block.features : [])
+      features.add('recall')
+      block.features = [...features]
+    }
+    state.migrations.recallEchoDefaultsOff = true
+    persistState()
+  }
   state.memberJoins = state.memberJoins !== null && typeof state.memberJoins === 'object' ? state.memberJoins : {}
   state.announcements = Array.isArray(state.announcements)
     ? state.announcements.filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string').slice(-100)
