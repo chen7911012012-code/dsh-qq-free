@@ -3282,7 +3282,7 @@ export async function apply(ctx, config) {
     return lines.filter((line) => line.trim().length > 0)
   }
 
-  async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments, timestamp, messageType, hasArk }) {
+  async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments, timestamp }) {
     if (memberRole === 'admin' || memberRole === 'owner') return null
     const rawContent = String(content ?? '')
     const preview = rawContent.slice(0, 120)
