@@ -1489,6 +1489,17 @@ window.__ModuleLoader__.load({
                   }))),
               h('div', { className: 'qqf-row' },
                 h('button', { className: 'qqf-btn qqf-btn--primary', disabled: busy !== '', onClick: () => void saveConfig() }, busy === 'config' ? '保存中…' : '保存设置'),
+                h('button', {
+                  className: 'qqf-btn qqf-btn--danger', disabled: busy !== '',
+                  onClick: async () => {
+                    const okConfirm = window.confirm('只有换了 QQ 机器人账号（AppID 变了）才需要点：会清空本地的群列表、成员、签到、入群申请和处罚记录（不影响 QQ 群本身），并让机器人用新账号重新连接。继续？')
+                    if (!okConfirm) return
+                    const result = await run('reset-account', () => request('/qq-free/reset-account', { confirm: true }))
+                    if (result !== null) {
+                      flash('ok', `已清理旧账号数据：群 ${result.cleared?.targets ?? 0}、成员 ${result.cleared?.members ?? 0}、签到 ${result.cleared?.checkins ?? 0}。`)
+                    }
+                  },
+                }, busy === 'reset-account' ? '清理中…' : '切换账号后清理旧数据'),
                 h('span', { className: 'qqf-hint' },
                   data.limits.dailyLimit === 0
                     ? '今日主动消息不限（平台配额仍然生效）'
