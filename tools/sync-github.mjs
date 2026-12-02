@@ -14,17 +14,27 @@ import { createGitHubSync } from '../github.js'
 const here = dirname(fileURLToPath(import.meta.url))
 const pluginDir = resolve(here, '..')
 
-function dataDir() {
-  if (process.env.DSH_PROFILE_DIR) return join(process.env.DSH_PROFILE_DIR.trim(), '.qq-free')
-  if (process.env.DSH_HOME) return join(process.env.DSH_HOME.trim(), 'qq-free')
-  return join(homedir(), '.dsh', 'qq-free')
+function dataDirCandidates() {
+  const list = []
+  if (process.env.DSH_PROFILE_DIR) list.push(join(process.env.DSH_PROFILE_DIR.trim(), '.qq-free'))
+  if (process.env.DSH_HOME) list.push(join(process.env.DSH_HOME.trim(), 'qq-free'))
+  list.push(join(homedir(), '.dsh', 'qq-free'))
+  return [...new Set(list)]
 }
 
-let config = {}
-try {
-  config = JSON.parse(readFileSync(join(dataDir(), 'config.json'), 'utf8'))
-} catch (error) {
-  console.error(`读取配置失败：${error instanceof Error ? error.message : String(error)}`)
+let config = null
+let configFile = ''
+for (const dir of dataDirCandidates()) {
+  try {
+    config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'))
+    configFile = join(dir, 'config.json')
+    break
+  } catch {
+    // 换下一个候选目录
+  }
+}
+if (config === null) {
+  console.error(`读取配置失败：找不到 config.json（找过 ${dataDirCandidates().join('、')}）`)
   process.exit(1)
 }
 
