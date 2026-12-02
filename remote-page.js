@@ -1284,7 +1284,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
   $('loginBtn').onclick = async function () {
     var value = $('tokenInput').value.trim(); if (!value) return
-    if (await jumpToGroupPage(value)) return
+    var kind = await jumpToGroupPage(value)
+    if (kind === 'group') return
+    if (kind === 'expired') { showLogin('这个分群网页链接已过期，请让管理员重新生成'); return }
     token = value
     localStorage.setItem('qqf_remote_token', token); loadState(false)
   }
@@ -1455,7 +1457,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     var queryToken = new URLSearchParams(location.search).get('token')
     if (queryToken) token = queryToken
     if (!token) { showLogin(''); return }
-    if (await jumpToGroupPage(token)) return
+    var kind = await jumpToGroupPage(token)
+    if (kind === 'group') return
+    if (kind === 'expired') { showLogin('这个分群网页链接已过期，请让管理员重新生成'); return }
     localStorage.setItem('qqf_remote_token', token)
     loadState(false)
   })()
