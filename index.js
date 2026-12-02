@@ -634,6 +634,8 @@ export async function apply(ctx, config) {
     state.lastCleanup = null
     state.lastApproval = null
     state.chatLog = []
+    state.log = []
+    state.replyLogPath = ''
     state.usage = {}
     state.lastAutoAt = 0
     state.lastError = ''
