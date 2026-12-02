@@ -683,6 +683,20 @@ export async function apply(ctx, config) {
 
   maybeResetForAccountSwitch()
 
+  /**
+   * 后台任务兜底：定时器 / 事件回调里的 Promise 如果 reject 且没人接，Node 会直接把进程带走
+   * （之前「自动发言目标失效」就是这么把 DSH 弄崩的）。所有「发起后不管」的任务都走这里。
+   */
+  function safeBackground(promise, label) {
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch((error) => {
+        const message = error instanceof Error ? error.message : String(error)
+        logger.warn(`qq-free: ${label}失败: ${message}`)
+      })
+    }
+    return promise
+  }
+
   // 网页密码只补齐空值，绝不因重启重置已保存的 token
   const usedWebPasswords = new Set()
   if (typeof liveConfig.webToken === 'string' && liveConfig.webToken.length > 0) {
@@ -943,7 +957,7 @@ export async function apply(ctx, config) {
     persistState()
     logger.info(`qq-free: 自动发现新群 ${openid}${defaultBlock === true ? '，默认屏蔽全部功能' : ''}`)
     if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: target.id })
-    if (!target.nameResolved) void fillGroupName(openid, target)
+    if (!target.nameResolved) safeBackground(fillGroupName(openid, target), '补全群名')
   }
 
   // ── 问答库 ───────────────────────────────────────────────────────────────
@@ -1549,25 +1563,51 @@ export async function apply(ctx, config) {
       const cwd = String(cwdValue ?? '')
       return cwd === qqWorkspace || cwd.endsWith('qq对话') || cwd.endsWith('QQ对话') || cwd.includes('qq对话') || cwd.includes('QQ对话')
     }
+    // QQ 对话固定用同一个会话：以前每次提问都新建 session-qq-<时间戳>，会话越积越多（最多见过 359 个），
+    // 既拖慢 DSH 启动，也把内存堆满。现在固定 sessionId，没有就建一次，之后一直复用。
+    const fixedSessionId = 'session-qq-free-chat'
     let handle = null
-    let agent = agents.list().find((item) => isQqWorkspace(item?.session?.meta?.cwd))
+    let agent = agents.list().find((item) => item?.session?.id === fixedSessionId || isQqWorkspace(item?.session?.meta?.cwd))
     if (!agent) {
       const sessions = ctx.get('sessions')
-      const target = sessions?.list?.().find((item) => isQqWorkspace(item?.meta?.cwd))
+      const list = typeof sessions?.list === 'function' ? sessions.list() : []
+      const target = list.find((item) => item?.id === fixedSessionId) ?? list.find((item) => isQqWorkspace(item?.meta?.cwd))
       if (target && typeof agents.resume === 'function') {
-        handle = await agents.resume({ sessionId: target.id })
-        agent = handle.agent
+        try {
+          handle = await agents.resume({ sessionId: target.id })
+          agent = handle.agent
+        } catch (error) {
+          logger.warn(`qq-free: 恢复 QQ 对话会话失败: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+    if (!agent && typeof agents.get === 'function') {
+      try {
+        const found = agents.get(fixedSessionId)
+        if (found) agent = found
+      } catch {
+        // 没找到就继续
       }
     }
     if (!agent && typeof agents.create === 'function') {
       const current = agents.get?.(process.env.DSH_SESSION_ID)
       const selected = current?.model?.current?.()
-      handle = await agents.create({
-        sessionId: `session-qq-${Date.now().toString(36)}`,
-        meta: { cwd: qqWorkspace, agentPreset: 'standard' },
-        ...(selected ? { agentOptions: { provider: selected.provider, model: selected.model } } : {}),
-      })
-      agent = handle.agent
+      try {
+        handle = await agents.create({
+          sessionId: fixedSessionId,
+          meta: { cwd: qqWorkspace, agentPreset: 'standard' },
+          ...(selected ? { agentOptions: { provider: selected.provider, model: selected.model } } : {}),
+        })
+        agent = handle.agent
+      } catch (error) {
+        // 会话可能已经存在（并发创建），再放开一次
+        try {
+          handle = await agents.resume({ sessionId: fixedSessionId })
+          agent = handle.agent
+        } catch {
+          throw error
+        }
+      }
     }
     if (!agent || typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
       throw new Error('QQ 对话工作区没有打开的会话')
@@ -2350,7 +2390,7 @@ export async function apply(ctx, config) {
     if (existing !== undefined) clearTimeout(existing)
     const delay = Math.max(0, expiresAt - Date.now())
     const timer = setTimeout(() => {
-      void penalizeUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
+      safeBackground(penalizeUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`), '验证超时处理')
     }, delay)
     timer.unref?.()
     verificationTimers.set(key, timer)
@@ -4281,7 +4321,7 @@ export async function apply(ctx, config) {
   async function recoverAfterNapcatLogin() {
     if (napcatRecovering !== null) return napcatRecovering
     napcatRecovering = (async () => {
-      // NapCat 重新登录后：清掉群列表/名单缓存，重新同步成员，后台补等级
+      // 只在用户手动点「重新检查/恢复」时执行：清缓存并同步一次成员名单（不做后台等级补全）
       napcatGroupsCache = { at: 0, groups: [] }
       napcatRosterCache.clear()
       let synced = 0
@@ -4289,14 +4329,13 @@ export async function apply(ctx, config) {
         const result = await syncMemberNamesFromNapCat()
         synced = (result.updated || 0) + (result.enriched || 0)
       } catch (error) {
-        logger.warn(`qq-free: NapCat 登录后自动恢复失败 ${error instanceof Error ? error.message : String(error)}`)
+        logger.warn(`qq-free: 手动恢复 NapCat 成员失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      void syncAllQqLevels()
       appendLog({
         at: new Date().toISOString(),
         scope: 'system',
-        name: 'NapCat 登录恢复',
-        text: `NapCat 重新登录，已自动检查并重新同步成员（更新 ${synced} 项），QQ等级后台补全中`,
+        name: 'NapCat 手动恢复',
+        text: `手动重新检查 NapCat：已同步成员（更新 ${synced} 项），不自动补全 QQ 等级`,
         ok: true,
         kind: 'member-names',
       })
@@ -4310,7 +4349,13 @@ export async function apply(ctx, config) {
     getConfig: () => liveConfig,
     logger,
     onEvent: handleNapCatEvent,
-    onLogin: () => { void recoverAfterNapcatLogin() },
+    // 连接/重新登录后不再自动同步成员和等级：只在收到消息时补发消息人的 QQ号/等级，
+    // 或者用户手动点「同步群成员」。避免 NapCat 被后台请求刷爆。
+    onLogin: () => {
+      napcatGroupsCache = { at: 0, groups: [] }
+      napcatRosterCache.clear()
+      logger.info('qq-free: NapCat 已连接（不自动同步；收到消息或手动点同步时才拉取）')
+    },
   })
 
   function applyNapCatState() {
@@ -4649,7 +4694,7 @@ export async function apply(ctx, config) {
       const mapped = (result.mapped || []).find((item) => item.groupOpenid === groupOpenid)
       napcatRosterCache.delete(groupOpenid)
       // 同步的同时在后台补全所有群的 QQ 资料卡等级
-      void syncAllQqLevels()
+      safeBackground(syncAllQqLevels(), '补全 QQ 等级')
       return {
         synced: mapped ? (mapped.updated || 0) + (mapped.enriched || 0) : 0,
         updated: mapped?.updated ?? 0,
@@ -5903,8 +5948,8 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => {
     if (liveConfig.webEnabled !== true) return () => {}
-    const first = setTimeout(() => { void ensureStablePublicUrl() }, 2000)
-    const timer = setInterval(() => { void refreshPublicBaseUrl() }, 5 * 60_000)
+    const first = setTimeout(() => { safeBackground(ensureStablePublicUrl(), '恢复固定公网地址') }, 2000)
+    const timer = setInterval(() => { safeBackground(refreshPublicBaseUrl(), '刷新公网地址') }, 5 * 60_000)
     first.unref?.()
     timer.unref?.()
     return () => {
@@ -5935,7 +5980,7 @@ export async function apply(ctx, config) {
     for (const entry of [...state.joinVerifications]) {
       if (entry.deferred === true) continue
       if (Date.now() > Number(entry.expiresAt)) {
-        void penalizeUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
+        safeBackground(penalizeUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`), '验证超时处理')
       } else {
         scheduleVerification(entry)
       }
@@ -6129,7 +6174,16 @@ export async function apply(ctx, config) {
     if (!liveConfig.autoEnabled && !force) return { ok: false, error: '自动发言未开启' }
     if (!force && inQuietHours(liveConfig)) return { ok: false, error: '处于静默时段' }
     if (!force && !autoDue()) return { ok: false, error: '还没到下一句的时间' }
-    const targets = resolveSavedTargets(liveConfig.autoTarget || liveConfig.defaultTarget)
+    let targets = []
+    try {
+      // 目标可能因为换账号/手动删除而失效：这里必须兜住，不能让定时器抛异常（会直接把进程带走）
+      targets = resolveSavedTargets(liveConfig.autoTarget || liveConfig.defaultTarget)
+    } catch (error) {
+      lastAutoError = error instanceof Error ? error.message : String(error)
+      rememberError(lastAutoError)
+      logger.warn(`qq-free: 自动发言跳过: ${lastAutoError}`)
+      return { ok: false, error: lastAutoError }
+    }
     const available = targets.filter((target) => !quotaExceeded(target)
       && !(target.scope === 'group' && (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'auto'))))
     if (available.length === 0) {
@@ -6170,7 +6224,7 @@ export async function apply(ctx, config) {
       if (!liveConfig.autoEnabled || autoBusy) return
       if (inQuietHours(liveConfig)) return
       if (!autoDue()) return
-      void runAuto(false)
+      safeBackground(runAuto(false), '自动发言')
     }, 30_000)
     timer.unref?.()
     return () => clearInterval(timer)
@@ -7279,7 +7333,7 @@ export async function apply(ctx, config) {
         // 外网只走 Tailscale Funnel：收掉可能残留的 cloudflared 隧道
         tunnel.stop(true)
         // 清空固定地址后自动重新识别；顺便修复 Funnel，保证地址固定
-        void ensureStablePublicUrl()
+        safeBackground(ensureStablePublicUrl(), '恢复固定公网地址')
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
