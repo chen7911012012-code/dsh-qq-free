@@ -3992,13 +3992,22 @@ export async function apply(ctx, config) {
       const before = previous.welcome.has(openid) && previous.welcomeEnabled === true
       const after = welcomeGroups.has(openid) && liveConfig.welcomeEnabled === true
       if (before !== after) {
-        // 全局欢迎设置改了：这里只同步「功能开关」，不覆盖各群单独配置的文案
+        // 全局欢迎设置改了：这里只改「功能开关」本身，不覆盖各群单独配置的文案
         const block = getGroupBlock(openid)
-        const blocked = new Set(block !== null && block.all === true ? GROUP_FEATURES
-          : (block !== null && Array.isArray(block.features) ? block.features : []))
-        if (after) blocked.delete('welcome')
-        else blocked.add('welcome')
-        handleGroupBlocks({ action: 'save', groupOpenid: openid, all: false, features: GROUP_FEATURES.filter((item) => blocked.has(item)) })
+        if (after) {
+          if (block !== null && block.all === true) {
+            block.all = false
+            block.features = GROUP_FEATURES.filter((item) => item !== 'welcome')
+            block.updatedAt = new Date().toISOString()
+          } else if (block !== null && Array.isArray(block.features)) {
+            block.features = block.features.filter((item) => item !== 'welcome')
+            block.updatedAt = new Date().toISOString()
+          }
+        } else if (block !== null && block.all !== true && Array.isArray(block.features) && !block.features.includes('welcome')) {
+          block.features = [...block.features, 'welcome']
+          block.updatedAt = new Date().toISOString()
+        }
+        persistState()
       }
     }
   }
