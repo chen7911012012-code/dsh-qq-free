@@ -4797,7 +4797,7 @@ export async function apply(ctx, config) {
         const member = byQq.get(qq)
         if (member) applyMeta(record, member)
       }
-      // 还没有名字的记录：用「最近发言时间」和 NapCat 的 last_sent_time 对上（±5 秒且唯一）
+      // 还没有 QQ 号的记录：用「最近发言时间」和 OneBot 的 last_sent_time 对上（±5 秒且唯一）
       const byLastSent = new Map()
       for (const member of members) {
         const seconds = Number(member.last_sent_time) || 0
@@ -4806,7 +4806,7 @@ export async function apply(ctx, config) {
         byLastSent.get(seconds).push(member)
       }
       for (const record of localRecords) {
-        if (String(record.name ?? '').trim().length > 0) continue
+        if (record.qq) continue
         const activity = state.memberActivity[`${target.openid}:${record.openid}`]
         const lastSeconds = joinTimeSeconds(activity?.lastAt)
         if (lastSeconds <= 0) continue
