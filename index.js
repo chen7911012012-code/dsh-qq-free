@@ -471,7 +471,6 @@ export async function apply(ctx, config) {
   if (checkinKeys.length > 5000) {
     for (const staleKey of checkinKeys.slice(0, checkinKeys.length - 5000)) delete state.checkins[staleKey]
   }
-  state.fortunes = state.fortunes !== null && typeof state.fortunes === 'object' ? state.fortunes : {}
   state.boards = Array.isArray(state.boards)
     ? state.boards.filter((item) => item && typeof item.id === 'string' && Array.isArray(item.targetIds)).slice(-50)
     : []
