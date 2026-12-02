@@ -56,6 +56,78 @@ const CONFIG_FILE = join(DATA_DIR, 'config.json')
 const STATE_FILE = join(DATA_DIR, 'state.json')
 const QA_FILE = join(DATA_DIR, 'qa.json')
 
+// 启动验证：每次插件启动都联网核对「是不是最新版 / 是不是原版」
+const UPDATE_REPO = 'chen7911012012-code/dsh-qq-free'
+const STARTUP_CHECK_TIMEOUT_MS = 6000
+
+function parseVersionParts(value) {
+  return String(value ?? '').replace(/^v/i, '').split(/[.\-+]/).map((part) => Number(part) || 0)
+}
+function compareVersion(a, b) {
+  const left = parseVersionParts(a)
+  const right = parseVersionParts(b)
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const diff = (left[index] || 0) - (right[index] || 0)
+    if (diff !== 0) return diff > 0 ? 1 : -1
+  }
+  return 0
+}
+/** 本地文件身份校验：包名/作者/署名文件都得是原作者的。 */
+function verifyLocalIdentity() {
+  const readIfExists = (file) => {
+    try {
+      return readFileSync(join(PLUGIN_DIR, file), 'utf8')
+    } catch {
+      return ''
+    }
+  }
+  let pkg = {}
+  try {
+    pkg = JSON.parse(readIfExists('package.json') || '{}')
+  } catch {
+    pkg = {}
+  }
+  const name = String(pkg.name ?? '')
+  const authorText = typeof pkg.author === 'string' ? pkg.author : String(pkg.author?.name ?? '')
+  const notice = readIfExists('NOTICE.md')
+  const authors = readIfExists('AUTHORS.md')
+  const license = readIfExists('LICENSE')
+  const hasName = name === '@local/dsh-qq-free' || name === 'dsh-qq-free'
+  const hasAuthor = authorText.includes('都有文明每天')
+  const hasNotice = notice.includes('都有文明每天') && notice.includes('3645411938@qq.com')
+  const hasAuthors = authors.includes('都有文明每天')
+  return { ok: hasName && hasAuthor && hasNotice && hasAuthors && license.length > 0, name, authorText }
+}
+
+/** 取线上最新版本：GitHub Release 优先，失败再问 npm。 */
+async function fetchLatestVersion() {
+  try {
+    const response = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+      headers: { 'user-agent': 'dsh-qq-free-startup-check', accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(STARTUP_CHECK_TIMEOUT_MS),
+    })
+    if (response.ok) {
+      const body = await response.json()
+      const tag = String(body?.tag_name ?? '').trim()
+      if (tag.length > 0) return tag.replace(/^v/i, '')
+    }
+  } catch {
+    // 换 npm 再试
+  }
+  try {
+    const response = await fetch('https://registry.npmjs.org/dsh-qq-free/latest', {
+      signal: AbortSignal.timeout(STARTUP_CHECK_TIMEOUT_MS),
+    })
+    if (response.ok) {
+      const body = await response.json()
+      if (typeof body?.version === 'string') return body.version
+    }
+  } catch {
+    // 网络不可用
+  }
+  return ''
+}
+
 const MAX_LOG = 200
 const MAX_TEXT = 1500
 
