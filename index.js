@@ -3145,7 +3145,7 @@ export async function apply(ctx, config) {
     word: '违禁词', link: '违规链接', abuse: '违规脏话',
     sex: '色情内容', drain: '引流信息', ad: '广告',
     cheat: '外挂/作弊内容', dox: '社工/开盒内容', promo: '宣群信息',
-    card: '卡片消息', repeat: '复读刷屏',
+    card: '卡片消息', repeat: '复读刷屏', shake: '抖动/戳一戳',
   }
 
   /** 色情 / 引流 / 广告 / 外挂 / 社工 / 宣群检测，命中返回 { reason, word }。 */
