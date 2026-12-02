@@ -579,7 +579,7 @@ $('memberRefresh').onclick = async () => {
     groupMentionLoading = false;
     await load();
     toast(result && result.viaNapcat
-      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项；QQ等级正在后台补全，稍后刷新可见' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项（不再后台补全 QQ 等级，成员发言时会自动补）' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
       : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
   } catch (error) {
     toast(error.status === 403 ? '你无权限' : error.message);
