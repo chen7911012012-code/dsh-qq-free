@@ -4542,23 +4542,203 @@ export async function apply(ctx, config) {
     return () => chatChannel.stop()
   }, 'qq-free.chat-channel')
 
-  // ── NapCat / OneBot 只读成员同步 ────────────────────────────────────────
-  // 只读群列表和群成员昵称，用来补全官方 openid 拿不到的昵称；收到的事件一律忽略，
-  // 不回复、不转发任何消息。NapCat 必须用电脑版 QQ 扫码登录。
-  // NapCat 事件缓存：只记录群消息/入群申请用于「openid → QQ号」补全，绝不回复任何消息
+  // ── NapCat / OneBot 只读成员同步 + 撤回消息复述 ─────────────────────────
+  // 群消息事件：用于补全「openid → QQ号」，同时缓存原文供「撤回复述」使用；
+  // 入群申请事件：只用来补 QQ号，不回复。NapCat 必须用电脑版 QQ / OneBot 登录。
   const napcatEventCache = { messages: [], requests: [] }
+  // 撤回事件去重：同一个 message_id 只复述一次（保留 10 分钟）
+  const recallHandled = new Map()
+  // 复述前的违规词检测：明显违反法律法规 / QQ 平台规定的词（和用户自己配的违禁词一起用）
+  const RECALL_PROHIBITED_WORDS = [
+    '代开', '外挂', '辅助脚本', '刷钻', '刷点券', '代充', '私服', '赌博', '博彩', '时时彩',
+    '六合彩', '私彩', '跑分', '洗钱', '毒品', '冰毒', '海洛因', '大麻', '枪支', '弹药',
+    '管制刀具', '色情', '裸聊', '约炮', '招嫖', '卖淫', '援交', '迷药', '诈骗', '假证',
+    '办证', '代考', '枪手', '盗号', '洗号', '木马', '免杀', '爆破', '钓鱼网站', '刷单',
+    '水军', '发票', '套现', '非法集资', '传销',
+  ]
+
+  /** 把 OneBot 消息（array / string 格式）转成纯文本，用于缓存和复述。 */
+  function oneBotMessageText(message, rawMessage = '') {
+    const parts = []
+    if (Array.isArray(message)) {
+      for (const segment of message) {
+        if (segment === null || typeof segment !== 'object') continue
+        const type = String(segment.type ?? '')
+        const data = segment.data !== null && typeof segment.data === 'object' ? segment.data : {}
+        if (type === 'text') parts.push(String(data.text ?? ''))
+        else if (type === 'at') {
+          const qq = String(data.qq ?? '')
+          parts.push(qq === 'all' || qq === 'everyone' ? '@全体成员' : `@${String(data.name ?? qq)}`)
+        } else if (type === 'image') parts.push('[图片]')
+        else if (type === 'face') parts.push('[表情]')
+        else if (type === 'mface') parts.push('[表情]')
+        else if (type === 'record') parts.push('[语音]')
+        else if (type === 'video') parts.push('[视频]')
+        else if (type === 'file') parts.push('[文件]')
+        else if (type === 'forward') parts.push('[聊天记录]')
+        else if (type === 'reply') continue
+      }
+    } else if (typeof message === 'string' && message.length > 0) {
+      parts.push(String(message).replace(/\[CQ:[^\]]+\]/g, ''))
+    }
+    const text = parts.join('').replace(/\[CQ:[^\]]+\]/g, '').trim()
+    if (text.length === 0 && rawMessage) return String(rawMessage).replace(/\[CQ:[^\]]+\]/g, '').trim()
+    return text
+  }
+
+  /** 在缓存里找某条群消息（从新到旧）。 */
+  function findCachedNapcatMessage(groupId, messageId) {
+    const gid = String(groupId ?? '')
+    const mid = String(messageId ?? '')
+    for (let index = napcatEventCache.messages.length - 1; index >= 0; index -= 1) {
+      const item = napcatEventCache.messages[index]
+      if (String(item.groupId) !== gid) continue
+      if (mid.length > 0 && String(item.messageId) === mid) return item
+    }
+    return null
+  }
+
+  /** OneBot 的群号 → 插件里的官方群会话目标。 */
+  async function targetForOneBotGroup(groupId) {
+    const id = String(groupId ?? '').trim()
+    if (id.length === 0) return null
+    let groups = []
+    try { groups = await napcatGroups() } catch { groups = [] }
+    const manualMap = state.napcatGroupMap !== null && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
+    for (const target of state.targets) {
+      if (target.scope !== 'group') continue
+      if (napcatGroupIdFor(target, groups, manualMap) === id) return target
+    }
+    return null
+  }
+
+  /** 复述前的违规词检测（用户违禁词 + 内置违规/违法词）。 */
+  function containsRecallProhibitedWord(text) {
+    const normalize = (value) => String(value ?? '').toLowerCase().replace(/[\s\u200b-\u200f\u2060-\u206f]/g, '')
+    const normalized = normalize(text)
+    if (normalized.length === 0) return false
+    const configured = Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : []
+    const words = [...configuredBannedWords(configured), ...RECALL_PROHIBITED_WORDS]
+    return words.some((word) => {
+      const key = normalize(word)
+      return key.length > 0 && normalized.includes(key)
+    })
+  }
+
+  function configuredBannedWords(list) {
+    try { return normalizeBannedWords(list) } catch { return list }
+  }
+
+  /**
+   * 撤回消息复述：只有「本人撤回自己发的消息」才复述（被管理员/群主/别人撤回的不复述），
+   * 复述前先做违规词检测，命中就不复述；复述时 @ 原发送人。
+   */
+  async function handleRecallEvent(event) {
+    const groupId = String(event?.group_id ?? '')
+    const messageId = String(event?.message_id ?? event?.msg_id ?? '')
+    const senderId = String(event?.user_id ?? '')
+    const operatorId = String(event?.operator_id ?? event?.user_id ?? '')
+    if (groupId.length === 0 || senderId.length === 0) return
+    if (operatorId.length > 0 && operatorId !== senderId) {
+      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是被 ${operatorId} 撤回的，不复述`)
+      return
+    }
+    const selfId = String(napcatClient.status().loginUser ?? '')
+    if (selfId.length > 0 && senderId === selfId) return
+    const dedupeKey = `${groupId}:${messageId}`
+    if (messageId.length > 0) {
+      const seen = recallHandled.get(dedupeKey)
+      if (typeof seen === 'number' && Date.now() - seen < 10 * 60_000) return
+      recallHandled.set(dedupeKey, Date.now())
+      for (const [key, at] of recallHandled) {
+        if (Date.now() - at > 10 * 60_000) recallHandled.delete(key)
+      }
+    }
+    const target = await targetForOneBotGroup(groupId)
+    if (target === null) return
+    if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'recall')) return
+    const cached = findCachedNapcatMessage(groupId, messageId)
+    let senderName = String(cached?.nickname ?? '').trim()
+    let text = String(cached?.text ?? '').trim()
+    // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次
+    if (text.length === 0 || senderName.length === 0) {
+      try {
+        const data = await napcatClient.getMessage(messageId)
+        if (data !== null && typeof data === 'object') {
+          if (text.length === 0) text = oneBotMessageText(data.message, data.raw_message)
+          if (senderName.length === 0) {
+            senderName = String(data.sender?.card ?? '').trim() || String(data.sender?.nickname ?? '').trim() || String(data.sender?.nick ?? '').trim()
+          }
+        }
+      } catch {
+        // 取不到就放弃复述
+      }
+    }
+    text = String(text ?? '').trim()
+    if (text.length === 0) return
+    if (text.length > 300) text = `${text.slice(0, 300)}…`
+    const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === senderId) ?? null
+    const displayName = senderName || record?.name || senderId
+    if (containsRecallProhibitedWord(text)) {
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: `${displayName} 撤回的消息里检测到违规词，已跳过复述`,
+        ok: true,
+        kind: 'recall-echo',
+      })
+      logger.info('qq-free: 撤回消息里检测到违规词，未复述')
+      return
+    }
+    const mentionOpenid = record !== null ? String(record.openid ?? '') : ''
+    const body = mentionOpenid.length > 0
+      ? `〔对方已撤回〕${text}`
+      : `〔对方已撤回〕@${displayName} ${text}`
+    try {
+      await sendText(target, body, { mention: mentionOpenid || undefined, ignoreDailyLimit: true, kind: 'recall-echo' })
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: `复述了 ${displayName} 撤回的消息`,
+        ok: true,
+        kind: 'recall-echo',
+      })
+    } catch (error) {
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: `复述 ${displayName} 撤回的消息失败`,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        kind: 'recall-echo',
+      })
+      logger.warn(`qq-free: 撤回消息复述失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   function handleNapCatEvent(event) {
     try {
       if (event?.post_type === 'message' && event.message_type === 'group') {
         napcatEventCache.messages.push({
           groupId: String(event.group_id ?? ''),
+          messageId: String(event.message_id ?? ''),
           userId: String(event.user_id ?? ''),
+          role: String(event.sender?.role ?? ''),
           nickname: String(event.sender?.card ?? '').trim() || String(event.sender?.nickname ?? event.sender?.nick ?? '').trim(),
-          text: String(event.raw_message ?? '').trim(),
+          text: oneBotMessageText(event.message, event.raw_message),
           time: Number(event.time ?? 0),
           at: Date.now(),
         })
-        if (napcatEventCache.messages.length > 500) napcatEventCache.messages.splice(0, napcatEventCache.messages.length - 500)
+        if (napcatEventCache.messages.length > 800) napcatEventCache.messages.splice(0, napcatEventCache.messages.length - 800)
+      } else if (event?.post_type === 'notice'
+        && (event.notice_type === 'group_recall' || event.notice_type === 'group_msg_recall' || event.notice_type === 'group_message_recall')) {
+        safeBackground(handleRecallEvent(event), '撤回消息复述')
       } else if (event?.post_type === 'request' && event.request_type === 'group') {
         napcatEventCache.requests.push({
           groupId: String(event.group_id ?? ''),
