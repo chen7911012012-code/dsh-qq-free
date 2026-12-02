@@ -7200,6 +7200,28 @@ export async function apply(ctx, config) {
       }),
     }))
 
+    // 换了 QQ 机器人账号后手动清理旧账号数据（面板「清理旧账号数据」按钮 / 网页调用）
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/reset-account',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        if (body.confirm !== true) {
+          sendJson(res, 409, {
+            ok: false,
+            requiresConfirm: true,
+            error: '清理旧账号数据会删除本地的群列表、成员、签到、入群申请、处罚记录（不影响 QQ 群本身），确认请再点一次。',
+          })
+          return
+        }
+        const cleared = resetAccountBoundData('手动清理旧账号数据')
+        try { chatChannel.stop() } catch { /* ignore */ }
+        try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+        sendJson(res, 200, { ok: true, cleared, state: snapshot() })
+      }),
+    }))
+
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/remote',
