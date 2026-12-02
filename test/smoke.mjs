@@ -1774,6 +1774,9 @@ check('同意后等级自动同意生效', gpJoinLevelApprove.status === 200
 check('分群网页有等级自动同意设置', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('id="joinLevelOn"'))
 
 // 人机验证：打开要申请，关闭立即生效
+// 注：群功能开关和入群验证现在会联动（开启「群功能开关」里的入群人机验证会同步加进验证名单），
+// 前面的用例可能已经把本群加进去了；这里先重置，保证只验证「分群网页开启只生成申请」。
+await call('/qq-free/config', 'POST', { joinVerifyEnabled: false, joinVerifyGroups: [] })
 const gpVerifyReq = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: { action: 'join-verify-save', enabled: true },
 })
