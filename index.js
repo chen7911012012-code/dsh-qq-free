@@ -1898,9 +1898,9 @@ export async function apply(ctx, config) {
     const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
     if (groupOpenid.length === 0) return
-    if (isGroupFeatureBlocked(groupOpenid, 'welcome')) return
+    if (isGroupFeatureBlocked(groupOpenid, 'welcome')) { logger.info('DEBUG welcome blocked'); return }
     const welcome = getGroupWelcome(groupOpenid)
-    if (!welcome.enabled) return
+    if (!welcome.enabled) { logger.info('DEBUG welcome disabled text=' + JSON.stringify(welcome.text)); return }
     let text = String(welcome.text ?? '').trim()
     if (text.length === 0) return
     text = text
