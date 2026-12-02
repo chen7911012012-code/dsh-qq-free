@@ -1,5 +1,10 @@
 # 更新日志 / Changelog
 
+## 1.72.1
+
+- **网页端 token 失效不再显示英文 `unauthorized`**：清掉浏览器里的旧 token、回到登录卡片，并提示「token 不正确或已失效，请重新输入」。
+- **GitHub 同步补全文件**：`github.js` 的同步清单里补上 `napcat.js`、`public-url.js`（之前漏同步会让仓库缺文件）。
+
 ## 1.72.0
 
 - **降低 NapCat 调用频率**：
