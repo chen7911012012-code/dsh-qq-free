@@ -949,50 +949,15 @@ if (ws) {
   await contentCase('EV-AD1', '代刷 日赚三百', 'CONTENTUSER3', '广告')
   await contentCase('EV-PHONE1', '有事联系 13812345678', 'CONTENTUSER4', '引流信息')
 
-  // 外挂 / 社工 / 宣群 也算违规内容
+  // 外挂 / 社工 也算违规内容（宣群、卡片、抖动、复读、链接等规则用户要求去掉）
   await contentCase('EV-CHEAT1', '出个外挂 锁头透视', 'CONTENTUSER6', '外挂/作弊内容')
   await contentCase('EV-DOX1', '开盒查档 四件套', 'CONTENTUSER7', '社工/开盒内容')
-  await contentCase('EV-PROMO1', '宣群：新群进群福利', 'CONTENTUSER8', '宣群信息')
 
-  // 只开「违规内容」时，链接也算（不明链接 / 垃圾链接 / 广告链接，以任何形式）
+  // 只开「违规内容」时不再把链接当违规（链接归「自动撤回链接」开关管）
   const beforeContentLink = sent.length
   emitBy('EV-CONTENT-LINK', '看看这个 https://example.com/x', 'CONTENTUSER9')
   await sleep(200)
-  check('只开「违规内容」时链接也会被撤回', sent.slice(beforeContentLink).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-CONTENT-LINK')))
-
-  // xml/json 卡片、抖动/戳一戳
-  const beforeCard = sent.length
-  ws.emit({
-    op: 0, s: 94, t: 'GROUP_MESSAGE_CREATE',
-    d: { id: 'EV-CARD1', content: '<json data="x"/>', message_type: 3, ark_data: { type: 'card' }, group_openid: GROUP, mentions: [], author: { member_openid: 'CONTENTCARD1', member_nickname: '卡片人', member_role: 'member' } },
-  })
-  await sleep(200)
-  const cardCalls = sent.slice(beforeCard)
-  check('xml/json 卡片消息直接撤回', cardCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-CARD1'))
-    && cardCalls.some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && String(item.body?.content ?? '').includes('卡片消息')),
-    JSON.stringify(cardCalls.map((item) => item.body?.content)))
-  const beforeShake = sent.length
-  ws.emit({
-    op: 0, s: 95, t: 'GROUP_MESSAGE_CREATE',
-    d: { id: 'EV-SHAKE1', content: '<shake id="1"/> 窗口抖动', group_openid: GROUP, mentions: [], author: { member_openid: 'CONTENTSHAKE1', member_nickname: '抖动人', member_role: 'member' } },
-  })
-  await sleep(200)
-  check('抖一抖 / 戳一戳按违规处理', sent.slice(beforeShake).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-SHAKE1'))
-    && sent.slice(beforeShake).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && String(item.body?.content ?? '').includes('抖动')))
-
-  // 复读机：同一句连续 3 次才撤回
-  const repeatText = '复读复读复读测试'
-  const beforeRepeat = sent.length
-  emitBy('EV-REPEAT1', repeatText, 'CONTENTREPEAT1')
-  await sleep(150)
-  emitBy('EV-REPEAT2', repeatText, 'CONTENTREPEAT2')
-  await sleep(150)
-  emitBy('EV-REPEAT3', repeatText, 'CONTENTREPEAT3')
-  await sleep(250)
-  const repeatCalls = sent.slice(beforeRepeat)
-  check('复读机：连续第 3 次才撤回', !repeatCalls.some((item) => item.method === 'DELETE' && /EV-REPEAT[12]/.test(item.target))
-    && repeatCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-REPEAT3'))
-    && repeatCalls.some((item) => String(item.body?.content ?? '').includes('复读')), JSON.stringify(repeatCalls.map((item) => item.body?.content)))
+  check('只开「违规内容」时链接不撤（链接由单独开关管）', !sent.slice(beforeContentLink).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-CONTENT-LINK')))
 
   // 词库没命中的广告：交给模型判断（contentFilterAi）
   const beforeAiAd = sent.length
