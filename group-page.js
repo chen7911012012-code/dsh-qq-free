@@ -283,7 +283,7 @@ $('tabs').addEventListener('click', (event) => {
   for (const item of document.querySelectorAll('#tabs button')) item.classList.toggle('on', item === button);
   for (const section of document.querySelectorAll('section')) section.classList.toggle('on', section.id === 'tab-' + button.dataset.tab);
 });
-const FEATURE_LABELS = { auto:'自主发言', welcome:'入群欢迎', joinNotice:'入群申请通知', joinRequest:'入群申请处理', joinVerify:'入群人机验证', commands:'群管理命令', moderation:'违禁词', linkFilter:'自动撤回链接', abuseFilter:'自动撤回脏话', contentFilter:'自动撤回违规内容', info:'获取信息' };
+const FEATURE_LABELS = { auto:'自主发言', welcome:'入群欢迎', joinNotice:'入群申请通知', joinRequest:'入群申请处理', joinVerify:'入群人机验证', commands:'群管理命令', moderation:'违禁词', linkFilter:'自动撤回链接', abuseFilter:'自动撤回脏话', contentFilter:'自动撤回违规内容', recall:'撤回复述', info:'获取信息' };
 const CHAT_FEATURES = ['chat', 'auto'];
 // 分群网页公告：mode=once 的公告点过「知道了」后本设备不再显示
 function renderAnnouncements() {
@@ -390,7 +390,7 @@ function fmtJoinTime(value) {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
     commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
-    abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', info: '获取信息',
+    abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', info: '获取信息',
   };
   const describeRequest = (item) => {
     if (item.kind === 'features') {
