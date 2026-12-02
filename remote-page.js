@@ -438,7 +438,13 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
   async function request(path, options) {
     var res = await fetch(path, options || { headers: headers(), cache: 'no-store' })
-    if (res.status === 401) { showLogin('token 不正确或已失效'); throw new Error('unauthorized') }
+    if (res.status === 401) {
+      // token 失效：清掉本机旧 token 回到登录卡片，别把英文 unauthorized 抛给用户
+      localStorage.removeItem('qqf_remote_token')
+      token = ''
+      showLogin('token 不正确或已失效，请重新输入')
+      throw new Error('token 不正确或已失效，请重新输入')
+    }
     var data = await res.json()
     if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status))
     return data
