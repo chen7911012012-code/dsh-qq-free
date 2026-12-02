@@ -466,6 +466,12 @@ export async function apply(ctx, config) {
     ? state.members.filter((item) => item && typeof item.openid === 'string' && typeof item.groupOpenid === 'string').slice(-5000)
     : []
   state.strikes = state.strikes !== null && typeof state.strikes === 'object' ? state.strikes : {}
+  state.checkins = state.checkins !== null && typeof state.checkins === 'object' ? state.checkins : {}
+  const checkinKeys = Object.keys(state.checkins)
+  if (checkinKeys.length > 5000) {
+    for (const staleKey of checkinKeys.slice(0, checkinKeys.length - 5000)) delete state.checkins[staleKey]
+  }
+  state.fortunes = state.fortunes !== null && typeof state.fortunes === 'object' ? state.fortunes : {}
   state.boards = Array.isArray(state.boards)
     ? state.boards.filter((item) => item && typeof item.id === 'string' && Array.isArray(item.targetIds)).slice(-50)
     : []
@@ -2734,6 +2740,83 @@ export async function apply(ctx, config) {
 
   function dayKey(date = new Date()) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  }
+
+  // ── 签到：每天一次，随机 +1~5 积分，记录保存在本地 state.checkins ──────────────
+  const CHECKIN_BLESSINGS = [
+    '今天也要元气满满，出门遇好运。',
+    '事事顺心，好事一件接一件。',
+    '今天适合摸鱼，也适合被好运砸中。',
+    '愿你今天的心情像天气一样晴。',
+    '今天运气爆棚，记得抓住机会。',
+    '平平安安，顺顺利利。',
+    '今天会遇到一个让你开心的小惊喜。',
+    '好事正在路上，别急。',
+    '今天适合把想做的事往前推一步。',
+    '祝你今天少加班、多摸鱼。',
+    '今天宜喝奶茶，忌不高兴。',
+    '财神今天可能路过你身边。',
+    '愿你今天遇到的都是温柔的人。',
+    '今天适合睡个好觉，做点开心的事。',
+    '今日份好运已到账，请注意查收。',
+    '今天的小目标是：比昨天开心一点。',
+    '愿你今天心想事成，事事如意。',
+    '今天适合被夸，也适合夸别人。',
+    '一切都会慢慢变好，今天也是。',
+    '今天运气不错，适合勇敢一点。',
+  ]
+
+  /** 今日祝语：按日期固定抽一条，同一天群里大家看到的是同一句。 */
+  function checkinBlessing(dateKeyValue) {
+    let hash = 0
+    for (const ch of String(dateKeyValue)) hash = (hash * 31 + ch.charCodeAt(0)) % 100003
+    return CHECKIN_BLESSINGS[hash % CHECKIN_BLESSINGS.length]
+  }
+
+  function checkinSummary(record) {
+    return `累计 ${Number(record.points) || 0} 积分 · 已签到 ${Number(record.days) || 0} 次`
+  }
+
+  /** 「签到」/「@机器人 签到」：每天一次，随机 +1~5 积分；被全部屏蔽的群不响应。 */
+  async function handleCheckIn(data) {
+    const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
+    const memberOpenid = String(data.author?.member_openid ?? '')
+    if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
+    const text = String(data.content ?? '')
+      .replace(/<qqbot-at[^>]*>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, '')
+      .trim()
+    if (!/^签到[!！。.，,~～]*$/.test(text)) return null
+    if (isGroupAllBlocked(groupOpenid)) return null
+    const dateKeyValue = dayKey()
+    const key = `${groupOpenid}:${memberOpenid}`
+    const record = state.checkins[key] ?? { points: 0, days: 0, lastDate: '', name: '' }
+    const name = String(data.author?.member_nickname ?? data.author?.username ?? '').trim()
+      || memberDisplayName('', memberOpenid)
+    if (record.lastDate === dateKeyValue) {
+      return `今天已经签到过了，明天再来～（${checkinSummary(record)}）\n今日祝语：${checkinBlessing(dateKeyValue)}`
+    }
+    const gain = randomInt(1, 6)
+    record.points = (Number(record.points) || 0) + gain
+    record.days = (Number(record.days) || 0) + 1
+    record.lastDate = dateKeyValue
+    record.name = name.slice(0, 80)
+    record.lastAt = new Date().toISOString()
+    record.groupOpenid = groupOpenid
+    record.memberOpenid = memberOpenid
+    state.checkins[key] = record
+    persistState()
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: groupOpenid,
+      name: '签到',
+      text: `${name} 签到 +${gain} 积分（累计 ${record.points} 积分，第 ${record.days} 次）`,
+      ok: true,
+      kind: 'checkin',
+    })
+    return `✅ 签到成功，今日 +${gain} 积分\n${checkinSummary(record)}\n今日祝语：${checkinBlessing(dateKeyValue)}`
   }
 
   async function fetchFortuneImage(groupOpenid, memberOpenid, date) {
