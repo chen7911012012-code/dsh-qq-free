@@ -371,7 +371,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
           flash('ok', result?.viaNapcat
-            ? `已同步全部 ${Number(result?.groupsSynced) || 0} 个群：NapCat 共 ${Number(result?.totalNapcatMembers) || 0} 人，本群 ${Number(result?.napcatMembers) || 0} 人，本次补全 ${Number(result?.synced) || 0} 项；QQ等级正在后台补全，稍后刷新名单可见。${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}`
+            ? `已同步全部 ${Number(result?.groupsSynced) || 0} 个群：NapCat 共 ${Number(result?.totalNapcatMembers) || 0} 人，本群 ${Number(result?.napcatMembers) || 0} 人，本次补全 ${Number(result?.synced) || 0} 项（不再后台补全 QQ 等级，成员发言时会自动补）。${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}`
             : `已同步群成员：${Number(result?.synced) || 0} 人。`)
           mentionLoadedGroup.current = ''
           setMentionMembers([])
@@ -1115,7 +1115,7 @@ window.__ModuleLoader__.load({
         setNapcatRosterBusy(true)
         try {
           await request('/qq-free/napcat-recover', {})
-          flash('ok', '已重新检查 NapCat：成员昵称/QQ号/等级已重新同步，QQ等级后台补全中。')
+          flash('ok', '已重新检查 NapCat：成员昵称/QQ号已重新同步（不再后台补全 QQ 等级，成员发言时会自动补）。')
           await reload()
         } catch (error) {
           flash('error', error instanceof Error ? error.message : String(error))
