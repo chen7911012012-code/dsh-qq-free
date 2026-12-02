@@ -1075,8 +1075,10 @@ export async function apply(ctx, config) {
       addedAt: new Date().toISOString(),
     }
     state.targets.push(target)
-    // 新群默认全部关闭（包括之后新进的群）；要开功能在面板里勾选。
-    if (defaultBlock !== false && !state.groupBlocks.some((item) => item.groupOpenid === openid)) {
+    // 新群默认策略：defaultBlockNewGroups 打开时新群默认关闭全部功能（获取信息恒开）
+    const blockNewGroup = defaultBlock === true
+      || (defaultBlock !== false && liveConfig.defaultBlockNewGroups === true)
+    if (blockNewGroup && !state.groupBlocks.some((item) => item.groupOpenid === openid)) {
       state.groupBlocks.push({
         groupOpenid: openid,
         all: true,
@@ -1086,7 +1088,7 @@ export async function apply(ctx, config) {
       })
     }
     persistState()
-    logger.info(`qq-free: 自动发现新群 ${openid}${defaultBlock !== false ? '，默认屏蔽全部功能' : ''}`)
+    logger.info(`qq-free: 自动发现新群 ${openid}${blockNewGroup ? '，默认屏蔽全部功能' : ''}`)
     if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: target.id })
     if (!target.nameResolved) safeBackground(fillGroupName(openid, target), '补全群名')
   }
@@ -3954,11 +3956,8 @@ export async function apply(ctx, config) {
       saveConfigPatch({ fortuneGroups: fortuneGroups.filter((item) => item !== groupOpenid) })
     }
 
-    // 入群欢迎：功能开关 ↔ 该群的欢迎开关（保留已配置的文案）
-    const welcome = getGroupWelcome(groupOpenid)
-    if (has('welcome') !== welcome.enabled) {
-      saveGroupWelcome({ groupOpenid, enabled: has('welcome'), text: welcome.text })
-    }
+    // 入群欢迎：功能开关只控制是否允许发送；文案和开关在「入群欢迎」板块里单独配置，
+    // 这里不动它，避免把没填文案的群误开启。
 
     // 入群申请处理被关掉时清掉待处理申请
     if (!has('joinRequest')) {
@@ -3991,7 +3990,15 @@ export async function apply(ctx, config) {
     for (const openid of groupOpenids) {
       const before = previous.welcome.has(openid) && previous.welcomeEnabled === true
       const after = welcomeGroups.has(openid) && liveConfig.welcomeEnabled === true
-      if (before !== after) setGroupBlockFeatureEnabled(openid, 'welcome', after)
+      if (before !== after) {
+        // 全局欢迎设置改了：这里只同步「功能开关」，不覆盖各群单独配置的文案
+        const block = getGroupBlock(openid)
+        const blocked = new Set(block !== null && block.all === true ? GROUP_FEATURES
+          : (block !== null && Array.isArray(block.features) ? block.features : []))
+        if (after) blocked.delete('welcome')
+        else blocked.add('welcome')
+        handleGroupBlocks({ action: 'save', groupOpenid: openid, all: false, features: GROUP_FEATURES.filter((item) => blocked.has(item)) })
+      }
     }
   }
 
