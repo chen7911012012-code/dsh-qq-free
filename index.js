@@ -4615,6 +4615,19 @@ export async function apply(ctx, config) {
       .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
   }
 
+  /**
+   * 更宽松的昵称归一化：额外去掉 emoji / 变体选择符 / 组合符号。
+   * 官方群名片和 QQ 昵称经常差一个 emoji 或装饰字符，用这个兜底匹配。
+   */
+  function normalizeNameLoose(value) {
+    return String(value ?? '')
+      .toLowerCase()
+      // eslint-disable-next-line no-misleading-character-class
+      .replace(/[\u{1f000}-\u{1faff}\u{2600}-\u{27bf}\u{2b00}-\u{2bff}\u{fe0f}\u{200d}\u{20e3}\u{1f3fb}-\u{1f3ff}]/gu, '')
+      .replace(/[\s\u200b-\u200f\u2060-\u206f\ufe0f\ufffd]/g, '')
+      .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
+  }
+
   /** 官方入群事件时间 / ISO 时间 → Unix 秒（NapCat join_time 也是秒）。 */
   function joinTimeSeconds(value) {
     const text = String(value ?? '').trim()
