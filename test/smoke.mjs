@@ -38,6 +38,8 @@ let membersDenied = false
 let groupMuted = false
 /** 模拟平台拒绝「一条消息里同时有文字和图片」的图文混排 */
 let richRejected = false
+/** 模拟官方撤回接口失败，验证 NapCat 兜底 */
+let deleteFails = false
 
 class MockWebSocket {
   static instances = []
