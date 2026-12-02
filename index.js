@@ -3332,23 +3332,6 @@ export async function apply(ctx, config) {
       .replace(/[\uFE0F\u20E3]/g, '')
     const contentFilterOn = isGroupFeatureBlocked(groupOpenid, 'contentFilter') === false
 
-    // 结构化卡片：官方接口用 message_type=3 / ark_data 表示，也可能以 <json>/<xml>/<ark> 标记出现在 content 里。
-    // 「一切 xml/json 卡片都禁止」——红包、秀图、小程序分享、自定义卡片都算。
-    if (contentFilterOn) {
-      const cardLike = Number(messageType) === 3 || hasArk === true
-        || /<json|<xml|<ark\b|<card\b/i.test(rawContent)
-        || attachmentTypes.some((type) => /ark|json|xml|card|redpacket|red_packet|gift|show/i.test(type))
-      if (cardLike) {
-        remember('hit', { reason: 'card', word: '卡片消息' })
-        return enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason: 'card', hitText: '卡片消息' })
-      }
-      // 抖动 / 戳一戳：官方接口通常不把这类交互当消息推过来，但事件里带了标记就按违规处理
-      if (/<shake|<poke|戳一戳|窗口抖动/i.test(rawContent)) {
-        remember('hit', { reason: 'shake', word: '抖动/戳一戳' })
-        return enforceModeration({ groupOpenid, messageId, memberOpenid, memberName, reason: 'shake', hitText: '抖动/戳一戳' })
-      }
-    }
-
     let plain = stripMarkup(rawContent)
     let textOnly = cleanText(plain)
     // 只有「确实是合并转发/聊天记录」的消息才去 NapCat 展开内容：普通表情/图片不探，
@@ -3374,9 +3357,6 @@ export async function apply(ctx, config) {
       return null
     }
     const text = compact(plain)
-
-    // 复读机：同一句连续出现 ≥3 次（2 分钟内）
-    const repeatCount = contentFilterOn ? trackRepeat(groupOpenid, text) : 0
 
     // 1) 违禁词：管理员自己配的词，受「违禁词」开关和群名单控制
     const wordsEnabled = liveConfig.moderationEnabled === true
@@ -3404,18 +3384,10 @@ export async function apply(ctx, config) {
       if (hit) abuseHit = hit.raw
     }
 
-    // 4) 自动撤回违规内容：色情 / 引流 / 广告 / 外挂 / 社工 / 宣群 / 链接 / 复读（每个群独立开关）
+    // 4) 自动撤回违规内容：色情 / 引流 / 广告 / 外挂 / 社工（每个群独立开关）
     let contentHit = null
     if (contentFilterOn) {
       contentHit = findContentViolation(text, compact)
-      // 内容检测也管一切链接：不明链接、垃圾链接、广告链接，以任何形式
-      if (contentHit === null) {
-        const linkMatch = LINK_PATTERN.exec(plain)
-        if (linkMatch !== null) contentHit = { reason: 'link', word: String(linkMatch[0]).trim().slice(0, 120) }
-      }
-      if (contentHit === null && repeatCount >= 3) {
-        contentHit = { reason: 'repeat', word: text.slice(0, 40) || '复读' }
-      }
       // 词库没命中时再用模型判断一次：广告/引流/色情很难靠词穷举
       if (contentHit === null && looksSuspicious(plain)) {
         contentHit = await classifyContentWithAi(plain)
