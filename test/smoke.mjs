@@ -167,6 +167,9 @@ globalThis.fetch = async (url, init = {}) => {
         members: [],
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
+    if (method === 'DELETE' && /\/messages\//.test(target) && deleteFails) {
+      return new Response(JSON.stringify({ code: 500, message: '模拟撤回失败' }), { status: 500, headers: { 'content-type': 'application/json' } })
+    }
     if (method === 'POST' && /\/messages$/.test(target) && richRejected
       && body && body.msg_type === 2 && String(body.markdown?.content ?? '').includes('![头像')) {
       return new Response(JSON.stringify({ code: 40034124, message: 'markdown消息参数错误' }), { status: 400, headers: { 'content-type': 'application/json' } })
@@ -951,9 +954,11 @@ if (ws) {
   await contentCase('EV-AD1', '代刷 日赚三百', 'CONTENTUSER3', '广告')
   await contentCase('EV-PHONE1', '有事联系 13812345678', 'CONTENTUSER4', '引流信息')
 
-  // 外挂 / 社工 也算违规内容（宣群、卡片、抖动、复读、链接等规则用户要求去掉）
+  // 外挂 / 社工 也算违规内容（宣群、卡片、抖动、复读等规则用户要求去掉）
   await contentCase('EV-CHEAT1', '出个外挂 锁头透视', 'CONTENTUSER6', '外挂/作弊内容')
   await contentCase('EV-DOX1', '开盒查档 四件套', 'CONTENTUSER7', '社工/开盒内容')
+  // 违规链接：短链/灰产后缀算，普通链接不算（普通链接归 linkFilter）
+  await contentCase('EV-RISKY1', '点这个 https://t.cn/abc123 有惊喜', 'CONTENTUSER10', '违规链接')
 
   // 只开「违规内容」时不再把链接当违规（链接归「自动撤回链接」开关管）
   const beforeContentLink = sent.length
@@ -1393,9 +1398,11 @@ if (napcatSocket) {
     }],
   }
   napcatSocket.onopen?.()
+  const napcatFrames = []
   const napcatPump = setInterval(() => {
     while (napcatSocket.sent.length > 0) {
       const frame = napcatSocket.sent.shift()
+      napcatFrames.push(frame)
       const value = napcatReplies[frame.action]
       const data = typeof value === 'function' ? value(frame.params ?? {}) : value
       napcatSocket.emit({ status: 'ok', retcode: 0, echo: frame.echo, data: data ?? null })
@@ -1478,6 +1485,19 @@ if (napcatSocket) {
   await sleep(500)
   check('普通表情消息不会被上一条转发记录连坐', !sent.slice(beforeSticker).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-STICKER1')))
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+
+  // 官方撤回接口失败时，用 NapCat 兜底撤回
+  await call('/qq-free/config', 'POST', { bannedWords: ['坏词'], moderationGroups: [GROUP], moderationEnabled: true })
+  deleteFails = true
+  const beforeNapcatRecall = sent.length
+  ws.emit({
+    op: 0, s: 96, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-NAPCAT-RECALL', content: '坏词测试', timestamp: new Date().toISOString(), group_openid: GROUP, mentions: [], author: { member_openid: 'TARGET123456', member_nickname: '目标', member_role: 'member' } },
+  })
+  await sleep(900)
+  deleteFails = false
+  check('官方撤回失败时用 NapCat 兜底撤回', sent.slice(beforeNapcatRecall).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-NAPCAT-RECALL'))
+    && napcatFrames.some((frame) => frame.action === 'delete_msg'), JSON.stringify(napcatFrames.filter((frame) => frame.action === 'delete_msg')))
 
   // 沉默清理的等级用 NapCat 识别：NapCat 本群等级 Lv 3 > 阈值 1，不会被当成「低等级」误踢
   await call('/qq-free/config', 'POST', {
