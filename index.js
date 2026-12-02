@@ -3122,14 +3122,38 @@ export async function apply(ctx, config) {
   ]
   const PHONE_PATTERN = /(?<!\d)1[3-9]\d{9}(?!\d)/
 
+  // 外挂 / 破解 / 私服
+  const CHEAT_WORDS = [
+    '外挂', '开挂', '透视', '自瞄', '锁头', '辅助软件', '修改器', '破解版', '私服', '变态版',
+    '内购破解', '无限金币', '无限钻石', '封号解封', '解封服务', '刷钻', '刷点券', '一键秒杀',
+    '作弊器', '脚本外挂', '自动打怪', '飞天遁地',
+  ]
+  // 社工 / 人肉 / 查档
+  const DOX_WORDS = [
+    '社工', '人肉', '开盒', '查档', '查户籍', '户籍查询', '身份证号', '开房记录', '通话记录',
+    '定位找人', '四件套', '银行卡四件套', '实名信息', '扒皮', '查个人信息', '查开房', '人肉搜索',
+    '私家侦探', '手机定位', '基站定位', '户籍地址',
+  ]
+  // 宣群 / 推广群
+  const PROMO_WORDS = [
+    '宣群', '群推广', '推广群', '拉群', '新群', '进群福利', '群链接', '进群领福利', '本群引流',
+    '换群', '扩列', '互推', '群宣', '开群', '新建的群', '欢迎大家进群',
+  ]
+
   /** 违规类型 → 通知文案里的说法 */
   const MODERATION_LABELS = {
     word: '违禁词', link: '违规链接', abuse: '违规脏话',
     sex: '色情内容', drain: '引流信息', ad: '广告',
+    cheat: '外挂/作弊内容', dox: '社工/开盒内容', promo: '宣群信息',
+    card: '卡片消息', repeat: '复读刷屏',
   }
 
-  /** 色情 / 引流 / 广告检测，命中返回 { reason, word }。 */
-  function findContentViolation(text, compact) {    const groups = [['sex', SEX_WORDS], ['drain', DRAIN_WORDS], ['ad', AD_WORDS]]
+  /** 色情 / 引流 / 广告 / 外挂 / 社工 / 宣群检测，命中返回 { reason, word }。 */
+  function findContentViolation(text, compact) {
+    const groups = [
+      ['sex', SEX_WORDS], ['drain', DRAIN_WORDS], ['ad', AD_WORDS],
+      ['cheat', CHEAT_WORDS], ['dox', DOX_WORDS], ['promo', PROMO_WORDS],
+    ]
     for (const [reason, words] of groups) {
       const hit = words.find((word) => {
         const key = compact(word)
@@ -3141,6 +3165,27 @@ export async function apply(ctx, config) {
     if (phone !== null) return { reason: 'drain', word: phone[0] }
     return null
   }
+
+  // 复读机：同一句连续出现 ≥3 次（2 分钟内）就撤回
+  const repeatTracker = new Map()
+
+  /** 记录连续相同消息次数，返回当前连续次数。 */
+  function trackRepeat(groupOpenid, text) {
+    const value = String(text ?? '').trim()
+    if (value.length < 2) return 0
+    const now = Date.now()
+    const previous = repeatTracker.get(groupOpenid)
+    if (previous && previous.text === value && now - previous.at <= 120_000) {
+      previous.count += 1
+      previous.at = now
+      if (repeatTracker.size > 2000) repeatTracker.clear()
+      return previous.count
+    }
+    repeatTracker.set(groupOpenid, { text: value, count: 1, at: now })
+    if (repeatTracker.size > 2000) repeatTracker.clear()
+    return 1
+  }
+
 
   // 规则词库命中不了时，再让模型判断一次：广告/引流/色情这类没法靠词穷举
   const contentVerdictCache = new Map()
@@ -4030,6 +4075,7 @@ export async function apply(ctx, config) {
     onGroupFeatureBlocked: (groupOpenid, feature) => isGroupFeatureBlocked(groupOpenid, feature),
     onInfoCommand: (data) => handleMemberInfo(data),
     onFortune: (data) => handleFortune(data),
+    onCheckIn: (data) => handleCheckIn(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
     getGatewaySession: () => readGatewaySession(),
