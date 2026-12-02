@@ -1504,6 +1504,16 @@ window.__ModuleLoader__.load({
                   data.limits.dailyLimit === 0
                     ? '今日主动消息不限（平台配额仍然生效）'
                     : `今日剩余额度：${remaining} / ${data.limits.dailyLimit}`))),
+              data.startupCheck
+                ? h('p', { className: 'qqf-hint' },
+                  !data.startupCheck.genuine
+                    ? '⚠️ 正版验证未通过'
+                    : data.startupCheck.online && !data.startupCheck.upToDate
+                      ? `⚠️ 发现新版本 ${data.startupCheck.latest}（当前 ${data.startupCheck.local}），建议更新后重启插件`
+                      : data.startupCheck.online
+                        ? `启动验证通过：当前 ${data.startupCheck.local}，线上最新 ${data.startupCheck.latest}`
+                        : `启动验证：当前 ${data.startupCheck.local}（未能联网核对最新版本${data.startupCheck.error ? `：${data.startupCheck.error}` : ''}）`)
+                : null,
 
             h(Card, {
               title: '发一条（自由发言）',
