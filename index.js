@@ -4693,8 +4693,7 @@ export async function apply(ctx, config) {
       const result = await syncMemberNamesFromNapCat()
       const mapped = (result.mapped || []).find((item) => item.groupOpenid === groupOpenid)
       napcatRosterCache.delete(groupOpenid)
-      // 同步的同时在后台补全所有群的 QQ 资料卡等级
-      safeBackground(syncAllQqLevels(), '补全 QQ 等级')
+      // 手动同步只更新名单里的昵称/QQ号/等级，不再并发补全所有群的 QQ 资料卡等级
       return {
         synced: mapped ? (mapped.updated || 0) + (mapped.enriched || 0) : 0,
         updated: mapped?.updated ?? 0,
@@ -4751,6 +4750,7 @@ export async function apply(ctx, config) {
   }
 
   /** 成员发言时自动把 openid 绑到 NapCat 的 QQ 号/等级（只在内存里补，不发消息）。 */
+  const memberLevelAttempts = new Map()
   async function bindMemberFromMessage(data) {
     if (napcatClient.status().connected !== true) return
     if (String(data.content ?? '').trim().length === 0) return
@@ -4759,6 +4759,15 @@ export async function apply(ctx, config) {
     const qq = await napcatQqFromMessage(data.groupOpenid, data.content, data.timestamp).catch(() => '')
     if (!/^\d{5,}$/.test(qq)) return
     record.qq = qq
+    // 同一个人 5 分钟内只补一次等级（避免每条消息都去问 NapCat）
+    const attemptKey = `${data.groupOpenid}:${data.memberOpenid}`
+    const now = Date.now()
+    if (now - (Number(memberLevelAttempts.get(attemptKey)) || 0) < 5 * 60_000) {
+      persistState()
+      return
+    }
+    memberLevelAttempts.set(attemptKey, now)
+    if (memberLevelAttempts.size > 3000) memberLevelAttempts.clear()
     try {
       const groups = await napcatGroups()
       const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === data.groupOpenid)
