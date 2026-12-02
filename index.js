@@ -4818,6 +4818,30 @@ export async function apply(ctx, config) {
         if (member) applyMeta(record, member)
       }
       mapped[mapped.length - 1].updated = updated - groupStartUpdated
+      // 列表接口的 qq_level 经常是 0：对已经匹配到 QQ 号的记录，单独取成员详情补真实 QQ 等级 / 本群等级
+      let detailFetches = 0
+      for (const record of localRecords) {
+        const qq = String(record.qq ?? '').trim()
+        if (!/^\d{5,}$/.test(qq)) continue
+        if (Number(record.qqLevel) > 0 && Number.isFinite(Number(record.level))) continue
+        if (detailFetches >= 400) break
+        detailFetches += 1
+        try {
+          const info = await napcatClient.getMemberInfo(groupId, qq)
+          const qqLevelValue = Number(info?.qq_level)
+          if (Number.isFinite(qqLevelValue) && qqLevelValue > 0 && record.qqLevel !== qqLevelValue) {
+            record.qqLevel = qqLevelValue
+            enriched += 1
+          }
+          const levelValue = Number(info?.level)
+          if (Number.isFinite(levelValue) && record.level !== levelValue) {
+            record.level = levelValue
+            enriched += 1
+          }
+        } catch {
+          // 单条失败不影响整体同步
+        }
+      }
       mapped[mapped.length - 1].enriched = enriched - groupStartEnriched
       persistState()
     }
