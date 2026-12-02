@@ -1071,7 +1071,8 @@ export async function apply(ctx, config) {
       addedAt: new Date().toISOString(),
     }
     state.targets.push(target)
-    if (defaultBlock === true && !state.groupBlocks.some((item) => item.groupOpenid === openid)) {
+    // 新群默认全部关闭（包括之后新进的群）；要开功能在面板里勾选。
+    if (defaultBlock !== false && !state.groupBlocks.some((item) => item.groupOpenid === openid)) {
       state.groupBlocks.push({
         groupOpenid: openid,
         all: true,
@@ -1081,7 +1082,7 @@ export async function apply(ctx, config) {
       })
     }
     persistState()
-    logger.info(`qq-free: 自动发现新群 ${openid}${defaultBlock === true ? '，默认屏蔽全部功能' : ''}`)
+    logger.info(`qq-free: 自动发现新群 ${openid}${defaultBlock !== false ? '，默认屏蔽全部功能' : ''}`)
     if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: target.id })
     if (!target.nameResolved) safeBackground(fillGroupName(openid, target), '补全群名')
   }
@@ -3895,6 +3896,70 @@ export async function apply(ctx, config) {
     }
   }
 
+  /** 某个群当前「已开启」的功能列表（groupBlocks 里存的是被屏蔽的功能）。 */
+  function enabledFeaturesOfGroup(groupOpenid) {
+    const block = getGroupBlock(groupOpenid)
+    if (block !== null && block.all === true) return []
+    const blocked = new Set(block !== null && Array.isArray(block.features) ? block.features : [])
+    return GROUP_FEATURES.filter((feature) => !blocked.has(feature))
+  }
+
+  /** 只改某个功能的开关（走统一的保存入口，保证各种联动一起生效）。 */
+  function setGroupBlockFeatureEnabled(groupOpenid, feature, enabled) {
+    if (!GROUP_FEATURES.includes(feature)) return
+    const block = getGroupBlock(groupOpenid)
+    const all = block !== null && block.all === true
+    const blocked = new Set(all ? GROUP_FEATURES : (block !== null && Array.isArray(block.features) ? block.features : []))
+    if (enabled === true) blocked.delete(feature)
+    else blocked.add(feature)
+    const features = GROUP_FEATURES.filter((item) => blocked.has(item))
+    handleGroupBlocks({ action: 'save', groupOpenid, all: false, features })
+  }
+
+  /**
+   * 群功能开关和下面单独的功能板块（入群人机验证 / 今日运势 / 入群欢迎）是两份配置。
+   * 保存「群功能开关」时把它们同步一致，避免「开关里开了、下面单独板块没开，实际不生效」。
+   */
+  function syncFeatureSideConfig(groupOpenid, enabled) {
+    const list = Array.isArray(enabled) ? enabled : []
+    const has = (feature) => list.includes(feature)
+
+    // 入群人机验证：功能开关 ↔ 全局验证名单（真正生效只看 joinVerifyGroups）
+    const verifyGroups = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
+    const inVerify = verifyGroups.includes(groupOpenid)
+    if (has('joinVerify') && !inVerify) {
+      saveConfigPatch({ joinVerifyEnabled: true, joinVerifyGroups: [...verifyGroups, groupOpenid] })
+    } else if (!has('joinVerify') && inVerify) {
+      const next = verifyGroups.filter((item) => item !== groupOpenid)
+      saveConfigPatch({ joinVerifyEnabled: next.length > 0, joinVerifyGroups: next })
+    }
+    if (!has('joinVerify')) {
+      for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
+        clearVerification(entry)
+      }
+    }
+
+    // 今日运势：功能开关 ↔ fortuneGroups
+    const fortuneGroups = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
+    const inFortune = fortuneGroups.includes(groupOpenid)
+    if (has('fortune') && !inFortune) {
+      saveConfigPatch({ fortuneEnabled: true, fortuneGroups: [...fortuneGroups, groupOpenid] })
+    } else if (!has('fortune') && inFortune) {
+      saveConfigPatch({ fortuneGroups: fortuneGroups.filter((item) => item !== groupOpenid) })
+    }
+
+    // 入群欢迎：功能开关 ↔ 该群的欢迎开关（保留已配置的文案）
+    const welcome = getGroupWelcome(groupOpenid)
+    if (has('welcome') !== welcome.enabled) {
+      saveGroupWelcome({ groupOpenid, enabled: has('welcome'), text: welcome.text })
+    }
+
+    // 入群申请处理被关掉时清掉待处理申请
+    if (!has('joinRequest')) {
+      state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
+    }
+  }
+
   function handleGroupBlocks(body) {
     const action = String(body.action ?? 'list')
     if (action === 'save') {
@@ -3929,7 +3994,10 @@ export async function apply(ctx, config) {
         state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
       }
       persistState()
-      return { saved: true, groupOpenid, all, features, enabled: usingEnabled ? enabled : undefined }
+      // 把「入群人机验证 / 今日运势 / 入群欢迎」这些单独的板块同步成一致
+      const finalEnabled = all ? [] : GROUP_FEATURES.filter((item) => !features.includes(item))
+      syncFeatureSideConfig(groupOpenid, finalEnabled)
+      return { saved: true, groupOpenid, all, features, enabled: finalEnabled }
     }
     if (action === 'remove') {
       const groupOpenid = String(body.groupOpenid ?? '')
@@ -5887,7 +5955,9 @@ export async function apply(ctx, config) {
       return
     }
     if (request.kind === 'welcome') {
-      saveGroupWelcome({ groupOpenid, enabled: true, text: payload.text })
+      saveGroupWelcome({ groupOpenid, enabled: payload.enabled !== false, text: payload.text })
+      // 单独板块开关 ↔ 群功能开关里的「入群欢迎」，保持一致
+      setGroupBlockFeatureEnabled(groupOpenid, 'welcome', payload.enabled !== false)
       return
     }
     if (request.kind === 'joinAnswer') {
@@ -5934,6 +6004,8 @@ export async function apply(ctx, config) {
         ? [...new Set([...current, groupOpenid])]
         : current.filter((item) => item !== groupOpenid)
       saveConfigPatch({ joinVerifyEnabled: groups.length > 0, joinVerifyGroups: groups })
+      // 单独板块开关 ↔ 群功能开关里的「入群人机验证」，保持一致
+      setGroupBlockFeatureEnabled(groupOpenid, 'joinVerify', payload.enabled === true)
       return
     }
     if (request.kind === 'cleanup') {
