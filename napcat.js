@@ -176,7 +176,7 @@ export function createNapCatClient(deps = {}) {
   }
 
   async function call(action, params = {}, timeoutMs = 15_000) {
-    if (!READONLY_ACTIONS.has(action) && !RECALL_ACTIONS.has(action) && !SEND_ACTIONS.has(action)) throw new Error(`NapCat 客户端不允许调用 ${action}`)
+    if (!READONLY_ACTIONS.has(action) && !RECALL_ACTIONS.has(action)) throw new Error(`NapCat 客户端不允许调用 ${action}`)
     if (!socket || !connected) throw new Error('NapCat 未连接')
     const echo = `qqfree-${Date.now()}-${++seq}`
     return new Promise((resolve, reject) => {
