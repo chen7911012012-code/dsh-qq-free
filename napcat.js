@@ -272,9 +272,14 @@ export function createNapCatClient(deps = {}) {
       const data = await call('get_group_member_info', { group_id: Number(groupId) || groupId, user_id: Number(userId) || userId })
       return data && typeof data === 'object' ? data : null
     },
-    /** 群资料（含 groupCreateTime / memberNum）。 */
+    /** 群资料（含 groupCreateTime / memberNum；部分 OneBot 实现没有这个接口）。 */
     async getGroupDetailInfo(groupId) {
       const data = await call('get_group_detail_info', { group_id: Number(groupId) || groupId })
+      return data && typeof data === 'object' ? data : null
+    },
+    /** 群基础资料（含 group_create_time / group_name / member_count）。 */
+    async getGroupInfo(groupId) {
+      const data = await call('get_group_info', { group_id: Number(groupId) || groupId })
       return data && typeof data === 'object' ? data : null
     },
     /** QQ 资料卡（含 qqLevel）。 */
@@ -287,11 +292,6 @@ export function createNapCatClient(deps = {}) {
       const data = await call('get_group_system_msg')
       const list = data && Array.isArray(data.join_requests) ? data.join_requests : []
       return list
-    },
-    /** 发群消息（只用于欢迎兜底；消息段格式同 OneBot v11）。 */
-    async sendGroupMessage(groupId, message) {
-      const data = await call('send_group_msg', { group_id: Number(groupId) || groupId, message })
-      return data
     },
     /** 群消息历史（只读；用来找官方事件里看不到的那条消息，例如合并转发）。 */
     async listMessageHistory(groupId, count = 30) {
