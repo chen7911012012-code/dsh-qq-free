@@ -39,14 +39,16 @@ const READONLY_ACTIONS = new Set([
   'get_group_member_info',
   'get_stranger_info',
   'get_group_system_msg',
-  // 唯一允许的发消息操作：官方入群欢迎被平台拒绝（无主动消息权限）时，用 OneBot 兜底发欢迎
-const SEND_ACTIONS = new Set(['send_group_msg'])
-// 只读：拿群消息历史 / 单条消息 / 合并转发内容，用来补官方事件里看不到的文字
+  // 只读：拿群消息历史 / 单条消息 / 合并转发内容，用来补官方事件里看不到的文字
   // （官方事件拿不到转发聊天记录、图片里的字，NapCat 至少能把转发的文字展开）
   'get_group_msg_history',
   'get_msg',
   'get_forward_msg',
 ])
+
+// 唯一允许的发消息操作：官方入群欢迎被平台拒绝（无主动消息权限）时，用 OneBot 兜底发欢迎
+const SEND_ACTIONS = new Set(['send_group_msg'])
+
 
 // 唯一允许的写操作：官方撤回接口失败时，用 NapCat 兜底撤回违规消息
 const RECALL_ACTIONS = new Set(['delete_msg'])
