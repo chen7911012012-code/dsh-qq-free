@@ -1987,6 +1987,8 @@ export async function apply(ctx, config) {
     const qqLevel = Number(oneBot?.qqLevel) || 0
     const avatar = String(oneBot?.avatar ?? '').trim()
     const displayName = hintName || String(oneBot?.name ?? '').trim()
+    // 官方 openid 格式不合法时不 @，否则整条欢迎消息会被接口拒绝
+    const mentionOpenid = /^[A-Za-z0-9_-]{8,}$/.test(memberOpenid) ? memberOpenid : ''
     const lines = [text]
     if (displayName.length > 0) lines.push(`昵称：${displayName}`)
     lines.push(`QQ号：${qq.length > 0 ? qq : '未知'}`)
@@ -1997,13 +1999,13 @@ export async function apply(ctx, config) {
     try {
       if (avatar.length > 0) {
         // 头像 + 欢迎信息合成同一条消息
-        const mention = memberOpenid.length > 0 ? `<qqbot-at-user id="${memberOpenid}"/> ` : ''
+        const mention = mentionOpenid.length > 0 ? `<qqbot-at-user id="${mentionOpenid}"/> ` : ''
         await sendTextWithAvatar({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, mention + body, avatar, { kind: 'welcome', ignoreDailyLimit: true })
       } else {
         await sendText({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, body, {
           kind: 'welcome',
           ignoreDailyLimit: true,
-          mention: memberOpenid || undefined,
+          mention: mentionOpenid || undefined,
         })
       }
     } catch (error) {
