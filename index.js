@@ -1939,23 +1939,40 @@ export async function apply(ctx, config) {
       const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
       const groupId = target ? napcatGroupIdFor(target, groups) : ''
       if (groupId.length === 0) return empty
-      const members = await napcatClient.listMembers(groupId)
-      if (!Array.isArray(members) || members.length === 0) return empty
       const joinSeconds = joinTimeSeconds(joinTimestamp)
+      let qq = ''
+      let displayName = ''
+      // 4.1 优先：刚才那个 OneBot 入群通知（同一群、入群时间相差 3 分钟内，取最近的一条）
+      const recent = recentOneBotIncreases
+        .filter((item) => item.groupId === groupId && item.used !== true)
+        .map((item) => ({ item, delta: Math.abs(item.at - joinSeconds) }))
+        .filter((entry) => joinSeconds <= 0 || entry.delta <= 180)
+        .sort((a, b) => a.delta - b.delta)
+      if (recent.length > 0 && (recent.length === 1 || recent[0].delta < recent[1].delta)) {
+        recent[0].item.used = true
+        qq = recent[0].item.qq
+        logger.info(`qq-free: 入群欢迎匹配到 OneBot 入群通知 QQ ${qq}（误差 ${recent[0].delta} 秒）`)
+      }
+      // 4.2 兜底：拉一次群成员列表，按入群时间匹配
       let match = null
-      if (joinSeconds > 0) {
-        const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
-        if (found.length === 1) match = found[0]
+      if (qq.length === 0) {
+        const members = await napcatClient.listMembers(groupId)
+        if (!Array.isArray(members) || members.length === 0) return empty
+        if (joinSeconds > 0) {
+          const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
+          if (found.length === 1) match = found[0]
+        }
+        if (match === null && nameHint.length > 0) {
+          const key = normalizeNameLoose(nameHint)
+          const found = members.filter((member) => [normalizeNameLoose(member?.card), normalizeNameLoose(member?.nickname)]
+            .some((value) => value.length > 0 && value === key))
+          if (found.length === 1) match = found[0]
+        }
+        if (match === null) return empty
+        qq = String(match.user_id ?? '').trim()
+        displayName = String(match.card ?? '').trim() || String(match.nickname ?? '').trim()
       }
-      if (match === null && nameHint.length > 0) {
-        const key = normalizeNameLoose(nameHint)
-        const found = members.filter((member) => [normalizeNameLoose(member?.card), normalizeNameLoose(member?.nickname)]
-          .some((value) => value.length > 0 && value === key))
-        if (found.length === 1) match = found[0]
-      }
-      if (match === null) return empty
-      const qq = String(match.user_id ?? '').trim()
-      if (!/^d{5,}$/.test(qq)) return empty
+      if (!/^\d{5,}$/.test(qq)) return empty
       let qqLevel = 0
       let level = NaN
       try {
@@ -1964,10 +1981,12 @@ export async function apply(ctx, config) {
         if (Number.isFinite(qqLevelValue) && qqLevelValue > 0) qqLevel = qqLevelValue
         const levelValue = Number(info?.level)
         if (Number.isFinite(levelValue)) level = levelValue
+        if (displayName.length === 0) {
+          displayName = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
+        }
       } catch {
         // 详情失败就用列表里的字段
       }
-      const displayName = String(match.card ?? '').trim() || String(match.nickname ?? '').trim()
       return { qq, qqLevel, level, avatar: qqAvatarUrl(qq), name: displayName }
     } catch {
       return empty
@@ -2281,7 +2300,13 @@ export async function apply(ctx, config) {
   function formatJoinTime(value) {
     const text = String(value ?? '').trim()
     if (text.length === 0) return ''
-    const date = new Date(text)
+    let date
+    if (/^\d+$/.test(text)) {
+      const seconds = Number(text)
+      date = new Date(seconds > 1e12 ? seconds : seconds * 1000)
+    } else {
+      date = new Date(text)
+    }
     if (Number.isNaN(date.getTime())) return text
     const pad = (n) => String(n).padStart(2, '0')
     return `${date.getFullYear()}年-${pad(date.getMonth() + 1)}月-${pad(date.getDate())}日-${pad(date.getHours())}:${pad(date.getMinutes())}`
@@ -4921,8 +4946,23 @@ export async function apply(ctx, config) {
     return liveConfig.joinDetectSource === 'onebot' ? 'onebot' : 'official'
   }
 
+  // 最近的 OneBot 入群通知（即使来源是官方也记录，只用来补官方欢迎的 QQ号/昵称）
+  const recentOneBotIncreases = []
+  function rememberOneBotIncrease(event) {
+    const groupId = String(event?.group_id ?? '')
+    const qq = String(event?.user_id ?? '')
+    if (groupId.length === 0 || !/^\d{5,}$/.test(qq)) return
+    const at = Number(event?.time) > 0 ? Number(event.time) : Math.floor(Date.now() / 1000)
+    recentOneBotIncreases.push({ groupId, qq, at, used: false })
+    const cutoff = Math.floor(Date.now() / 1000) - 10 * 60
+    while (recentOneBotIncreases.length > 0 && (recentOneBotIncreases[0].at < cutoff || recentOneBotIncreases.length > 300)) {
+      recentOneBotIncreases.shift()
+    }
+  }
+
   /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
   async function handleOneBotMemberIncrease(event) {
+    rememberOneBotIncrease(event)
     if (joinDetectSource() !== 'onebot') return
     const groupId = String(event?.group_id ?? '')
     const userId = String(event?.user_id ?? '')
