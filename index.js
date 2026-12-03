@@ -5014,6 +5014,58 @@ export async function apply(ctx, config) {
     }
   }
 
+  // OneBot 连上后自动做一次自检（不批量同步成员）：把连接、群匹配、成员资料、功能开关是否一致写进运行日志。
+  async function runOneBotSelfCheck() {
+    try {
+      const st = napcatClient.status()
+      if (st.connected !== true) return
+      const groups = await napcatGroups().catch(() => [])
+      const targets = state.targets.filter((item) => item.scope === 'group')
+      const mapped = []
+      const unmapped = []
+      for (const target of targets) {
+        if (napcatGroupIdFor(target, groups).length > 0) mapped.push(target.name)
+        else unmapped.push(target.name)
+      }
+      const members = state.members
+      const withQq = members.filter((item) => /^\d{5,}$/.test(String(item.qq ?? '').trim())).length
+      const withQqLevel = members.filter((item) => Number(item.qqLevel) > 0).length
+      const featureState = (openid, feature) => {
+        const block = state.groupBlocks.find((item) => item.groupOpenid === openid)
+        return !(block && (block.all === true || (Array.isArray(block.features) && block.features.includes(feature))))
+      }
+      const welcomeGroups = targets.filter((target) => featureState(target.openid, 'welcome') && getGroupWelcome(target.openid).enabled)
+      const recallGroups = targets.filter((target) => featureState(target.openid, 'recall'))
+      const lines = [
+        `登录：${st.loginNickname || ''} ${st.loginUser || ''}`.trim(),
+        `群匹配：${mapped.length}/${targets.length}` + (unmapped.length > 0 ? `（未匹配：${unmapped.join('、')}）` : ''),
+        `成员记录：${members.length} 人（有 QQ号 ${withQq}，有 QQ等级 ${withQqLevel}）`,
+        `入群检测来源：${joinDetectSource() === 'onebot' ? 'OneBot' : '官方机器人'}`,
+        `入群欢迎可发：${welcomeGroups.length} 群；撤回复述开启：${recallGroups.length} 群；消息缓存：${napcatEventCache.messages.length} 条`,
+      ]
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'system',
+        name: 'OneBot 自检',
+        text: lines.join('；'),
+        ok: true,
+        kind: 'onebot-selfcheck',
+      })
+      if (unmapped.length > 0 || members.length === 0) {
+        logger.warn(`qq-free: OneBot 自检发现问题：未匹配群 ${unmapped.length} 个，成员记录 ${members.length} 人`)
+      }
+    } catch (error) {
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'system',
+        name: 'OneBot 自检',
+        text: `自检失败：${error instanceof Error ? error.message : String(error)}`,
+        ok: false,
+        kind: 'onebot-selfcheck',
+      })
+    }
+  }
+
   /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
   async function handleOneBotMemberIncrease(event) {
     rememberOneBotIncrease(event)
@@ -5159,7 +5211,8 @@ export async function apply(ctx, config) {
     onLogin: () => {
       napcatGroupsCache = { at: 0, groups: [] }
       napcatRosterCache.clear()
-      logger.info('qq-free: OneBot/NapCat 已连接（不自动同步；需要时手动点同步或按需查询）')
+      logger.info('qq-free: OneBot/NapCat 已连接（不自动同步；连接后自检一次）')
+      safeBackground(runOneBotSelfCheck(), 'OneBot 连接后自检')
     },
   })
 
