@@ -468,7 +468,12 @@ if (ws) {
   ws.emit({ op: 0, s: 6, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'NEW1' } })
   await sleep(150)
   const welcome = sent.slice(beforeWelcome).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
-  check('入群欢迎已发送', welcome?.body?.content === '欢迎 NEW1' && !('msg_id' in welcome.body))
+  const welcomeContent = String(welcome?.body?.content ?? welcome?.body?.markdown?.content ?? '')
+  check('入群欢迎已发送', welcomeContent.includes('欢迎 NEW1')
+    && welcomeContent.includes('QQ号：')
+    && welcomeContent.includes('QQ等级：')
+    && welcomeContent.includes('入群时间：')
+    && !('msg_id' in welcome.body))
 
   const beforeJoin = sent.length
   ws.emit({
