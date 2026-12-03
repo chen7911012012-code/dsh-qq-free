@@ -2331,7 +2331,16 @@ export async function apply(ctx, config) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
       state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
       // 新人入群立即进成员列表，不用等他说话
-      const joinName = String(data.username ?? data.member_nickname ?? '')
+      let joinName = String(data.username ?? data.member_nickname ?? '').trim()
+      // 官方入群事件偶尔不带昵称：补查一次成员详情，尽量把名字显示出来（没有权限就用空名，显示成「成员<尾号>」）
+      if (joinName.length === 0) {
+        try {
+          const detail = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`)
+          joinName = String(detail?.username ?? detail?.nickname ?? '').trim()
+        } catch {
+          // 没有成员详情权限，保持空名
+        }
+      }
       rememberMember({
         groupOpenid,
         memberOpenid,
@@ -4852,20 +4861,6 @@ export async function apply(ctx, config) {
     logger.info(`qq-free: OneBot 退群检测：${record.name || userId}`)
   }
 
-  // OneBot 连上后自动同步一次成员资料（重启后不用手动点；10 分钟内只做一次）
-  let lastAutoSyncAt = 0
-  async function autoSyncAfterConnect() {
-    if (napcatClient.status().connected !== true) return
-    if (Date.now() - lastAutoSyncAt < 10 * 60_000) return
-    lastAutoSyncAt = Date.now()
-    try {
-      const result = await syncMemberNamesFromNapCat()
-      logger.info(`qq-free: 连接后自动同步成员（昵称更新 ${result.updated || 0}，QQ号/等级补全 ${result.enriched || 0}）`)
-    } catch (error) {
-      logger.warn(`qq-free: 连接后自动同步成员失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
   function handleNapCatEvent(event) {
     try {
       if (event?.post_type === 'message' && event.message_type === 'group') {
@@ -4945,8 +4940,7 @@ export async function apply(ctx, config) {
     onLogin: () => {
       napcatGroupsCache = { at: 0, groups: [] }
       napcatRosterCache.clear()
-      logger.info('qq-free: OneBot/NapCat 已连接（连接后自动同步一次成员资料）')
-      safeBackground(autoSyncAfterConnect(), '连接后自动同步成员')
+      logger.info('qq-free: OneBot/NapCat 已连接（不自动同步；需要时手动点同步或按需查询）')
     },
   })
 
