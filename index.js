@@ -2052,6 +2052,7 @@ export async function apply(ctx, config) {
     const joinTimeText = formatJoinTime(joinTimestamp)
     if (joinTimeText.length > 0) lines.push(`入群时间：${joinTimeText}`)
     const body = lines.join('\n')
+    const infoLines = lines.slice(1)
     try {
       if (avatar.length > 0) {
         // 头像 + 欢迎信息合成同一条消息
@@ -2066,6 +2067,44 @@ export async function apply(ctx, config) {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      // 官方机器人没有「主动消息」权限时（40034105），用 OneBot 把同一条欢迎发出去
+      const permissionDenied = /无权限|主动消息|40034105/.test(message)
+      if (permissionDenied && napcatClient.status().connected === true) {
+        try {
+          const groups = await napcatGroups()
+          const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+          const groupId = target ? napcatGroupIdFor(target, groups) : ''
+          if (groupId.length > 0) {
+            const segments = []
+            if (avatar.length > 0) segments.push({ type: 'image', data: { file: avatar } })
+            if (qq.length > 0) segments.push({ type: 'at', data: { qq: Number(qq) } })
+            segments.push({ type: 'text', data: { text: mentionOpenid.length > 0 ? ' ' + body : body } })
+            try {
+              await napcatClient.sendGroupMessage(groupId, segments)
+            } catch (sendError) {
+              // 图片段被拒时退化成纯文字 + @
+              if (segments.some((segment) => segment.type === 'image')) {
+                const textOnly = segments.filter((segment) => segment.type !== 'image')
+                await napcatClient.sendGroupMessage(groupId, textOnly)
+              } else {
+                throw sendError
+              }
+            }
+            appendLog({
+              at: new Date().toISOString(),
+              scope: 'group',
+              openid: groupOpenid,
+              name: '入群欢迎',
+              text: `官方发送被拒（${message}），已用 OneBot 发送欢迎：${body}`,
+              ok: true,
+              kind: 'welcome',
+            })
+            return
+          }
+        } catch (fallbackError) {
+          logger.warn(`qq-free: OneBot 兜底发欢迎失败: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`)
+        }
+      }
       state.lastError = `欢迎消息发送失败：${message}`
       persistState()
       logger.warn(`qq-free: 欢迎消息发送失败: ${message}`)
