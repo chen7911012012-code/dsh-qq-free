@@ -2043,8 +2043,7 @@ export async function apply(ctx, config) {
     const qqLevel = Number(oneBot?.qqLevel) || 0
     const avatar = String(oneBot?.avatar ?? '').trim()
     const displayName = hintName || String(oneBot?.name ?? '').trim()
-    // 官方 openid 格式不合法时不 @，否则整条欢迎消息会被接口拒绝
-    const mentionOpenid = /^[A-Za-z0-9_-]{8,}$/.test(memberOpenid) ? memberOpenid : ''
+    // 按用户要求：入群欢迎不 @ 新成员（只发头像 + 资料文字）
     const lines = [text]
     if (displayName.length > 0) lines.push(`昵称：${displayName}`)
     lines.push(`QQ号：${qq.length > 0 ? qq : '未知'}`)
@@ -2052,17 +2051,14 @@ export async function apply(ctx, config) {
     const joinTimeText = formatJoinTime(joinTimestamp)
     if (joinTimeText.length > 0) lines.push(`入群时间：${joinTimeText}`)
     const body = lines.join('\n')
-    const infoLines = lines.slice(1)
     try {
       if (avatar.length > 0) {
         // 头像 + 欢迎信息合成同一条消息
-        const mention = mentionOpenid.length > 0 ? `<qqbot-at-user id="${mentionOpenid}"/> ` : ''
-        await sendTextWithAvatar({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, mention + body, avatar, { kind: 'welcome', ignoreDailyLimit: true })
+        await sendTextWithAvatar({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, body, avatar, { kind: 'welcome', ignoreDailyLimit: true })
       } else {
         await sendText({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, body, {
           kind: 'welcome',
           ignoreDailyLimit: true,
-          mention: mentionOpenid || undefined,
         })
       }
     } catch (error) {
@@ -2077,12 +2073,11 @@ export async function apply(ctx, config) {
           if (groupId.length > 0) {
             const segments = []
             if (avatar.length > 0) segments.push({ type: 'image', data: { file: avatar } })
-            if (qq.length > 0) segments.push({ type: 'at', data: { qq: Number(qq) } })
-            segments.push({ type: 'text', data: { text: mentionOpenid.length > 0 ? ' ' + body : body } })
+            segments.push({ type: 'text', data: { text: body } })
             try {
               await napcatClient.sendGroupMessage(groupId, segments)
             } catch (sendError) {
-              // 图片段被拒时退化成纯文字 + @
+              // 图片段被拒时退化成纯文字
               if (segments.some((segment) => segment.type === 'image')) {
                 const textOnly = segments.filter((segment) => segment.type !== 'image')
                 await napcatClient.sendGroupMessage(groupId, textOnly)
