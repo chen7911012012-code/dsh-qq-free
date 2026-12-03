@@ -645,6 +645,21 @@ export async function apply(ctx, config) {
   for (const [key, value] of Object.entries(state.groupWelcomes)) {
     if (!value || typeof value !== 'object' || typeof key !== 'string' || key.length === 0) delete state.groupWelcomes[key]
   }
+  // 「入群欢迎」功能开关打开、但该群单独的欢迎设置是关闭的（历史遗留）：删掉单独设置，让全局欢迎生效。
+  // 以前在功能开关里勾了「入群欢迎」却发不出欢迎，就是这些单独的关闭设置挡住的。
+  if (state.migrations.welcomeFeatureSyncFixed !== true) {
+    for (const target of state.targets) {
+      if (target.scope !== 'group') continue
+      const welcome = state.groupWelcomes[target.openid]
+      if (!welcome || welcome.enabled === true) continue
+      const block = state.groupBlocks.find((item) => item.groupOpenid === target.openid)
+      const blocked = block !== null && block !== undefined
+        && (block.all === true || (Array.isArray(block.features) && block.features.includes('welcome')))
+      if (!blocked) delete state.groupWelcomes[target.openid]
+    }
+    state.migrations.welcomeFeatureSyncFixed = true
+    persistState()
+  }
   // 分群网页提交的权限/开关改动申请，需要面板或主网页同意后才会生效
   state.groupChangeRequests = Array.isArray(state.groupChangeRequests)
     ? state.groupChangeRequests
@@ -1907,6 +1922,8 @@ export async function apply(ctx, config) {
       updatedAt: new Date().toISOString(),
     }
     persistState()
+    // 单群欢迎开关 ↔ 群功能开关里的「入群欢迎」，保持一致
+    try { setGroupBlockFeatureEnabled(openid, 'welcome', enabled === true) } catch { /* ignore */ }
     return getGroupWelcome(openid)
   }
 
@@ -4064,8 +4081,22 @@ export async function apply(ctx, config) {
       saveConfigPatch({ fortuneGroups: fortuneGroups.filter((item) => item !== groupOpenid) })
     }
 
-    // 入群欢迎：功能开关只控制是否允许发送；文案和开关在「入群欢迎」板块里单独配置，
-    // 这里不动它，避免把没填文案的群误开启。
+    // 入群欢迎：功能开关打开时，清掉该群遗留的“单独关闭”设置，并确保全局欢迎设置覆盖本群，
+    // 否则会出现「功能开关开了但发不出欢迎」的问题。
+    if (has('welcome')) {
+      const welcome = getGroupWelcome(groupOpenid)
+      if (welcome.enabled !== true) {
+        if (state.groupWelcomes[groupOpenid] !== undefined) {
+          delete state.groupWelcomes[groupOpenid]
+          persistState()
+        }
+        const configured = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
+        if (liveConfig.welcomeEnabled !== true) saveConfigPatch({ welcomeEnabled: true })
+        else if (configured.length > 0 && !configured.includes(groupOpenid)) {
+          saveConfigPatch({ welcomeGroups: [...configured, groupOpenid] })
+        }
+      }
+    }
 
     // 入群申请处理被关掉时清掉待处理申请
     if (!has('joinRequest')) {
