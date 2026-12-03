@@ -2076,23 +2076,24 @@ export async function apply(ctx, config) {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || '未知群'
       // 按用户要求：所有消息都由机器人（官方）发送，不再用 OneBot 账号代发
-      const hint = /无权限|主动消息|40034105/.test(message)
-        ? '（官方机器人没有该群的主动消息权限，需要在 QQ 开放平台给机器人开通/提高主动消息额度）'
-        : ''
+      const hint = /40034105|主动消息/.test(message)
+        ? '（平台限制：官方机器人没有该群的主动消息权限/额度，需要在 QQ 开放平台开通或等额度恢复）'
+        : (/40054002|被禁言/.test(message) ? '（机器人在该群被禁言，解除禁言后才能发欢迎）' : '')
       state.lastError = `欢迎消息发送失败：${message}`
       persistState()
       appendLog({
         at: new Date().toISOString(),
         scope: 'group',
         openid: groupOpenid,
-        name: '入群欢迎',
-        text: `欢迎消息发送失败：${message}${hint}`,
+        name: groupName,
+        text: `群 ${groupName} 的入群欢迎发送失败：${message}${hint}`,
         ok: false,
         error: message,
         kind: 'welcome',
       })
-      logger.warn(`qq-free: 欢迎消息发送失败: ${message}`)
+      logger.warn(`qq-free: 欢迎消息发送失败（群 ${groupName}）: ${message}`)
     }
   }
 
