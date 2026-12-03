@@ -46,10 +46,6 @@ const READONLY_ACTIONS = new Set([
   'get_forward_msg',
 ])
 
-// 唯一允许的发消息操作：官方入群欢迎被平台拒绝（无主动消息权限）时，用 OneBot 兜底发欢迎
-const SEND_ACTIONS = new Set(['send_group_msg'])
-
-
 // 唯一允许的写操作：官方撤回接口失败时，用 NapCat 兜底撤回违规消息
 const RECALL_ACTIONS = new Set(['delete_msg'])
 
