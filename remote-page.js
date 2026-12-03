@@ -305,7 +305,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
       <div class="card">
         <strong style="font-size:14px">入群检测来源（仅主网页 / 面板可切换）</strong>
-        <div class="muted">新成员入群、退群事件从哪边识别：官方机器人事件，或 OneBot 事件。选了哪边就只用哪边，不会自动切换；分群网页不能改。</div>
+        <div class="muted">新成员入群、退群事件从哪边识别：官方机器人事件，或 OneBot 事件。官方机器人不需要管理员权限就能识别新成员入群，推荐用官方；选了哪边就只用哪边，不会自动切换。分群网页不能改。</div>
         <div class="row">
           <select id="joinDetectSource" class="grow">
             <option value="official">官方机器人事件</option>
