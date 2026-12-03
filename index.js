@@ -2063,45 +2063,22 @@ export async function apply(ctx, config) {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      // 官方机器人没有「主动消息」权限时（40034105），用 OneBot 把同一条欢迎发出去
-      const permissionDenied = /无权限|主动消息|40034105/.test(message)
-      if (permissionDenied && napcatClient.status().connected === true) {
-        try {
-          const groups = await napcatGroups()
-          const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-          const groupId = target ? napcatGroupIdFor(target, groups) : ''
-          if (groupId.length > 0) {
-            const segments = []
-            if (avatar.length > 0) segments.push({ type: 'image', data: { file: avatar } })
-            segments.push({ type: 'text', data: { text: body } })
-            try {
-              await napcatClient.sendGroupMessage(groupId, segments)
-            } catch (sendError) {
-              // 图片段被拒时退化成纯文字
-              if (segments.some((segment) => segment.type === 'image')) {
-                const textOnly = segments.filter((segment) => segment.type !== 'image')
-                await napcatClient.sendGroupMessage(groupId, textOnly)
-              } else {
-                throw sendError
-              }
-            }
-            appendLog({
-              at: new Date().toISOString(),
-              scope: 'group',
-              openid: groupOpenid,
-              name: '入群欢迎',
-              text: `官方发送被拒（${message}），已用 OneBot 发送欢迎：${body}`,
-              ok: true,
-              kind: 'welcome',
-            })
-            return
-          }
-        } catch (fallbackError) {
-          logger.warn(`qq-free: OneBot 兜底发欢迎失败: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`)
-        }
-      }
+      // 按用户要求：所有消息都由机器人（官方）发送，不再用 OneBot 账号代发
+      const hint = /无权限|主动消息|40034105/.test(message)
+        ? '（官方机器人没有该群的主动消息权限，需要在 QQ 开放平台给机器人开通/提高主动消息额度）'
+        : ''
       state.lastError = `欢迎消息发送失败：${message}`
       persistState()
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: groupOpenid,
+        name: '入群欢迎',
+        text: `欢迎消息发送失败：${message}${hint}`,
+        ok: false,
+        error: message,
+        kind: 'welcome',
+      })
       logger.warn(`qq-free: 欢迎消息发送失败: ${message}`)
     }
   }
@@ -2567,6 +2544,7 @@ export async function apply(ctx, config) {
       // 群信息接口可能需要内邀权限，退回 NapCat / 本地信息
     }
     let napcatDetail = null
+    let napcatInfo = null
     let napcatMembers = []
     try {
       if (napcatClient.status().connected === true) {
@@ -2580,6 +2558,11 @@ export async function apply(ctx, config) {
             // 群资料失败就退回群列表/本地信息
           }
           try {
+            napcatInfo = await napcatClient.getGroupInfo(groupId)
+          } catch {
+            // 部分 OneBot 实现没有 get_group_info
+          }
+          try {
             napcatMembers = await napcatClient.listMembers(groupId)
           } catch {
             // 成员列表失败时用资料里的 memberNum
@@ -2589,18 +2572,21 @@ export async function apply(ctx, config) {
     } catch {
       // NapCat 不可用时完全退回官方/本地
     }
-    const name = String(napcatDetail?.groupName ?? official?.group_name ?? official?.name ?? saved?.name ?? '').trim() || '未知'
-    const createRaw = Number(napcatDetail?.groupCreateTime)
+    const name = String(napcatInfo?.group_name ?? napcatDetail?.groupName ?? official?.group_name ?? official?.name ?? saved?.name ?? '').trim() || '未知'
+    // 建群时间：优先 OneBot 群资料（groupCreateTime / group_create_time），官方接口不开放时这就是唯一来源
+    const createRaw = Number(napcatDetail?.groupCreateTime ?? napcatInfo?.group_create_time ?? official?.group_create_time ?? 0)
     const createAt = createRaw > 0 ? formatJoinDate(new Date(createRaw * 1000)) : ''
     const memberCount = napcatMembers.length > 0
       ? napcatMembers.length
-      : (Number(napcatDetail?.memberNum) > 0
-        ? Number(napcatDetail.memberNum)
-        : (official?.member_count !== undefined ? Number(official.member_count) : null))
+      : (Number(napcatInfo?.member_count) > 0
+        ? Number(napcatInfo.member_count)
+        : (Number(napcatDetail?.memberNum) > 0
+          ? Number(napcatDetail.memberNum)
+          : (official?.member_count !== undefined ? Number(official.member_count) : null)))
     const lines = [
       '📋 群聊信息',
       `群名称：${name}`,
-      `建群时间：${createAt || '未知'}`,
+      `建群时间：${createAt || '未知（群资料接口没返回建群时间）'}`,
       `群成员：${memberCount !== null ? `${memberCount} 人` : '未知'}`,
       `群 openid：${groupOpenid}`,
     ]
