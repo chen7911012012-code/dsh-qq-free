@@ -2010,7 +2010,7 @@ export async function apply(ctx, config) {
     const hintName = String(data.username ?? data.member_nickname ?? '').trim()
     // 官方不开放的资料（QQ号 / QQ等级 / 头像）用 OneBot 补；OneBot 侧已经拿到 QQ号 时直接用
     const suppliedQq = String(data.qq ?? '').trim()
-    const oneBot = /^\\d{5,}$/.test(suppliedQq)
+    const oneBot = /^\d{5,}$/.test(suppliedQq)
       ? {
         qq: suppliedQq,
         qqLevel: Number(data.qqLevel) || 0,
