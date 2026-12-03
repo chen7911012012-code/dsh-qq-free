@@ -2551,11 +2551,13 @@ export async function apply(ctx, config) {
     let napcatDetail = null
     let napcatInfo = null
     let napcatMembers = []
+    let matchedGroupId = ''
     try {
       if (napcatClient.status().connected === true) {
         const groups = await napcatGroups()
         const groupTarget = { scope: 'group', openid: groupOpenid, name: saved?.name ?? '' }
-        const groupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
+        matchedGroupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
+        const groupId = matchedGroupId
         if (groupId.length > 0) {
           try {
             napcatDetail = await napcatClient.getGroupDetailInfo(groupId)
@@ -2591,6 +2593,7 @@ export async function apply(ctx, config) {
     const lines = [
       '📋 群聊信息',
       `群名称：${name}`,
+      `QQ 群号：${matchedGroupId.length > 0 ? matchedGroupId : '未匹配（同名群未确认）'}`,
       `建群时间：${createAt || '未知（群资料接口没返回建群时间）'}`,
       `群成员：${memberCount !== null ? `${memberCount} 人` : '未知'}`,
       `群 openid：${groupOpenid}`,
