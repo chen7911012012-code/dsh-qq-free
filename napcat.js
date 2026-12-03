@@ -39,7 +39,9 @@ const READONLY_ACTIONS = new Set([
   'get_group_member_info',
   'get_stranger_info',
   'get_group_system_msg',
-  // 只读：拿群消息历史 / 单条消息 / 合并转发内容，用来补官方事件里看不到的文字
+  // 唯一允许的发消息操作：官方入群欢迎被平台拒绝（无主动消息权限）时，用 OneBot 兜底发欢迎
+const SEND_ACTIONS = new Set(['send_group_msg'])
+// 只读：拿群消息历史 / 单条消息 / 合并转发内容，用来补官方事件里看不到的文字
   // （官方事件拿不到转发聊天记录、图片里的字，NapCat 至少能把转发的文字展开）
   'get_group_msg_history',
   'get_msg',
@@ -176,7 +178,7 @@ export function createNapCatClient(deps = {}) {
   }
 
   async function call(action, params = {}, timeoutMs = 15_000) {
-    if (!READONLY_ACTIONS.has(action) && !RECALL_ACTIONS.has(action)) throw new Error(`NapCat 客户端不允许调用 ${action}`)
+    if (!READONLY_ACTIONS.has(action) && !RECALL_ACTIONS.has(action) && !SEND_ACTIONS.has(action)) throw new Error(`NapCat 客户端不允许调用 ${action}`)
     if (!socket || !connected) throw new Error('NapCat 未连接')
     const echo = `qqfree-${Date.now()}-${++seq}`
     return new Promise((resolve, reject) => {
@@ -283,6 +285,11 @@ export function createNapCatClient(deps = {}) {
       const data = await call('get_group_system_msg')
       const list = data && Array.isArray(data.join_requests) ? data.join_requests : []
       return list
+    },
+    /** 发群消息（只用于欢迎兜底；消息段格式同 OneBot v11）。 */
+    async sendGroupMessage(groupId, message) {
+      const data = await call('send_group_msg', { group_id: Number(groupId) || groupId, message })
+      return data
     },
     /** 群消息历史（只读；用来找官方事件里看不到的那条消息，例如合并转发）。 */
     async listMessageHistory(groupId, count = 30) {
