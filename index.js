@@ -4996,6 +4996,10 @@ export async function apply(ctx, config) {
 
   // 最近的 OneBot 入群通知（即使来源是官方也记录，只用来补官方欢迎的 QQ号/昵称）
   const recentOneBotIncreases = []
+  // 官方入群事件时间（groupOpenid → ms）：官方没推事件时，用 OneBot 兜底触发欢迎
+  const recentOfficialMemberAdds = new Map()
+  // 每个群最近一次发欢迎的时间：两个来源都触发时只发一条
+  const lastWelcomeSentAt = new Map()
   function rememberOneBotIncrease(event) {
     const groupId = String(event?.group_id ?? '')
     const qq = String(event?.user_id ?? '')
@@ -5063,7 +5067,6 @@ export async function apply(ctx, config) {
   /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
   async function handleOneBotMemberIncrease(event) {
     rememberOneBotIncrease(event)
-    if (joinDetectSource() !== 'onebot') return
     const groupId = String(event?.group_id ?? '')
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
@@ -5071,6 +5074,12 @@ export async function apply(ctx, config) {
     if (selfId.length > 0 && userId === selfId) return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
+    // 手动来源切到 OneBot 时一定处理；来源是官方时，只有官方 12 秒内没推入群事件才兜底触发
+    if (joinDetectSource() !== 'onebot') {
+      const officialAt = Number(recentOfficialMemberAdds.get(target.openid) ?? 0)
+      if (Date.now() - officialAt < 12_000) return
+      logger.info(`qq-free: 官方入群事件没到，用 OneBot 兜底触发入群处理（${target.name}）`)
+    }
     let info = null
     try { info = await napcatClient.getMemberInfo(groupId, userId) } catch { info = null }
     const name = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
