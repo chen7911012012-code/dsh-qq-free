@@ -5112,6 +5112,7 @@ export async function apply(ctx, config) {
       await sendWelcome({
         group_openid: target.openid,
         member_openid: '',
+        fromOneBot: true,
         username: name || '',
         qq: userId,
         qqLevel: Number(info?.qq_level) || 0,
