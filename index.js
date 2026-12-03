@@ -205,6 +205,8 @@ const DEFAULT_CONFIG = {
   // NapCat / OneBot 只读同步：只用来读群成员昵称，不回复任何消息（电脑版 QQ 扫码登录 NapCat）
   napcatSyncEnabled: false,
   napcatWsUrl: 'ws://127.0.0.1:3001',
+  // 入群检测来源：official=官方机器人事件（默认），onebot=OneBot 事件；只能在主网页/面板里手动切换
+  joinDetectSource: 'official',
   // 新发现的群默认关闭全部功能（获取信息恒开）；老版本默认关闭该策略，保持原有行为
   defaultBlockNewGroups: false,
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
@@ -299,6 +301,8 @@ function pickConfig(input) {
       const url = String(value ?? '').trim()
       if (!/^wss?:\/\//i.test(url)) continue
       out[key] = url.slice(0, 200)
+    } else if (key === 'joinDetectSource') {
+      out[key] = value === 'onebot' ? 'onebot' : 'official'
     } else if (key === 'webPort') {
       const port = Number(value)
       if (!Number.isFinite(port)) continue
@@ -4507,8 +4511,8 @@ export async function apply(ctx, config) {
       return generateText({ system, prompt, maxTokens: 600 })
     },
     onReply: (entry) => recordChatReply(entry),
-    onMemberAdd: (data) => handleMemberAdd(data),
-    onMemberRemove: (data) => handleMemberRemove(data),
+    onMemberAdd: (data) => { if (joinDetectSource() === 'official') return handleMemberAdd(data) },
+    onMemberRemove: (data) => { if (joinDetectSource() === 'official') handleMemberRemove(data) },
     onJoinRequest: (data) => recordJoinRequest(data),
     onGroupCommand: (data) => handleGroupCommand(data),
     onMemberSeen: (data) => {
@@ -4785,6 +4789,83 @@ export async function apply(ctx, config) {
     }
   }
 
+
+  // ── 入群检测来源（手动切换，仅主网页/面板可改）────────────────────────────
+  function joinDetectSource() {
+    return liveConfig.joinDetectSource === 'onebot' ? 'onebot' : 'official'
+  }
+
+  /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
+  async function handleOneBotMemberIncrease(event) {
+    if (joinDetectSource() !== 'onebot') return
+    const groupId = String(event?.group_id ?? '')
+    const userId = String(event?.user_id ?? '')
+    if (groupId.length === 0 || userId.length === 0) return
+    const selfId = String(napcatClient.status().loginUser ?? '')
+    if (selfId.length > 0 && userId === selfId) return
+    const target = await targetForOneBotGroup(groupId)
+    if (target === null) return
+    let info = null
+    try { info = await napcatClient.getMemberInfo(groupId, userId) } catch { info = null }
+    const name = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
+    const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
+    const openid = record !== null ? String(record.openid ?? '') : ''
+    if (openid.length > 0) {
+      // 之前认识这个成员（QQ号已绑 openid）：交给官方同一条处理流程（入群验证 / 欢迎 / 成员记录）
+      await handleMemberAdd({
+        group_openid: target.openid,
+        member_openid: openid,
+        username: name || record.name || '',
+        member_role: 'member',
+        timestamp: new Date().toISOString(),
+      })
+      logger.info(`qq-free: OneBot 入群检测（已对上 openid）：${name || userId}`)
+      return
+    }
+    // 全新成员：官方 openid 未知，只能发欢迎文字，不能 @、也不能走入群验证
+    if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'welcome')) return
+    if (getGroupWelcome(target.openid).enabled) {
+      await sendWelcome({ group_openid: target.openid, member_openid: '' }).catch(() => {})
+    }
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: target.openid,
+      name: target.name || '成员变动',
+      text: `成员进群（OneBot 检测）：${name || userId}（QQ ${userId}）`,
+      ok: true,
+      kind: 'member-add',
+    })
+  }
+
+  /** OneBot 退群通知：只有来源选 onebot 时才处理（只处理能对上官方 openid 的成员）。 */
+  async function handleOneBotMemberDecrease(event) {
+    if (joinDetectSource() !== 'onebot') return
+    const groupId = String(event?.group_id ?? '')
+    const userId = String(event?.user_id ?? '')
+    if (groupId.length === 0 || userId.length === 0) return
+    const target = await targetForOneBotGroup(groupId)
+    if (target === null) return
+    const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
+    if (record === null || String(record.openid ?? '').length === 0) return
+    handleMemberRemove({ group_openid: target.openid, member_openid: record.openid, username: record.name })
+    logger.info(`qq-free: OneBot 退群检测：${record.name || userId}`)
+  }
+
+  // OneBot 连上后自动同步一次成员资料（重启后不用手动点；10 分钟内只做一次）
+  let lastAutoSyncAt = 0
+  async function autoSyncAfterConnect() {
+    if (napcatClient.status().connected !== true) return
+    if (Date.now() - lastAutoSyncAt < 10 * 60_000) return
+    lastAutoSyncAt = Date.now()
+    try {
+      const result = await syncMemberNamesFromNapCat()
+      logger.info(`qq-free: 连接后自动同步成员（昵称更新 ${result.updated || 0}，QQ号/等级补全 ${result.enriched || 0}）`)
+    } catch (error) {
+      logger.warn(`qq-free: 连接后自动同步成员失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   function handleNapCatEvent(event) {
     try {
       if (event?.post_type === 'message' && event.message_type === 'group') {
@@ -4808,6 +4889,10 @@ export async function apply(ctx, config) {
       } else if (event?.post_type === 'notice'
         && (event.notice_type === 'group_recall' || event.notice_type === 'group_msg_recall' || event.notice_type === 'group_message_recall')) {
         safeBackground(handleRecallEvent(event), '撤回消息复述')
+      } else if (event?.post_type === 'notice' && event.notice_type === 'group_increase') {
+        safeBackground(handleOneBotMemberIncrease(event), 'OneBot 入群检测')
+      } else if (event?.post_type === 'notice' && event.notice_type === 'group_decrease') {
+        safeBackground(handleOneBotMemberDecrease(event), 'OneBot 退群检测')
       } else if (event?.post_type === 'request' && event.request_type === 'group') {
         napcatEventCache.requests.push({
           groupId: String(event.group_id ?? ''),
@@ -4860,7 +4945,8 @@ export async function apply(ctx, config) {
     onLogin: () => {
       napcatGroupsCache = { at: 0, groups: [] }
       napcatRosterCache.clear()
-      logger.info('qq-free: NapCat 已连接（不自动同步；收到消息或手动点同步时才拉取）')
+      logger.info('qq-free: OneBot/NapCat 已连接（连接后自动同步一次成员资料）')
+      safeBackground(autoSyncAfterConnect(), '连接后自动同步成员')
     },
   })
 
@@ -5626,6 +5712,20 @@ export async function apply(ctx, config) {
     },
     groupMembers(body) {
       return { members: groupMemberList(assertGroupOpenid(body.groupOpenid)) }
+    },
+    joinDetect(body) {
+      const requested = String(body.source ?? '').trim()
+      if (requested !== 'official' && requested !== 'onebot') throw new Error('入群检测来源只能是 official 或 onebot')
+      saveConfigPatch({ joinDetectSource: requested })
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'system',
+        name: '入群检测来源',
+        text: requested === 'onebot' ? '已切换为 OneBot 事件（手动）' : '已切换为官方机器人事件（手动）',
+        ok: true,
+        kind: 'config',
+      })
+      return { source: requested }
     },
     async napcatSync() {
       return syncMemberNamesFromNapCat()
@@ -6898,6 +6998,8 @@ export async function apply(ctx, config) {
         levelsCached: Object.keys(state.napcatLevels).length,
         events: { messages: napcatEventCache.messages.length, requests: napcatEventCache.requests.length },
       },
+      // 入群检测来源（手动切换）：official=官方机器人 / onebot=OneBot
+      joinDetect: { source: joinDetectSource() },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
       welcome: {
