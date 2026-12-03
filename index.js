@@ -4092,6 +4092,10 @@ export async function apply(ctx, config) {
         }
         const configured = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
         if (liveConfig.welcomeEnabled !== true) saveConfigPatch({ welcomeEnabled: true })
+        if (String(liveConfig.welcomeText ?? '').trim().length === 0) {
+          // 欢迎文案为空时用默认文案，避免「开了功能但什么都不发」
+          saveConfigPatch({ welcomeText: DEFAULT_CONFIG.welcomeText })
+        }
         else if (configured.length > 0 && !configured.includes(groupOpenid)) {
           saveConfigPatch({ welcomeGroups: [...configured, groupOpenid] })
         }
