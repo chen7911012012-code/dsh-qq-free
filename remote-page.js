@@ -304,6 +304,19 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">入群检测来源（仅主网页 / 面板可切换）</strong>
+        <div class="muted">新成员入群、退群事件从哪边识别：官方机器人事件，或 OneBot 事件。选了哪边就只用哪边，不会自动切换；分群网页不能改。</div>
+        <div class="row">
+          <select id="joinDetectSource" class="grow">
+            <option value="official">官方机器人事件</option>
+            <option value="onebot">OneBot 事件</option>
+          </select>
+          <button id="joinDetectSave">保存</button>
+        </div>
+        <div class="notice hidden" id="joinDetectNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">NapCat 成员同步（只读）</strong>
         <div class="muted">用电脑版 QQ 扫码登录 NapCat 后，只读取群成员昵称补全成员名单，不回复任何消息。</div>
         <div class="muted" id="napcatStatus">状态：加载中…</div>
@@ -881,6 +894,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         + (nc.lastError ? ' · ' + nc.lastError : '')
       $('napcatSyncBtn').disabled = nc.connected !== true
     }
+    // 入群检测来源（手动切换）
+    if ($('joinDetectSource')) {
+      var jd = (state.joinDetect && state.joinDetect.source) || 'official'
+      if (document.activeElement !== $('joinDetectSource')) $('joinDetectSource').value = jd
+    }
 
     // 沉默低等级成员清理设置
     if ($('clGroups')) {
@@ -1353,6 +1371,15 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
       .catch(function (e) { notice($('clNotice'), e.message, 'err') })
   }
+  $('joinDetectSave').onclick = function () {
+    post('/api/joinDetect', { source: $('joinDetectSource').value })
+      .then(function (result) {
+        notice($('joinDetectNotice'), '已保存：' + (result && result.source === 'onebot' ? 'OneBot 事件' : '官方机器人事件'), 'ok')
+        loadState(true)
+      })
+      .catch(function (e) { notice($('joinDetectNotice'), e.message, 'err') })
+  }
+
   $('napcatSyncBtn').onclick = function () {    $('napcatSyncBtn').disabled = true
     post('/api/napcatSync', {})
       .then(function (result) {
