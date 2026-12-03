@@ -1933,12 +1933,18 @@ export async function apply(ctx, config) {
    */
   async function resolveOneBotJoinInfo(groupOpenid, joinTimestamp, nameHint = '') {
     const empty = { qq: '', qqLevel: 0, level: NaN, avatar: '', name: '' }
-    if (napcatClient.status().connected !== true) return empty
+    if (napcatClient.status().connected !== true) {
+      logger.warn('qq-free: 入群欢迎没补 QQ号：OneBot 未连接')
+      return empty
+    }
     try {
       const groups = await napcatGroups()
       const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
       const groupId = target ? napcatGroupIdFor(target, groups) : ''
-      if (groupId.length === 0) return empty
+      if (groupId.length === 0) {
+        logger.warn(`qq-free: 入群欢迎没补 QQ号：群名没对上 OneBot 群（${groupOpenid} → "${target?.name ?? ''}"）`)
+        return empty
+      }
       const joinSeconds = joinTimeSeconds(joinTimestamp)
       let qq = ''
       let displayName = ''
@@ -1948,6 +1954,7 @@ export async function apply(ctx, config) {
         .map((item) => ({ item, delta: Math.abs(item.at - joinSeconds) }))
         .filter((entry) => joinSeconds <= 0 || entry.delta <= 180)
         .sort((a, b) => a.delta - b.delta)
+      logger.info(`qq-free: 入群欢迎解析：群 ${groupId}，入群时间 ${joinSeconds}，OneBot 入群通知 ${recentOneBotIncreases.length} 条（本群未用 ${recent.length}）`)
       if (recent.length > 0 && (recent.length === 1 || recent[0].delta < recent[1].delta)) {
         recent[0].item.used = true
         qq = recent[0].item.qq
@@ -1957,6 +1964,7 @@ export async function apply(ctx, config) {
       let match = null
       if (qq.length === 0) {
         const members = await napcatClient.listMembers(groupId)
+        logger.info(`qq-free: 入群欢迎解析：拉到群 ${groupId} 成员 ${Array.isArray(members) ? members.length : 'null'} 个`)
         if (!Array.isArray(members) || members.length === 0) return empty
         if (joinSeconds > 0) {
           const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
@@ -1968,7 +1976,10 @@ export async function apply(ctx, config) {
             .some((value) => value.length > 0 && value === key))
           if (found.length === 1) match = found[0]
         }
-        if (match === null) return empty
+        if (match === null) {
+          logger.warn(`qq-free: 入群欢迎没补 QQ号：群 ${groupId} 成员列表里没匹配到入群时间 ${joinSeconds}`)
+          return empty
+        }
         qq = String(match.user_id ?? '').trim()
         displayName = String(match.card ?? '').trim() || String(match.nickname ?? '').trim()
       }
@@ -1988,7 +1999,8 @@ export async function apply(ctx, config) {
         // 详情失败就用列表里的字段
       }
       return { qq, qqLevel, level, avatar: qqAvatarUrl(qq), name: displayName }
-    } catch {
+    } catch (error) {
+      logger.warn(`qq-free: 入群欢迎解析失败：${error instanceof Error ? error.message : String(error)}`)
       return empty
     }
   }
@@ -2010,7 +2022,7 @@ export async function apply(ctx, config) {
     const hintName = String(data.username ?? data.member_nickname ?? '').trim()
     // 官方不开放的资料（QQ号 / QQ等级 / 头像）用 OneBot 补；OneBot 侧已经拿到 QQ号 时直接用
     const suppliedQq = String(data.qq ?? '').trim()
-    const oneBot = /^\d{5,}$/.test(suppliedQq)
+    let oneBot = /^\d{5,}$/.test(suppliedQq)
       ? {
         qq: suppliedQq,
         qqLevel: Number(data.qqLevel) || 0,
@@ -2018,7 +2030,15 @@ export async function apply(ctx, config) {
         avatar: qqAvatarUrl(suppliedQq),
         name: String(data.username ?? '').trim(),
       }
-      : await resolveOneBotJoinInfo(groupOpenid, joinTimestamp, hintName).catch(() => null)
+      : null
+    if (oneBot === null && napcatClient.status().connected === true) {
+      // 官方入群事件可能比 OneBot 的入群通知/成员列表更早到：最多等约 6 秒再发欢迎
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        oneBot = await resolveOneBotJoinInfo(groupOpenid, joinTimestamp, hintName).catch(() => null)
+        if (oneBot !== null && String(oneBot.qq ?? '').length > 0) break
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 2000))
+      }
+    }
     const qq = String(oneBot?.qq ?? '').trim()
     const qqLevel = Number(oneBot?.qqLevel) || 0
     const avatar = String(oneBot?.avatar ?? '').trim()
@@ -5885,6 +5905,10 @@ export async function apply(ctx, config) {
         kind: 'config',
       })
       return { source: requested }
+    },
+    async joinResolve(body) {
+      const info = await resolveOneBotJoinInfo(String(body.groupOpenid ?? ''), String(body.timestamp ?? ''), String(body.name ?? ''))
+      return { info, recentIncreases: recentOneBotIncreases.length }
     },
     async napcatSync() {
       return syncMemberNamesFromNapCat()
