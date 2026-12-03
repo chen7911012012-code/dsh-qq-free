@@ -2017,6 +2017,14 @@ export async function apply(ctx, config) {
     if (isGroupFeatureBlocked(groupOpenid, 'welcome')) return
     const welcome = getGroupWelcome(groupOpenid)
     if (!welcome.enabled) return
+    // 官方事件和 OneBot 兜底可能同时触发同一次入群：不同来源在 8 秒内只发一条欢迎
+    const fromOneBot = data.fromOneBot === true
+    const last = lastWelcomeSentAt.get(groupOpenid)
+    if (last && Date.now() - last.at < 8_000 && last.fromOneBot !== fromOneBot) {
+      logger.info('qq-free: 8 秒内已经发过本群欢迎（另一个来源），跳过重复发送')
+      return
+    }
+    lastWelcomeSentAt.set(groupOpenid, { fromOneBot, at: Date.now() })
     let text = String(welcome.text ?? '').trim()
     if (text.length === 0) return
     text = text
@@ -2487,6 +2495,7 @@ export async function apply(ctx, config) {
 
   async function handleMemberAdd(data) {    const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
+    if (groupOpenid.length > 0) recentOfficialMemberAdds.set(groupOpenid, Date.now())
     await startJoinVerification(data)
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
