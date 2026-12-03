@@ -1979,6 +1979,18 @@ result = await call('/qq-free/generate', 'POST', { topic: '失败' })
 check('模型失败有明确错误', result.status === 400 && /AUTH/.test(result.body.error))
 llmFail = false
 
+// 入群检测来源：手动切换（官方机器人 / OneBot），选 OneBot 时官方入群事件不再处理
+const detectSwitch = await call('/qq-free/config', 'POST', { joinDetectSource: 'onebot' })
+check('入群检测来源可切换为 OneBot', detectSwitch.status === 200 && detectSwitch.body.state.joinDetect?.source === 'onebot')
+const liveWsForDetect = MockWebSocket.instances.at(-1)
+const membersBeforeDetect = (await call('/qq-free/state')).body.members.length
+liveWsForDetect.emit({ op: 0, s: 92, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'ONEBOTDETECT1' } })
+await sleep(150)
+check('选 OneBot 时官方入群事件不处理', (await call('/qq-free/state')).body.members.length === membersBeforeDetect)
+const detectBack = await call('/qq-free/config', 'POST', { joinDetectSource: 'official' })
+check('入群检测来源可切回官方机器人', detectBack.status === 200 && detectBack.body.state.joinDetect?.source === 'official')
+await sleep(120)
+
 // 换机器人账号后清理旧数据（面板「切换账号后清理旧数据」按钮走这个接口）
 const beforeResetState = (await call('/qq-free/state')).body
 const resetNoConfirm = await call('/qq-free/reset-account', 'POST', {})
