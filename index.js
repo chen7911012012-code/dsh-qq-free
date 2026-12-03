@@ -1945,7 +1945,7 @@ export async function apply(ctx, config) {
     try {
       const groups = await napcatGroups()
       const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-      const groupId = target ? napcatGroupIdFor(target, groups) : ''
+      const groupId = target ? await resolveNapcatGroupIdSmart(target, groups) : ''
       if (groupId.length === 0) {
         logger.warn(`qq-free: 入群欢迎没补 QQ号：群名没对上 OneBot 群（${groupOpenid} → "${target?.name ?? ''}"）`)
         return empty
@@ -2555,7 +2555,7 @@ export async function apply(ctx, config) {
       if (napcatClient.status().connected === true) {
         const groups = await napcatGroups()
         const groupTarget = { scope: 'group', openid: groupOpenid, name: saved?.name ?? '' }
-        const groupId = napcatGroupIdFor(groupTarget, groups)
+        const groupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
         if (groupId.length > 0) {
           try {
             napcatDetail = await napcatClient.getGroupDetailInfo(groupId)
@@ -3723,7 +3723,7 @@ export async function apply(ctx, config) {
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     if (!target) return ''
     const groups = await napcatGroups()
-    const groupId = napcatGroupIdFor(target, groups)
+    const groupId = await resolveNapcatGroupIdSmart(target, groups)
     if (groupId.length === 0) return ''
     const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
     const qq = String(meta?.qq ?? '').trim()
@@ -3783,7 +3783,7 @@ export async function apply(ctx, config) {
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     if (!target) return false
     const groups = await napcatGroups()
-    const groupId = napcatGroupIdFor(target, groups)
+    const groupId = await resolveNapcatGroupIdSmart(target, groups)
     if (groupId.length === 0) return false
     const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
     const qq = String(meta?.qq ?? '').trim()
@@ -5015,7 +5015,7 @@ export async function apply(ctx, config) {
       const mapped = []
       const unmapped = []
       for (const target of targets) {
-        if (napcatGroupIdFor(target, groups).length > 0) mapped.push(target.name)
+        if ((await resolveNapcatGroupIdSmart(target, groups)).length > 0) mapped.push(target.name)
         else unmapped.push(target.name)
       }
       const members = state.members
@@ -5265,6 +5265,67 @@ export async function apply(ctx, config) {
   }
 
   /**
+   * 群 openid → QQ 群号（消歧版）：同名群时用「成员 QQ号 / 昵称重合度」判断是哪个群。
+   * 判断成功会记住映射（state.napcatGroupMap）；判断不出来就返回空，宁可不猜。
+   */
+  async function resolveNapcatGroupIdSmart(target, groups) {
+    if (!target) return ''
+    const cached = String(state.napcatGroupMap?.[target.openid] ?? '').trim()
+    if (cached.length > 0 && groups.some((group) => String(group?.group_id ?? '') === cached)) return cached
+    const name = normalizeGroupName(target.name)
+    if (name.length === 0) return ''
+    const remember = (groupId) => {
+      if (groupId.length === 0) return
+      state.napcatGroupMap[target.openid] = groupId
+      persistState()
+    }
+    const exact = groups.filter((group) => normalizeGroupName(group?.group_name) === name)
+    let candidates = exact
+    if (candidates.length === 0) {
+      candidates = groups.filter((group) => {
+        const other = normalizeGroupName(group?.group_name)
+        return other.length > 0 && (other.includes(name) || name.includes(other))
+      })
+    }
+    if (candidates.length === 0) return ''
+    if (candidates.length === 1) {
+      const only = String(candidates[0].group_id ?? '')
+      remember(only)
+      return only
+    }
+    // 同名多群：按已知成员的 QQ号（权重 5）和昵称（权重 1）算重合度
+    const known = state.members.filter((item) => item.groupOpenid === target.openid)
+    const knownQq = new Set(known.map((item) => String(item.qq ?? '').trim()).filter((qq) => /^\d{5,}$/.test(qq)))
+    const knownNames = new Set(known.map((item) => normalizeNameLoose(item.name)).filter((item) => item.length > 0))
+    const scores = []
+    for (const candidate of candidates) {
+      const groupId = String(candidate.group_id ?? '')
+      let score = 0
+      try {
+        const members = await napcatClient.listMembers(groupId)
+        for (const member of members) {
+          if (knownQq.has(String(member.user_id ?? ''))) score += 5
+          const memberName = normalizeNameLoose(member.card) || normalizeNameLoose(member.nickname)
+          if (memberName.length > 0 && knownNames.has(memberName)) score += 1
+        }
+      } catch {
+        score = -1
+      }
+      scores.push({ groupId, score })
+    }
+    scores.sort((a, b) => b.score - a.score)
+    const best = scores[0]
+    if (!best || best.score <= 0) return ''
+    if (scores.length > 1 && scores[1].score === best.score) {
+      logger.warn(`qq-free: 群 "${target.name}" 有多个同名 QQ 群，无法判断是哪一个（候选：${candidates.map((group) => group.group_id).join('、')}）`)
+      return ''
+    }
+    remember(best.groupId)
+    logger.info(`qq-free: 同名群消歧："${target.name}" → QQ 群 ${best.groupId}（重合度 ${best.score}）`)
+    return best.groupId
+  }
+
+  /**
    * 用 NapCat 的成员列表补全本地成员昵称：
    * 官方事件不带昵称，靠「入群时间」（GROUP_MEMBER_ADD timestamp == NapCat join_time）
    * 把 openid 记录和 QQ 成员对上，再写入 nickname/card。只读、绝不发消息。
@@ -5482,7 +5543,7 @@ export async function apply(ctx, config) {
     if (cached && !force) return applyKnownLevels(cached.members)
     const groups = await napcatGroups()
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-    const groupId = target ? napcatGroupIdFor(target, groups) : ''
+    const groupId = target ? await resolveNapcatGroupIdSmart(target, groups) : ''
     if (groupId.length === 0) return null
     const list = await napcatClient.listMembers(groupId)
     const members = list.slice(0, 5000).map((member) => ({
@@ -5660,7 +5721,7 @@ export async function apply(ctx, config) {
     if (text.length === 0) return ''
     const groups = await napcatGroups()
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-    const groupId = target ? napcatGroupIdFor(target, groups) : ''
+    const groupId = target ? await resolveNapcatGroupIdSmart(target, groups) : ''
     if (groupId.length === 0) return ''
     const parsed = Date.parse(String(eventTime ?? ''))
     const seconds = Number.isFinite(parsed) ? parsed / 1000 : (Number(eventTime) || 0)
@@ -5693,7 +5754,7 @@ export async function apply(ctx, config) {
     try {
       const groups = await napcatGroups()
       const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === data.groupOpenid)
-      const groupId = groupTarget ? napcatGroupIdFor(groupTarget, groups) : ''
+      const groupId = groupTarget ? await resolveNapcatGroupIdSmart(groupTarget, groups) : ''
       if (groupId.length > 0) {
         const info = await napcatClient.getMemberInfo(groupId, qq)
         const level = Number(info?.level)
@@ -5726,7 +5787,7 @@ export async function apply(ctx, config) {
     if (napcatClient.status().connected !== true) return fallback
     const groups = await napcatGroups()
     const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-    const groupId = groupTarget ? napcatGroupIdFor(groupTarget, groups) : ''
+    const groupId = groupTarget ? await resolveNapcatGroupIdSmart(groupTarget, groups) : ''
     if (groupId.length === 0) return fallback
     const members = await napcatClient.listMembers(groupId)
     let match = null
@@ -5826,7 +5887,7 @@ export async function apply(ctx, config) {
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     if (!target) return null
     const groups = await napcatGroups()
-    const groupId = napcatGroupIdFor(target, groups)
+    const groupId = await resolveNapcatGroupIdSmart(target, groups)
     if (groupId.length === 0) return null
     const members = await napcatClient.listMembers(groupId)
     return Array.isArray(members) && members.length > 0 ? members : null
