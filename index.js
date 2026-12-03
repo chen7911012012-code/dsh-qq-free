@@ -645,6 +645,11 @@ export async function apply(ctx, config) {
   for (const [key, value] of Object.entries(state.groupWelcomes)) {
     if (!value || typeof value !== 'object' || typeof key !== 'string' || key.length === 0) delete state.groupWelcomes[key]
   }
+  // openid → QQ 群号 的已确认映射（同名群会有歧义，用成员重合度消歧后记住）
+  state.napcatGroupMap = state.napcatGroupMap !== null && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
+  for (const [key, value] of Object.entries(state.napcatGroupMap)) {
+    if (typeof key !== 'string' || typeof value !== 'string' || !/^\d{5,}$/.test(value)) delete state.napcatGroupMap[key]
+  }
   // 「入群欢迎」功能开关打开、但该群单独的欢迎设置是关闭的（历史遗留）：删掉单独设置，让全局欢迎生效。
   // 以前在功能开关里勾了「入群欢迎」却发不出欢迎，就是这些单独的关闭设置挡住的。
   if (state.migrations.welcomeFeatureSyncFixed !== true) {
@@ -5245,6 +5250,8 @@ export async function apply(ctx, config) {
   function napcatGroupIdFor(target, groups, manualMap = {}) {
     const manual = String(manualMap[target.openid] ?? '').trim()
     if (manual.length > 0) return manual
+    const learned = String(state.napcatGroupMap?.[target.openid] ?? '').trim()
+    if (learned.length > 0 && groups.some((group) => String(group?.group_id ?? '') === learned)) return learned
     const name = normalizeGroupName(target.name)
     if (name.length === 0) return ''
     let hit = groups.find((group) => normalizeGroupName(group?.group_name) === name)
