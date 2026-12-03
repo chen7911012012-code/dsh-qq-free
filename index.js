@@ -1910,6 +1910,53 @@ export async function apply(ctx, config) {
     return getGroupWelcome(openid)
   }
 
+  /**
+   * 新成员入群时用 OneBot 补官方接口不开放的数据：QQ号 / QQ等级 / 头像。
+   * 官方入群事件只给 openid，用「入群时间 ±5 秒唯一」在 OneBot 成员列表里找到这个人。
+   */
+  async function resolveOneBotJoinInfo(groupOpenid, joinTimestamp, nameHint = '') {
+    const empty = { qq: '', qqLevel: 0, level: NaN, avatar: '', name: '' }
+    if (napcatClient.status().connected !== true) return empty
+    try {
+      const groups = await napcatGroups()
+      const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+      const groupId = target ? napcatGroupIdFor(target, groups) : ''
+      if (groupId.length === 0) return empty
+      const members = await napcatClient.listMembers(groupId)
+      if (!Array.isArray(members) || members.length === 0) return empty
+      const joinSeconds = joinTimeSeconds(joinTimestamp)
+      let match = null
+      if (joinSeconds > 0) {
+        const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
+        if (found.length === 1) match = found[0]
+      }
+      if (match === null && nameHint.length > 0) {
+        const key = normalizeNameLoose(nameHint)
+        const found = members.filter((member) => [normalizeNameLoose(member?.card), normalizeNameLoose(member?.nickname)]
+          .some((value) => value.length > 0 && value === key))
+        if (found.length === 1) match = found[0]
+      }
+      if (match === null) return empty
+      const qq = String(match.user_id ?? '').trim()
+      if (!/^d{5,}$/.test(qq)) return empty
+      let qqLevel = 0
+      let level = NaN
+      try {
+        const info = await napcatClient.getMemberInfo(groupId, qq)
+        const qqLevelValue = Number(info?.qq_level)
+        if (Number.isFinite(qqLevelValue) && qqLevelValue > 0) qqLevel = qqLevelValue
+        const levelValue = Number(info?.level)
+        if (Number.isFinite(levelValue)) level = levelValue
+      } catch {
+        // 详情失败就用列表里的字段
+      }
+      const displayName = String(match.card ?? '').trim() || String(match.nickname ?? '').trim()
+      return { qq, qqLevel, level, avatar: qqAvatarUrl(qq), name: displayName }
+    } catch {
+      return empty
+    }
+  }
+
   async function sendWelcome(data) {
     const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
@@ -1923,8 +1970,42 @@ export async function apply(ctx, config) {
       .replaceAll('{member_openid}', memberOpenid)
       .replaceAll('{group_openid}', groupOpenid)
       .replaceAll('{member}', memberOpenid)
+    const joinTimestamp = String(data.timestamp ?? new Date().toISOString())
+    const hintName = String(data.username ?? data.member_nickname ?? '').trim()
+    // 官方不开放的资料（QQ号 / QQ等级 / 头像）用 OneBot 补；OneBot 侧已经拿到 QQ号 时直接用
+    const suppliedQq = String(data.qq ?? '').trim()
+    const oneBot = /^d{5,}$/.test(suppliedQq)
+      ? {
+        qq: suppliedQq,
+        qqLevel: Number(data.qqLevel) || 0,
+        level: Number(data.level),
+        avatar: qqAvatarUrl(suppliedQq),
+        name: String(data.username ?? '').trim(),
+      }
+      : await resolveOneBotJoinInfo(groupOpenid, joinTimestamp, hintName).catch(() => null)
+    const qq = String(oneBot?.qq ?? '').trim()
+    const qqLevel = Number(oneBot?.qqLevel) || 0
+    const avatar = String(oneBot?.avatar ?? '').trim()
+    const displayName = hintName || String(oneBot?.name ?? '').trim()
+    const lines = [text]
+    if (displayName.length > 0) lines.push(`昵称：${displayName}`)
+    lines.push(`QQ号：${qq.length > 0 ? qq : '未知'}`)
+    lines.push(`QQ等级：${qqLevel > 0 ? `Lv ${qqLevel}` : '未知'}`)
+    const joinTimeText = formatJoinTime(joinTimestamp)
+    if (joinTimeText.length > 0) lines.push(`入群时间：${joinTimeText}`)
+    const body = lines.join('\n')
     try {
-      await sendText({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, text, { kind: 'welcome', ignoreDailyLimit: true })
+      if (avatar.length > 0) {
+        // 头像 + 欢迎信息合成同一条消息
+        const mention = memberOpenid.length > 0 ? `<qqbot-at-user id="${memberOpenid}"/> ` : ''
+        await sendTextWithAvatar({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, mention + body, avatar, { kind: 'welcome', ignoreDailyLimit: true })
+      } else {
+        await sendText({ scope: 'group', openid: groupOpenid, name: '入群欢迎' }, body, {
+          kind: 'welcome',
+          ignoreDailyLimit: true,
+          mention: memberOpenid || undefined,
+        })
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       state.lastError = `欢迎消息发送失败：${message}`
@@ -4526,7 +4607,6 @@ export async function apply(ctx, config) {
     onGroupCommand: (data) => handleGroupCommand(data),
     onMemberSeen: (data) => {
       rememberMember(data)
-      if (String(data.content ?? '').length > 0) void bindMemberFromMessage(data).catch(() => {})
     },
     onGroupModeration: (data) => handleGroupModeration(data),
     onMemberBlocked: (data) => isMemberBlocked(data.groupOpenid, data.memberOpenid),
@@ -4834,7 +4914,15 @@ export async function apply(ctx, config) {
     // 全新成员：官方 openid 未知，只能发欢迎文字，不能 @、也不能走入群验证
     if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'welcome')) return
     if (getGroupWelcome(target.openid).enabled) {
-      await sendWelcome({ group_openid: target.openid, member_openid: '' }).catch(() => {})
+      await sendWelcome({
+        group_openid: target.openid,
+        member_openid: '',
+        username: name || '',
+        qq: userId,
+        qqLevel: Number(info?.qq_level) || 0,
+        level: Number(info?.level),
+        timestamp: new Date().toISOString(),
+      }).catch(() => {})
     }
     appendLog({
       at: new Date().toISOString(),
