@@ -1865,7 +1865,7 @@ ws.emit({ op: 0, s: 77, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_
 await sleep(150)
 const welcomeFrame = sent.slice(beforeWelcome).find((item) => item.method === 'POST'
   && item.target.endsWith(`/v2/groups/${GROUP}/messages`)
-  && String(item.body?.content ?? '').includes('分群网页改的欢迎'))
+  && String(item.body?.content ?? item.body?.markdown?.content ?? '').includes('分群网页改的欢迎'))
 check('入群欢迎用本群文案发送', Boolean(welcomeFrame), JSON.stringify(sent.slice(beforeWelcome).map((item) => item.body?.content)))
 
 // 入群欢迎：关闭立即生效，打开要申请
