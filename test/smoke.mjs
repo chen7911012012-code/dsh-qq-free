@@ -1274,7 +1274,7 @@ if (ws) {
   const silentReplies = sent.slice(beforeSilent).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
   check('未开启签到/运势的群发这些指令完全没反应', silentReplies.length === 0,
     JSON.stringify(silentReplies.map((item) => item.body?.content)).slice(0, 300))
-  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: [] })
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
 
   result = await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
