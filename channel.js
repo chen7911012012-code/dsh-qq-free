@@ -655,8 +655,10 @@ export function createChatChannel(deps) {
       && !mentionsBot(data) && !isOpenModerationCommand(data)) return
 
     // 群里管理员用「同意 / 拒绝 <申请号>」处理入群申请：走被动回复，不耗主动消息
+    // 「群信息」默认开启，不受 commands 功能开关限制
+    const wantsGroupInfo = /^(群信息|获取群信息)$/.test(stripMentions(data.content).trim())
     if (scope === 'group' && typeof onGroupCommand === 'function'
-      && !(typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'commands'))) {
+      && (wantsGroupInfo || !(typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'commands')))) {
       let commandReply = null
       try {
         commandReply = await onGroupCommand(data)
