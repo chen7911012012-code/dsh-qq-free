@@ -4345,6 +4345,7 @@ export async function apply(ctx, config) {
     let metaQq = String(meta?.qq ?? record?.qq ?? '').trim()
     let metaLevel = meta?.level ?? record?.level
     let metaQqLevel = meta?.qqLevel ?? record?.qqLevel
+    const qq = metaQq
     // 入群时间 / QQ 资料卡等级：官方接口不开放，用 OneBot 的群成员资料补（资料卡上就有）
     if (qq.length > 0 && (joinedAt.length === 0 || !(Number(metaQqLevel) > 0))) {
       try {
@@ -4364,7 +4365,6 @@ export async function apply(ctx, config) {
         // 取不到就保持未知
       }
     }
-    const qq = metaQq
     const levelValue = Number(metaLevel)
     const qqLevelValue = Number(metaQqLevel)
     const qqLevel = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知'
@@ -4375,7 +4375,7 @@ export async function apply(ctx, config) {
       `QQ号：${qq.length > 0 ? qq : '未知（官方接口不提供 openid 映射，可用 NapCat 同步）'}`,
       `QQ等级：${qqLevel}`,
       `本群等级：${groupLevel}`,
-      `入群时间：${joinedAt ? formatJoinDate(joinedAt) : '未知'}`,
+      `入群时间：${joinedAt ? formatJoinTime(joinedAt) : '未知'}`,
     ]
     const note = operatorNote(data, memberOpenid)
     if (note.length > 0) lines.push(note)
