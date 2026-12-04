@@ -473,31 +473,23 @@ export function createChatChannel(deps) {
       } catch { /* ignore */ }
     }
     if (scope === 'group') {
-      // 有人 @ 机器人 / 使用命令时：先看对应功能开没开；没开就提示加主人（10 秒内只提示一次）
-      const blockedMsgId = String(data.id ?? '')
-      if (type === 'GROUP_MESSAGE_CREATE' && blockedMsgId.length > 0) {
+      // 群功能全部关闭时：有人 @ 机器人就提示加主人；「获取信息」「群信息」是常开功能，照常处理
+      if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
         const plain = stripMentions(data.content).trim()
-        const mentioned = mentionsBot(data)
-        const openCommand = isOpenModerationCommand(data)
-        // 「获取信息」「群信息」是常开功能，不提示
-        if (!/^(获取信息|群信息|获取群信息)$/.test(plain) && (mentioned || openCommand)) {
-          const feature = requestedFeature(plain)
-          if (feature.length > 0 && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)) {
-            try { deps.onFeatureNotice?.({ groupOpenid: openid, feature, content: plain }) } catch { /* ignore */ }
+        const allowInfo = /^(获取信息|群信息|获取群信息)$/.test(plain)
+          && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
+        if (!allowInfo) {
+          const blockedMsgId = String(data.id ?? '')
+          if (type === 'GROUP_MESSAGE_CREATE' && mentionsBot(data) && blockedMsgId.length > 0) {
+            try { deps.onFeatureNotice?.({ groupOpenid: openid, feature: 'all', content: plain }) } catch { /* ignore */ }
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
             if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
               noFeatureNoticeAt.set(openid, Date.now())
               await sendReply('group', openid, blockedMsgId, '没有开启该功能，请加主人3645411938或1174293395').catch(() => {})
             }
-            return
           }
+          return
         }
-      }
-      // 群功能全部关闭时：除「获取信息」「群信息」外一律不处理
-      if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
-        const allowInfo = /^(获取信息|群信息|获取群信息)$/.test(stripMentions(data.content).trim())
-          && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
-        if (!allowInfo) return
       }
     }
     const id = String(data.id ?? '')
