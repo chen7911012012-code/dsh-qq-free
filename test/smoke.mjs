@@ -1258,6 +1258,12 @@ if (ws) {
   await sleep(200)
   const checkinMention = sent.slice(beforeCheckinMention).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN3')
   check('「@机器人 签到」也能签到', Boolean(checkinMention) && String(checkinMention.body?.content ?? '').includes('签到成功'), String(checkinMention?.body?.content ?? ''))
+  // 指令前面带 / 也能识别
+  const beforeSlashCheckin = sent.length
+  ws.emit({ op: 0, s: 49, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-SLASH', content: '<@BOT> /签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN3', member_nickname: '斜杠', member_role: 'member' } } })
+  await sleep(200)
+  const slashCheckin = sent.slice(beforeSlashCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-SLASH')
+  check('「@机器人 /签到」也能签到', Boolean(slashCheckin) && String(slashCheckin.body?.content ?? '').includes('签到成功'), String(slashCheckin?.body?.content ?? ''))
 
   result = await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
