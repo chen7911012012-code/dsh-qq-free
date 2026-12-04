@@ -378,8 +378,10 @@ export function createChatChannel(deps) {
     const value = String(text ?? '').trim()
     // 签到不看群功能开关（历史行为：签到始终可用）
     if (/^(签到|打卡)/.test(value)) return ''
+    // 群信息默认开启（和「获取信息」一样，不跟功能开关走）
+    if (/^(群信息|获取群信息)$/.test(value)) return ''
     if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
-    if (/^(群信息|获取群信息|添加代管|取消代管)/.test(value)) return 'commands'
+    if (/^(添加代管|取消代管)/.test(value)) return 'commands'
     if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出|同意|通过|拒绝|不同意)/.test(value)) return 'moderation'
     return 'chat'
   }
@@ -475,8 +477,8 @@ export function createChatChannel(deps) {
         const plain = stripMentions(data.content).trim()
         const mentioned = mentionsBot(data)
         const openCommand = isOpenModerationCommand(data)
-        // 「获取信息」是常开功能，不提示
-        if (plain !== '获取信息' && (mentioned || openCommand)) {
+        // 「获取信息」「群信息」是常开功能，不提示
+        if (!/^(获取信息|群信息|获取群信息)$/.test(plain) && (mentioned || openCommand)) {
           const feature = requestedFeature(plain)
           if (feature.length > 0 && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)) {
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
@@ -488,9 +490,9 @@ export function createChatChannel(deps) {
           }
         }
       }
-      // 群功能全部关闭时：除「获取信息」外一律不处理
+      // 群功能全部关闭时：除「获取信息」「群信息」外一律不处理
       if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
-        const allowInfo = stripMentions(data.content).trim() === '获取信息'
+        const allowInfo = /^(获取信息|群信息|获取群信息)$/.test(stripMentions(data.content).trim())
           && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
         if (!allowInfo) return
       }
