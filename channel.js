@@ -474,9 +474,11 @@ export function createChatChannel(deps) {
     }
     if (scope === 'group') {
       // 群功能全部关闭时：有人 @ 机器人就提示加主人；「获取信息」「群信息」是常开功能，照常处理
+      // 但签到 / 今日运势这类没开启的功能，整群关闭时**完全静默**（不提示、不回复）
       if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
         const plain = stripMentions(data.content).trim()
-        const allowInfo = /^(获取信息|群信息|获取群信息)$/.test(plain)
+        if (/^[/／]?(签到|打卡|今日运势|今日运程|抽运势)/.test(plain)) return
+        const allowInfo = /^[/／]?(获取信息|群信息|获取群信息)$/.test(plain)
           && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
         if (!allowInfo) {
           const blockedMsgId = String(data.id ?? '')
@@ -651,7 +653,7 @@ export function createChatChannel(deps) {
 
     // 群里管理员用「同意 / 拒绝 <申请号>」处理入群申请：走被动回复，不耗主动消息
     // 按功能放行：群信息常开；同意/拒绝看「入群申请处理」；禁言/踢人看「群管理」
-    const commandText = stripMentions(data.content).trim()
+    const commandText = stripMentions(data.content).trim().replace(/^[/／]\s*/, '')
     const wantsGroupInfo = /^(群信息|获取群信息)$/.test(commandText)
     const wantsJoinApproval = /^(同意|通过|拒绝|不同意)(\s|$)/.test(commandText)
     const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(commandText)
