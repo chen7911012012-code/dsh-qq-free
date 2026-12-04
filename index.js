@@ -3353,7 +3353,7 @@ export async function apply(ctx, config) {
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
     const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
     if (!/^(今日运势|今日运程|抽运势)$/.test(text)) return null
-    if (isGroupAllBlocked(groupOpenid) || isGroupFeatureBlocked(groupOpenid, 'fortune')) return '本群已关闭今日运势。'
+    if (isGroupAllBlocked(groupOpenid) || isGroupFeatureBlocked(groupOpenid, 'fortune')) return '没有开启该功能，请加主人3645411938或1174293395'
     if (liveConfig.fortuneEnabled !== true) return '今日运势功能未开启。'
     const groups = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
     if (groups.length > 0 && !groups.includes(groupOpenid)) return '本群未开启今日运势。'
