@@ -1064,7 +1064,7 @@ if (ws) {
   await sleep(150)
   const blockAllReply = sent.slice(beforeBlockAll).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-BLOCKALL')
   const blockAllText = String(blockAllReply?.body?.markdown?.content ?? blockAllReply?.body?.content ?? '')
-  check('群全部屏蔽后被 @ 会提示加主人', blockAllText.includes('该群没有开启任何功能')
+  check('群全部屏蔽后被 @ 会提示加主人', blockAllText.includes('没有开启该功能')
     && blockAllText.includes('3645411938')
     && blockAllText.includes('1174293395'), blockAllText)
   // 获取信息是常开功能：全部屏蔽也不影响
