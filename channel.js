@@ -373,6 +373,16 @@ export function createChatChannel(deps) {
     return mentions.some((mention) => mention && mention.is_you === true)
   }
 
+  /** 这条消息想用的是哪个功能（用于「功能没开」的提示）。 */
+  function requestedFeature(text) {
+    const value = String(text ?? '').trim()
+    if (/^(签到|打卡)/.test(value)) return 'fortune'
+    if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
+    if (/^(群信息|获取群信息|添加代管|取消代管)/.test(value)) return 'commands'
+    if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出|同意|通过|拒绝|不同意)/.test(value)) return 'moderation'
+    return 'chat'
+  }
+
   function isOpenModerationCommand(data) {
     const text = String(data?.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
     // 禁/解/踢 快捷管理（支持「禁@x」「禁@x60」「禁言 60」「禁@x60分钟」），以及同意/拒绝入群申请，都不需要 @机器人
@@ -457,21 +467,31 @@ export function createChatChannel(deps) {
         })
       } catch { /* ignore */ }
     }
-    if (scope === 'group' && typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
-      // 群功能全部关闭时，「获取信息」仍然可用（进新群也默认可用，不可关闭）
-      const blockedUnlessInfo = stripMentions(data.content) === '获取信息'
-        && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
-      if (!blockedUnlessInfo) {
-        // 群里没开任何功能，但有人 @ 机器人聊天：回复提示加主人（被动回复，10 秒内只提示一次）
-        const blockedMsgId = String(data.id ?? '')
-        if (type === 'GROUP_MESSAGE_CREATE' && mentionsBot(data) && blockedMsgId.length > 0) {
-          const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
-          if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
-            noFeatureNoticeAt.set(openid, Date.now())
-            await sendReply('group', openid, blockedMsgId, '该群没有开启任何功能，请加主人3645411938或1174293395').catch(() => {})
+    if (scope === 'group') {
+      // 有人 @ 机器人 / 使用命令时：先看对应功能开没开；没开就提示加主人（10 秒内只提示一次）
+      const blockedMsgId = String(data.id ?? '')
+      if (type === 'GROUP_MESSAGE_CREATE' && blockedMsgId.length > 0) {
+        const plain = stripMentions(data.content).trim()
+        const mentioned = mentionsBot(data)
+        const openCommand = isOpenModerationCommand(data)
+        // 「获取信息」是常开功能，不提示
+        if (plain !== '获取信息' && (mentioned || openCommand)) {
+          const feature = requestedFeature(plain)
+          if (typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)) {
+            const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
+            if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
+              noFeatureNoticeAt.set(openid, Date.now())
+              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请加主人3645411938或1174293395').catch(() => {})
+            }
+            return
           }
         }
-        return
+      }
+      // 群功能全部关闭时：除「获取信息」外一律不处理
+      if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
+        const allowInfo = stripMentions(data.content).trim() === '获取信息'
+          && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
+        if (!allowInfo) return
       }
     }
     const id = String(data.id ?? '')
