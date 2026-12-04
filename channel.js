@@ -602,8 +602,7 @@ export function createChatChannel(deps) {
 
     // 「@某人 获取信息」：公开查询，不需要管理员；群全量消息必须 @ 当前机器人
     if (scope === 'group' && typeof onInfoCommand === 'function'
-      && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))) {
-      let infoReply = null
+      && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))) {      let infoReply = null
       try {
         infoReply = await onInfoCommand(data)
       } catch (error) {
@@ -617,6 +616,14 @@ export function createChatChannel(deps) {
         await sendReply('group', openid, id, infoText, { avatar: info?.avatar })
         return
       }
+    }
+
+    // 签到 / 今日运势：功能没开启时**完全静默**，不能落到聊天里回复
+    if (scope === 'group') {
+      const plain = stripMentions(data.content).trim()
+      const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
+      if (/^[/／]?(签到|打卡)[!！。.，,~～]*$/.test(plain) && featureBlocked('checkin')) return
+      if (/^[/／]?(今日运势|今日运程|抽运势)$/.test(plain) && featureBlocked('fortune')) return
     }
 
     // 签到：发「签到」或「@机器人 签到」都算，每天一次，本地保存积分
