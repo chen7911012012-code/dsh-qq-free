@@ -428,7 +428,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   var FEATURE_LABELS = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接', abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述',
+    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接', abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
   }
   function headers() { return { 'authorization': 'Bearer ' + token, 'content-type': 'application/json' } }
   function notice(el, text, kind) { el.className = 'notice' + (kind ? ' ' + kind : ''); el.textContent = text; el.classList.remove('hidden') }
@@ -699,7 +699,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
       joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
       commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
-      abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', info: '获取信息',
+      abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到', info: '获取信息',
     }
     ;(state.groupChangeRequests || []).forEach(function (req) {
       var kindLabel = { features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群' }[req.kind] || '未知申请'
