@@ -1264,6 +1264,17 @@ if (ws) {
   await sleep(200)
   const slashCheckin = sent.slice(beforeSlashCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-SLASH')
   check('「@机器人 /签到」也能签到', Boolean(slashCheckin) && String(slashCheckin.body?.content ?? '').includes('签到成功'), String(slashCheckin?.body?.content ?? ''))
+  // 没开启签到 / 今日运势的群：发这两个指令不要有任何反应
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat'] })
+  const beforeSilent = sent.length
+  ws.emit({ op: 0, s: 50, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SILENT-CHECKIN', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'SILENT1', member_nickname: '安静', member_role: 'member' } } })
+  ws.emit({ op: 0, s: 51, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SILENT-FORTUNE', content: '今日运势', group_openid: GROUP, mentions: [], author: { member_openid: 'SILENT1', member_nickname: '安静', member_role: 'member' } } })
+  ws.emit({ op: 0, s: 52, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SILENT-SLASH', content: '<@BOT> /签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'SILENT1', member_nickname: '安静', member_role: 'member' } } })
+  await sleep(300)
+  const silentReplies = sent.slice(beforeSilent).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  check('未开启签到/运势的群发这些指令完全没反应', silentReplies.length === 0,
+    JSON.stringify(silentReplies.map((item) => item.body?.content)).slice(0, 300))
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: [] })
 
   result = await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
