@@ -483,6 +483,7 @@ export function createChatChannel(deps) {
         if (!/^(获取信息|群信息|获取群信息)$/.test(plain) && (mentioned || openCommand)) {
           const feature = requestedFeature(plain)
           if (feature.length > 0 && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)) {
+            try { deps.onFeatureNotice?.({ groupOpenid: openid, feature, content: plain }) } catch { /* ignore */ }
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
             if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
               noFeatureNoticeAt.set(openid, Date.now())
