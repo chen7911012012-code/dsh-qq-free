@@ -6134,6 +6134,16 @@ export async function apply(ctx, config) {
       const info = await resolveOneBotJoinInfo(String(body.groupOpenid ?? ''), String(body.timestamp ?? ''), String(body.name ?? ''))
       return { info, recentIncreases: recentOneBotIncreases.length }
     },
+    featureBlock(body) {
+      const groupOpenid = String(body.groupOpenid ?? '')
+      const feature = String(body.feature ?? '')
+      const block = getGroupBlock(groupOpenid)
+      return {
+        blocked: isGroupFeatureBlocked(groupOpenid, feature),
+        block: block === null ? null : { all: block.all, features: block.features },
+        legacy: state.featureBlocks.filter((item) => item.groupOpenid === groupOpenid && item.feature === feature),
+      }
+    },
     async napcatSync() {
       return syncMemberNamesFromNapCat()
     },
