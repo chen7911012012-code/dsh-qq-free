@@ -376,7 +376,8 @@ export function createChatChannel(deps) {
   /** 这条消息想用的是哪个功能（用于「功能没开」的提示）。 */
   function requestedFeature(text) {
     const value = String(text ?? '').trim()
-    if (/^(签到|打卡)/.test(value)) return 'fortune'
+    // 签到不看群功能开关（历史行为：签到始终可用）
+    if (/^(签到|打卡)/.test(value)) return ''
     if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
     if (/^(群信息|获取群信息|添加代管|取消代管)/.test(value)) return 'commands'
     if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出|同意|通过|拒绝|不同意)/.test(value)) return 'moderation'
@@ -477,7 +478,7 @@ export function createChatChannel(deps) {
         // 「获取信息」是常开功能，不提示
         if (plain !== '获取信息' && (mentioned || openCommand)) {
           const feature = requestedFeature(plain)
-          if (typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)) {
+          if (feature.length > 0 && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)) {
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
             if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
               noFeatureNoticeAt.set(openid, Date.now())
