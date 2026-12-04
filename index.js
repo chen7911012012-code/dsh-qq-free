@@ -2319,6 +2319,19 @@ export async function apply(ctx, config) {
             const uins = [...new Set(loose.map(requesterUin).filter((value) => /^\d{5,}$/.test(value)))]
             if (uins.length === 1) match = newest(loose.filter((item) => requesterUin(item) === uins[0]))
           }
+          if (match === null) {
+            // 再放宽一点：忽略表情/空格/大小写差异再匹配一次（官方昵称和 QQ 昵称常有一两个符号差异）
+            const looseKey = normalizeNameLoose(entry.username)
+            if (looseKey.length > 0) {
+              const loose = requests.filter((item) => [
+                normalizeNameLoose(item.requester_nick),
+                normalizeNameLoose(item.invitor_nick),
+              ].includes(looseKey)
+                && (targetName.length === 0 || normalizeGroupName(item.group_name) === targetName))
+              const uins = [...new Set(loose.map(requesterUin).filter((value) => /^\d{5,}$/.test(value)))]
+              if (uins.length === 1) match = newest(loose.filter((item) => requesterUin(item) === uins[0]))
+            }
+          }
         }
         let joinQq = match ? requesterUin(match) : ''
         if (!/^\d{5,}$/.test(joinQq) && applicant.length > 0) {
