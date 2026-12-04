@@ -603,6 +603,17 @@ export async function apply(ctx, config) {
     state.migrations.recallEchoDefaultsOff = true
     persistState()
   }
+  // 新增「签到」功能：老群默认关闭（要用再在群功能开关里打开）
+  if (state.migrations.checkinDefaultsOff !== true) {
+    for (const block of state.groupBlocks) {
+      if (block.all === true) continue
+      const features = new Set(Array.isArray(block.features) ? block.features : [])
+      features.add('checkin')
+      block.features = [...features]
+    }
+    state.migrations.checkinDefaultsOff = true
+    persistState()
+  }
   state.memberJoins = state.memberJoins !== null && typeof state.memberJoins === 'object' ? state.memberJoins : {}
   state.announcements = Array.isArray(state.announcements)
     ? state.announcements.filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string').slice(-100)
@@ -3296,8 +3307,9 @@ export async function apply(ctx, config) {
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, '')
       .trim()
-    if (!/^签到[!！。.，,~～]*$/.test(text)) return null
-    if (isGroupAllBlocked(groupOpenid)) return null
+    if (!/^[/／]?签到[!！。.，,~～]*$/.test(text)) return null
+    // 没开启签到（或整群功能关闭）时不要有任何反应
+    if (isGroupAllBlocked(groupOpenid) || isGroupFeatureBlocked(groupOpenid, 'checkin')) return null
     const dateKeyValue = dayKey()
     const key = `${groupOpenid}:${memberOpenid}`
     const record = state.checkins[key] ?? { points: 0, days: 0, lastDate: '', name: '' }
@@ -3352,11 +3364,12 @@ export async function apply(ctx, config) {
     const memberOpenid = String(data.author?.member_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
     const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-    if (!/^(今日运势|今日运程|抽运势)$/.test(text)) return null
-    if (isGroupAllBlocked(groupOpenid) || isGroupFeatureBlocked(groupOpenid, 'fortune')) return '没有开启该功能，请加主人3645411938或1174293395'
-    if (liveConfig.fortuneEnabled !== true) return '今日运势功能未开启。'
+    if (!/^[/／]?(今日运势|今日运程|抽运势)$/.test(text)) return null
+    // 没开启今日运势（或整群功能关闭）时不要有任何反应
+    if (isGroupAllBlocked(groupOpenid) || isGroupFeatureBlocked(groupOpenid, 'fortune')) return null
+    if (liveConfig.fortuneEnabled !== true) return null
     const groups = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
-    if (groups.length > 0 && !groups.includes(groupOpenid)) return '本群未开启今日运势。'
+    if (groups.length > 0 && !groups.includes(groupOpenid)) return null
     const today = dayKey()
     const key = `${groupOpenid}:${memberOpenid}`
     const existing = state.fortunes[key]
@@ -4076,7 +4089,7 @@ export async function apply(ctx, config) {
   }
 
   // 群功能开关：新进群默认全部关闭；「获取信息」是常开功能，不在这个列表里。
-  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'commands', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
+  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'checkin', 'commands', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
 
   function getGroupBlock(groupOpenid) {
     return state.groupBlocks.find((item) => item.groupOpenid === groupOpenid) ?? null
@@ -6761,7 +6774,7 @@ export async function apply(ctx, config) {
 
   const GROUP_FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
-    joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
+    joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势', checkin: '签到',
     commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
     abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述',
     info: '获取信息',
