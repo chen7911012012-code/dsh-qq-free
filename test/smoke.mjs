@@ -1062,7 +1062,11 @@ if (ws) {
   const beforeBlockAll = sent.length
   ws.emit({ op: 0, s: 18, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-BLOCKALL', content: '<@BOT> 你好', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'NORMALUSER1', member_role: 'member' } } })
   await sleep(150)
-  check('群全部屏蔽后不回复', sent.length === beforeBlockAll)
+  const blockAllReply = sent.slice(beforeBlockAll).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-BLOCKALL')
+  const blockAllText = String(blockAllReply?.body?.markdown?.content ?? blockAllReply?.body?.content ?? '')
+  check('群全部屏蔽后被 @ 会提示加主人', blockAllText.includes('该群没有开启任何功能')
+    && blockAllText.includes('3645411938')
+    && blockAllText.includes('1174293395'), blockAllText)
   // 获取信息是常开功能：全部屏蔽也不影响
   const beforeBlockedInfo = sent.length
   ws.emit({
