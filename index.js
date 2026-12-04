@@ -2270,11 +2270,19 @@ export async function apply(ctx, config) {
     const qq = String(entry.qq ?? '').trim()
     if (!/^\d{5,}$/.test(qq)) return false
     if (Number(entry.qqLevel) > 0) return true
+    // 先看本地缓存（同一个 QQ 不重复查）
+    const cached = Number(state.napcatLevels?.[qq])
+    if (Number.isFinite(cached) && cached > 0) {
+      entry.qqLevel = cached
+      return true
+    }
     try {
       const stranger = await napcatClient.getStrangerInfo(qq)
-      const value = Number(stranger?.qqLevel ?? stranger?.level)
+      const value = Number(stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level)
       if (Number.isFinite(value) && value > 0) {
         entry.qqLevel = value
+        state.napcatLevels[qq] = value
+        persistState()
         return true
       }
     } catch {
@@ -2422,6 +2430,10 @@ export async function apply(ctx, config) {
 
   async function sendJoinNotice(entry) {
     const target = { scope: 'group', openid: entry.groupOpenid, name: '入群申请通知' }
+    // 申请人还没入群也能显示 QQ 等级：只要拿到 QQ号，就用资料卡（get_stranger_info）查一次；
+    // 缺 QQ号时先补 QQ号。每次发通知前都检查，避免第一次查失败就永远显示「未知」。
+    if (!/^\d{5,}$/.test(String(entry.qq ?? ''))) await enrichJoinRequest(entry).catch(() => {})
+    await fetchStrangerLevel(entry).catch(() => {})
     const wantAvatar = liveConfig.joinNoticeAvatar !== false
     let avatar = ''
     if (wantAvatar) {
