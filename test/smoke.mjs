@@ -1077,6 +1077,16 @@ if (ws) {
   const blockedInfoReply = sent.slice(beforeBlockedInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-BLOCKED')
   const blockedInfoText = String(blockedInfoReply?.body?.markdown?.content ?? blockedInfoReply?.body?.content ?? '')
   check('全部屏蔽后「获取信息」仍然可用', Boolean(blockedInfoReply) && blockedInfoText.includes('等级：') && blockedInfoText.includes('入群时间'))
+  // 「群信息」也是默认开启（每个群可用），只有管理员/群主/代管能看
+  const beforeBlockedGroupInfo = sent.length
+  ws.emit({
+    op: 0, s: 67, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-GROUPINFO-BLOCKED', content: '<@BOT> 群信息', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN1', member_role: 'admin' } },
+  })
+  await sleep(150)
+  const blockedGroupInfoReply = sent.slice(beforeBlockedGroupInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-GROUPINFO-BLOCKED')
+  const blockedGroupInfoText = String(blockedGroupInfoReply?.body?.markdown?.content ?? blockedGroupInfoReply?.body?.content ?? '')
+  check('全部屏蔽后「群信息」仍然可用', Boolean(blockedGroupInfoReply) && blockedGroupInfoText.includes('群聊信息'), blockedGroupInfoText)
   const blockedFeatureState = (await call('/qq-free/state')).body.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
   check('获取信息不在可开关功能列表里', Boolean(blockedFeatureState)
     && Array.isArray(blockedFeatureState.enabled)
