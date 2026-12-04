@@ -1086,7 +1086,7 @@ if (ws) {
   await sleep(150)
   const blockedGroupInfoReply = sent.slice(beforeBlockedGroupInfo).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-GROUPINFO-BLOCKED')
   const blockedGroupInfoText = String(blockedGroupInfoReply?.body?.markdown?.content ?? blockedGroupInfoReply?.body?.content ?? '')
-  check('全部屏蔽后「群信息」仍然可用', Boolean(blockedGroupInfoReply) && blockedGroupInfoText.includes('群聊信息'), blockedGroupInfoText + ' || frames=' + JSON.stringify(sent.slice(beforeBlockedGroupInfo).map((item) => ({ p: String(item.target).slice(-30), b: item.body }))).slice(0, 700))
+  check('全部屏蔽后「群信息」仍然可用', Boolean(blockedGroupInfoReply) && blockedGroupInfoText.includes('群聊信息'), blockedGroupInfoText)
   const blockedFeatureState = (await call('/qq-free/state')).body.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
   check('获取信息不在可开关功能列表里', Boolean(blockedFeatureState)
     && Array.isArray(blockedFeatureState.enabled)
