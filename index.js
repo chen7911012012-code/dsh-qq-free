@@ -2305,7 +2305,7 @@ export async function apply(ctx, config) {
         const targetName = normalizeGroupName(state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name)
         const applicant = normalizeGroupName(entry.username)
         const matchNames = (item) => [normalizeGroupName(item.requester_nick), normalizeGroupName(item.invitor_nick)]
-        const requesterUin = (item) => String(item?.invitor_uin ?? item?.user_id ?? '').trim()
+        const requesterUin = (item) => String(item?.requester_uin ?? item?.invitor_uin ?? item?.user_id ?? '').trim()
         // 同一个昵称可能有多条历史申请，取最新那条（request_id 越大越新）
         const newest = (list) => list.reduce((best, item) => (Number(item?.request_id ?? 0) >= Number(best?.request_id ?? 0) ? item : best), null)
         let match = null
@@ -4345,6 +4345,25 @@ export async function apply(ctx, config) {
     let metaQq = String(meta?.qq ?? record?.qq ?? '').trim()
     let metaLevel = meta?.level ?? record?.level
     let metaQqLevel = meta?.qqLevel ?? record?.qqLevel
+    // 入群时间 / QQ 资料卡等级：官方接口不开放，用 OneBot 的群成员资料补（资料卡上就有）
+    if (qq.length > 0 && (joinedAt.length === 0 || !(Number(metaQqLevel) > 0))) {
+      try {
+        const groups = await napcatGroups()
+        const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+        const groupId = groupTarget ? await resolveNapcatGroupIdSmart(groupTarget, groups) : ''
+        if (groupId.length > 0) {
+          const detail = await napcatClient.getMemberInfo(groupId, qq)
+          const joinTime = Number(detail?.join_time)
+          if (joinedAt.length === 0 && Number.isFinite(joinTime) && joinTime > 0) {
+            joinedAt = new Date(joinTime * 1000).toISOString()
+          }
+          const levelValue2 = Number(detail?.qq_level)
+          if (Number.isFinite(levelValue2) && levelValue2 > 0) metaQqLevel = levelValue2
+        }
+      } catch {
+        // 取不到就保持未知
+      }
+    }
     const qq = metaQq
     const levelValue = Number(metaLevel)
     const qqLevelValue = Number(metaQqLevel)
