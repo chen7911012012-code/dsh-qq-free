@@ -4782,6 +4782,18 @@ export async function apply(ctx, config) {
     onGroupSeen: (data) => rememberGroupTarget(data),
     onGroupAllBlocked: (groupOpenid) => isGroupAllBlocked(groupOpenid),
     onGroupFeatureBlocked: (groupOpenid, feature) => isGroupFeatureBlocked(groupOpenid, feature),
+    onFeatureNotice: (info) => {
+      const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === info.groupOpenid)?.name || '未知群'
+      const block = getGroupBlock(info.groupOpenid)
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'system',
+        name: '功能提示',
+        text: `群「${groupName}」使用「${info.content}」被判为未开启功能=${info.feature}；群设置=${block ? JSON.stringify({ all: block.all, features: block.features }) : '无'}`,
+        ok: true,
+        kind: 'feature-notice',
+      })
+    },
     onInfoCommand: (data) => handleMemberInfo(data),
     onFortune: (data) => handleFortune(data),
     onCheckIn: (data) => handleCheckIn(data),
