@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
       linkFilter: '自动撤回链接',
       abuseFilter: '自动撤回脏话',
       contentFilter: '自动撤回违规内容',
-      recall: '撤回复述',
+      recall: '撤回复述', checkin: '签到',
     }
 
     // 成员显示名：没有昵称（或旧数据把 openid 当昵称）时退回「成员<尾号>」，不显示 32 位 openid
@@ -2136,7 +2136,7 @@ window.__ModuleLoader__.load({
                       moderation: '违禁词',
                       linkFilter: '自动撤回链接',
                       abuseFilter: '自动撤回脏话',
-                      recall: '撤回复述',
+                      recall: '撤回复述', checkin: '签到',
                       contentFilter: '自动撤回违规内容',
                       info: '获取信息',
                     }
