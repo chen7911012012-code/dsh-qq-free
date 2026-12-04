@@ -4084,7 +4084,11 @@ export async function apply(ctx, config) {
 
   function isGroupAllBlocked(groupOpenid) {
     const block = getGroupBlock(groupOpenid)
-    return block !== null && block.all === true
+    if (block === null) return false
+    if (block.all === true) return true
+    // 逐个功能都关掉，也等于「没开启任何功能」
+    const blocked = new Set(Array.isArray(block.features) ? block.features : [])
+    return GROUP_FEATURES.every((feature) => blocked.has(feature))
   }
 
   function isGroupFeatureBlocked(groupOpenid, feature) {
