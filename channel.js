@@ -381,8 +381,10 @@ export function createChatChannel(deps) {
     // 群信息默认开启（和「获取信息」一样，不跟功能开关走）
     if (/^(群信息|获取群信息)$/.test(value)) return ''
     if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
+    // 同意 / 拒绝 属于「入群申请处理」，不是群管理
+    if (/^(同意|通过|拒绝|不同意)/.test(value)) return 'joinRequest'
     if (/^(添加代管|取消代管)/.test(value)) return 'commands'
-    if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出|同意|通过|拒绝|不同意)/.test(value)) return 'moderation'
+    if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(value)) return 'moderation'
     return 'chat'
   }
 
@@ -655,10 +657,17 @@ export function createChatChannel(deps) {
       && !mentionsBot(data) && !isOpenModerationCommand(data)) return
 
     // 群里管理员用「同意 / 拒绝 <申请号>」处理入群申请：走被动回复，不耗主动消息
-    // 「群信息」默认开启，不受 commands 功能开关限制
-    const wantsGroupInfo = /^(群信息|获取群信息)$/.test(stripMentions(data.content).trim())
+    // 按功能放行：群信息常开；同意/拒绝看「入群申请处理」；禁言/踢人看「群管理」
+    const commandText = stripMentions(data.content).trim()
+    const wantsGroupInfo = /^(群信息|获取群信息)$/.test(commandText)
+    const wantsJoinApproval = /^(同意|通过|拒绝|不同意)(\s|$)/.test(commandText)
+    const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(commandText)
+    const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
+    const allowByFeature = wantsGroupInfo
+      || (wantsJoinApproval && !featureBlocked('joinRequest'))
+      || (wantsModeration && !featureBlocked('moderation'))
     if (scope === 'group' && typeof onGroupCommand === 'function'
-      && (wantsGroupInfo || !(typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'commands')))) {
+      && (allowByFeature || !featureBlocked('commands'))) {
       let commandReply = null
       try {
         commandReply = await onGroupCommand(data)
