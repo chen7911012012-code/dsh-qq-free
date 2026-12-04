@@ -103,6 +103,8 @@ export function createChatChannel(deps) {
   let seq = 0
   let lastHelloAt = 0
   let sessionSavedAt = 0
+  // 群功能全关时，被 @ 的提示 10 秒内只发一次（避免刷屏）
+  const noFeatureNoticeAt = new Map()
 
   // 把网关 session/seq 落盘：进程重启后先尝试 RESUME，补收掉线期间的成员进/退群等事件，
   // 而不是直接 identify 丢掉这段事件（退群事件丢了就再也收不到）。
@@ -459,7 +461,18 @@ export function createChatChannel(deps) {
       // 群功能全部关闭时，「获取信息」仍然可用（进新群也默认可用，不可关闭）
       const blockedUnlessInfo = stripMentions(data.content) === '获取信息'
         && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
-      if (!blockedUnlessInfo) return
+      if (!blockedUnlessInfo) {
+        // 群里没开任何功能，但有人 @ 机器人聊天：回复提示加主人（被动回复，10 秒内只提示一次）
+        const blockedMsgId = String(data.id ?? '')
+        if (type === 'GROUP_MESSAGE_CREATE' && mentionsBot(data) && blockedMsgId.length > 0) {
+          const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
+          if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
+            noFeatureNoticeAt.set(openid, Date.now())
+            await sendReply('group', openid, blockedMsgId, '该群没有开启任何功能，请加主人3645411938或1174293395').catch(() => {})
+          }
+        }
+        return
+      }
     }
     const id = String(data.id ?? '')
     if (id.length === 0 || !remember(id)) return
