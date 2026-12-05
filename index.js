@@ -7145,6 +7145,45 @@ export async function apply(ctx, config) {
     await refreshPublicBaseUrl()
   }
 
+  // 一次性迁移：把「历史生效状态」固化成每个群的开关记录。
+  // 之后 featureEnabled() 只读群开关，不再受全局名单影响，也不会因为「没有记录」而默认开启。
+  if (state.migrations.featureBlockCanonicalized !== true) {
+    const verifyOn = liveConfig.joinVerifyEnabled === true
+    const verifyList = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
+    const fortuneOn = liveConfig.fortuneEnabled === true
+    const fortuneList = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
+    const welcomeOn = liveConfig.welcomeEnabled === true
+    const welcomeList = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
+    const moderationOn = liveConfig.moderationEnabled === true
+    const moderationList = Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : []
+    for (const target of state.targets) {
+      if (target.scope !== 'group') continue
+      const openid = target.openid
+      let block = state.groupBlocks.find((item) => item.groupOpenid === openid)
+      if (!block) {
+        block = { groupOpenid: openid, all: false, features: [], updatedAt: new Date().toISOString() }
+        state.groupBlocks.push(block)
+      }
+      if (block.all === true) continue
+      const blocked = new Set(Array.isArray(block.features) ? block.features : [])
+      // 历史判定（与旧代码一致）→ 没生效的写进屏蔽列表
+      const legacy = {
+        joinVerify: verifyOn && verifyList.includes(openid),
+        fortune: fortuneOn && (fortuneList.length === 0 || fortuneList.includes(openid)),
+        welcome: welcomeOn && (welcomeList.length === 0 || welcomeList.includes(openid)),
+        moderation: moderationOn && (moderationList.length === 0 || moderationList.includes(openid)),
+      }
+      for (const [feature, on] of Object.entries(legacy)) {
+        if (on) blocked.delete(feature)
+        else blocked.add(feature)
+      }
+      block.features = GROUP_FEATURES.filter((item) => blocked.has(item))
+      block.updatedAt = new Date().toISOString()
+    }
+    state.migrations.featureBlockCanonicalized = true
+    persistState()
+    logger.info('qq-free: 已把历史功能开关固化为每群设置（后续只按群开关判定）')
+  }
   // 启动时按「群功能开关」校准一次全局 flag / 名单，修掉历史遗留的两边不一致。
   // 这样不管以前是哪套配置写的，启动后「后台显示」和「实际生效」一定一致。
   try {
