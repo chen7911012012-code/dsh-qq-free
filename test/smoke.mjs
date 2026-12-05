@@ -402,6 +402,36 @@ if (ws) {
   const chatQaReply = sent.slice(beforeChatQa).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHAT-QA')
   check('闲聊语气的问题也优先用问答库答案', Boolean(chatQaReply) && JSON.stringify(chatQaReply.body).includes('库里的摸鱼答案'), JSON.stringify(chatQaReply?.body))
 
+  // 问答库三种触发方式
+  // 1) 只认关键词：闲聊里提到关键词不触发，整句命中才触发
+  await call('/qq-free/qa', 'POST', { action: 'trigger-mode', mode: 'keyword' })
+  const beforeModeKeyword = sent.length
+  ws.emit({ op: 0, s: 60, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-QA-MIX', content: '<@BOT> 今天摸鱼吗', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  await sleep(200)
+  const mixedReply = sent.slice(beforeModeKeyword).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QA-MIX')
+  check('只认关键词：闲聊里带关键词不用库答案', !JSON.stringify(mixedReply?.body ?? {}).includes('库里的摸鱼答案'), JSON.stringify(mixedReply?.body))
+  const beforeModeKeywordHit = sent.length
+  ws.emit({ op: 0, s: 61, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-QA-EXACT', content: '<@BOT> 摸鱼', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  await sleep(200)
+  const exactReply = sent.slice(beforeModeKeywordHit).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QA-EXACT')
+  check('只认关键词：整句命中关键词用库答案', JSON.stringify(exactReply?.body ?? {}).includes('库里的摸鱼答案'), JSON.stringify(exactReply?.body))
+
+  // 2) 只认 @机器人：未 @ 时用宽松匹配也不触发
+  await call('/qq-free/qa', 'POST', { action: 'trigger-mode', mode: 'at' })
+  const beforeModeAt = sent.length
+  ws.emit({ op: 0, s: 62, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-QA-NOAT', content: '摸鱼', group_openid: GROUP, mentions: [], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  await sleep(200)
+  check('只认 @机器人：未 @ 不回复', sent.slice(beforeModeAt).length === 0, JSON.stringify(sent.slice(beforeModeAt).map((i) => i.body)))
+
+  // 3) 两者都认：@ 时宽松匹配生效
+  await call('/qq-free/qa', 'POST', { action: 'trigger-mode', mode: 'both' })
+  const beforeModeBoth = sent.length
+  ws.emit({ op: 0, s: 63, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-QA-BOTH', content: '<@BOT> 今天摸鱼吗', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  await sleep(200)
+  const bothReply = sent.slice(beforeModeBoth).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QA-BOTH')
+  check('两者都认：@ 时宽松匹配用库答案', JSON.stringify(bothReply?.body ?? {}).includes('库里的摸鱼答案'), JSON.stringify(bothReply?.body))
+  check('问答触发方式存进配置', (await call('/qq-free/state')).body.qaTriggerMode === 'both')
+
   // 模型返回空文本时要有兜底提示，不能静默不回复
   llmEmpty = true
   const beforeEmpty = sent.length
