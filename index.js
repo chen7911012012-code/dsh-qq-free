@@ -6621,6 +6621,12 @@ export async function apply(ctx, config) {
       error.statusCode = 403
       throw error
     }
+    // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
+    if (!featureEnabled(resolved.page.group.openid, 'auto')) {
+      const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
+      error.statusCode = 403
+      throw error
+    }
     const target = String(mention ?? '').trim()
     if (target.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(target)) throw new Error('@成员 openid 不合法')
     const results = await sendTargets(`group:${resolved.page.group.openid}`, text, target.length > 0
@@ -6738,6 +6744,12 @@ export async function apply(ctx, config) {
       throw error
     }
     if (action === 'say' || action === 'generate') {
+      // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
+      if (!featureEnabled(groupOpenid, 'auto')) {
+        const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
+        error.statusCode = 403
+        throw error
+      }
       const text = action === 'say' ? String(body.text ?? '') : await composeLine(String(body.topic ?? ''))
       if (text.trim().length === 0) throw new Error('消息不能为空')
       // 分群网页可以 @ 本群成员；openid 只做格式校验，名字由发送逻辑自己查
