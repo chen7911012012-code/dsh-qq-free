@@ -8737,6 +8737,13 @@ export async function apply(ctx, config) {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
         const action = String(body.action ?? 'add')
+        if (action === 'trigger-mode') {
+          const mode = String(body.mode ?? '')
+          if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
+          saveConfigPatch({ qaTriggerMode: mode })
+          sendJson(res, 200, { ok: true, mode, qaTriggerMode: mode })
+          return
+        }
         if (action === 'add') {
           const saved = addQaEntry({
             question: body.question,
