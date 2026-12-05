@@ -1271,6 +1271,18 @@ if (ws) {
   await sleep(200)
   const slashCheckin = sent.slice(beforeSlashCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-SLASH')
   check('「@机器人 /签到」也能签到', Boolean(slashCheckin) && String(slashCheckin.body?.content ?? '').includes('签到成功'), String(slashCheckin?.body?.content ?? ''))
+  // 官方 @ 格式 <qqbot-at-user id="..."/> + 紧跟斜杠指令（无空格）
+  const beforeOfficialAt = sent.length
+  ws.emit({ op: 0, s: 53, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-OFFICIAL-AT', content: `<qqbot-at-user id="BOT"/>/签到`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN4', member_nickname: '官方艾特', member_role: 'member' } } })
+  await sleep(200)
+  const officialAtCheckin = sent.slice(beforeOfficialAt).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-OFFICIAL-AT')
+  check('官方 <qqbot-at-user/> 紧跟 /签到 能识别', Boolean(officialAtCheckin) && String(officialAtCheckin.body?.content ?? '').includes('签到成功'), String(officialAtCheckin?.body?.content ?? ''))
+  // 群管理命令同样支持官方 @ 格式 + 斜杠
+  const beforeOfficialCmd = sent.length
+  ws.emit({ op: 0, s: 54, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-OFFICIAL-CMD', content: `<qqbot-at-user id="BOT"/> 群信息`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN1', member_role: 'admin' } } })
+  await sleep(200)
+  const officialCmd = sent.slice(beforeOfficialCmd).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-OFFICIAL-CMD')
+  check('官方 @ 格式下「群信息」能识别', Boolean(officialCmd) && String(officialCmd.body?.content ?? '').includes('群聊信息'), String(officialCmd?.body?.content ?? ''))
   // 没开启签到 / 今日运势的群：发这两个指令不要有任何反应
   await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat'] })
   const beforeSilent = sent.length
