@@ -16,17 +16,22 @@ const pluginDir = resolve(here, '..')
 
 function dataDirCandidates() {
   const list = []
-  if (process.env.DSH_PROFILE_DIR) list.push(join(process.env.DSH_PROFILE_DIR.trim(), '.qq-free'))
+  // 运行中的插件优先用 DSH_HOME/qq-free，其次 profile 目录，最后 ~/.dsh/qq-free。
+  // 顺序很重要：profile 目录里可能有一个「空的 config.json」，先读到它就会误报「没有配置 token」。
   if (process.env.DSH_HOME) list.push(join(process.env.DSH_HOME.trim(), 'qq-free'))
+  if (process.env.DSH_PROFILE_DIR) list.push(join(process.env.DSH_PROFILE_DIR.trim(), '.qq-free'))
   list.push(join(homedir(), '.dsh', 'qq-free'))
   return [...new Set(list)]
 }
 
+// 只接受「有 githubToken」的配置，避免被空配置挡住
 let config = null
 let configFile = ''
 for (const dir of dataDirCandidates()) {
   try {
-    config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'))
+    const candidate = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'))
+    if (String(candidate.githubToken || '').trim().length === 0) continue
+    config = candidate
     configFile = join(dir, 'config.json')
     break
   } catch {
@@ -34,9 +39,10 @@ for (const dir of dataDirCandidates()) {
   }
 }
 if (config === null) {
-  console.error(`读取配置失败：找不到 config.json（找过 ${dataDirCandidates().join('、')}）`)
+  console.error(`读取配置失败：没有找到带 githubToken 的 config.json（找过 ${dataDirCandidates().join('、')}）`)
   process.exit(1)
 }
+console.log(`配置来源：${configFile}`)
 
 const owner = String(config.githubOwner || '').trim()
 const repo = String(config.githubRepo || '').trim()
