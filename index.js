@@ -1920,9 +1920,9 @@ export async function apply(ctx, config) {
         updatedAt: perGroup.updatedAt || '',
       }
     }
-    const only = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
+    // 是否开启只看群功能开关（全局名单由 reconcileFeatureConfig 派生维护）
     return {
-      enabled: liveConfig.welcomeEnabled === true && (only.length === 0 || only.includes(groupOpenid)),
+      enabled: featureEnabled(groupOpenid, 'welcome'),
       text: String(liveConfig.welcomeText ?? ''),
       perGroup: false,
       updatedAt: '',
@@ -2774,11 +2774,8 @@ export async function apply(ctx, config) {
   }
 
   function verifyGroupEnabled(groupOpenid) {
-    if (liveConfig.joinVerifyEnabled !== true) return false
-    // 群功能开关里关掉「入群人机验证」也视为关闭（两处配置保持一致）
-    if (isGroupFeatureBlocked(groupOpenid, 'joinVerify')) return false
-    const groups = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
-    return groups.includes(groupOpenid)
+    // 只认群功能开关；全局名单由 reconcileFeatureConfig 自动派生
+    return featureEnabled(groupOpenid, 'joinVerify')
   }
 
   async function isGroupAllMuted(groupOpenid) {
@@ -3365,11 +3362,8 @@ export async function apply(ctx, config) {
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
     const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
     if (!/^[/／]?(今日运势|今日运程|抽运势)$/.test(text)) return null
-    // 没开启今日运势（或整群功能关闭）时不要有任何反应
-    if (isGroupAllBlocked(groupOpenid) || isGroupFeatureBlocked(groupOpenid, 'fortune')) return null
-    if (liveConfig.fortuneEnabled !== true) return null
-    const groups = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
-    if (groups.length > 0 && !groups.includes(groupOpenid)) return null
+    // 没开启今日运势（或整群功能关闭）时不要有任何反应；只认群功能开关
+    if (!featureEnabled(groupOpenid, 'fortune')) return null
     const today = dayKey()
     const key = `${groupOpenid}:${memberOpenid}`
     const existing = state.fortunes[key]
@@ -3947,9 +3941,8 @@ export async function apply(ctx, config) {
     const text = compact(plain)
 
     // 1) 违禁词：管理员自己配的词，受「违禁词」开关和群名单控制
-    const wordsEnabled = liveConfig.moderationEnabled === true
-      && (Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : []).includes(groupOpenid)
-      && !isGroupFeatureBlocked(groupOpenid, 'moderation')
+    // 只认群功能开关（全局名单由 reconcileFeatureConfig 派生）
+    const wordsEnabled = featureEnabled(groupOpenid, 'moderation')
     const rawWords = wordsEnabled
       ? (Array.isArray(liveConfig.bannedWords) ? liveConfig.bannedWords : [])
         .map((word) => ({ raw: String(word).trim(), key: compact(word) }))
@@ -4093,6 +4086,74 @@ export async function apply(ctx, config) {
 
   function getGroupBlock(groupOpenid) {
     return state.groupBlocks.find((item) => item.groupOpenid === groupOpenid) ?? null
+  }
+
+  /**
+   * 功能是否对某个群生效——**唯一判定入口**。
+   *
+   * 以前「群功能开关(groupBlocks)」和「全局名单(fortuneGroups 等)」两套并行，
+   * 语义还相反（welcome 名单为空=全部群，moderation 名单为空=没有群），
+   * 于是常出现「后台看着开了、实际不生效」。现在统一为：
+   *   1. 群功能开关是唯一真相（all=true 或 features 里有该功能 = 关闭）
+   *   2. 全局 flag 只作为「功能总开关」，reconcile 会按群开关自动置为 true
+   *   3. 全局名单不再参与判断，只由 reconcile 派生维护，供界面展示
+   */
+  const ALWAYS_ON_FEATURES = new Set(['info'])
+  function featureEnabled(groupOpenid, feature) {
+    if (ALWAYS_ON_FEATURES.has(feature)) return true
+    if (isGroupFeatureBlocked(groupOpenid, feature)) return false
+    return true
+  }
+
+  // 全局 flag 键（功能总开关）
+  const FEATURE_FLAG_KEYS = {
+    welcome: 'welcomeEnabled',
+    joinVerify: 'joinVerifyEnabled',
+    fortune: 'fortuneEnabled',
+    moderation: 'moderationEnabled',
+    inactiveCleanup: 'inactiveCleanupEnabled',
+  }
+  // 全局名单键（派生数据，只用于界面展示）
+  const FEATURE_GROUP_KEYS = {
+    welcome: 'welcomeGroups',
+    joinVerify: 'joinVerifyGroups',
+    fortune: 'fortuneGroups',
+    moderation: 'moderationGroups',
+    inactiveCleanup: 'inactiveCleanupGroups',
+  }
+
+  /**
+   * 把「群功能开关」和「全局 flag / 全局名单」对齐：群开关是唯一真相。
+   * 启动时跑一次、每次保存群开关或全局设置后跑一次，杜绝两边不一致。
+   */
+  function reconcileFeatureConfig({ persist = true } = {}) {
+    const groups = state.targets.filter((item) => item.scope === 'group').map((item) => item.openid)
+    const patch = {}
+    let changed = false
+    for (const [feature, flagKey] of Object.entries(FEATURE_FLAG_KEYS)) {
+      const listKey = FEATURE_GROUP_KEYS[feature]
+      const enabledInGroups = groups.filter((openid) => featureEnabled(openid, feature))
+      const current = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
+      // 名单 = 实际开启的群（保持已有顺序，去掉不该有的，补上缺的）
+      const next = current.filter((openid) => enabledInGroups.includes(openid))
+      for (const openid of enabledInGroups) if (!next.includes(openid)) next.push(openid)
+      if (next.length !== current.length || next.some((openid, index) => openid !== current[index])) {
+        patch[listKey] = next
+        changed = true
+      }
+      // flag：有群开启就为 true（关闭时保持关闭，不主动打开用户没开的）
+      if (enabledInGroups.length > 0 && liveConfig[flagKey] !== true) {
+        patch[flagKey] = true
+        changed = true
+      }
+    }
+    if (changed) {
+      saveConfigPatch(patch)
+      logger.info('qq-free: 已按群功能开关对齐全局设置' + Object.keys(patch).join('、'))
+    } else if (persist) {
+      persistState()
+    }
+    return { changed, patch }
   }
 
   function isGroupAllBlocked(groupOpenid) {
