@@ -7045,7 +7045,8 @@ export async function apply(ctx, config) {
       }
       publicBaseDetect.detected = detected
       publicBaseDetect.lastError = ''
-      if (String(liveConfig.publicBaseUrl || '').trim() === detected) return
+      // 已经手动/自动配置过固定地址时不要覆盖（地址本身没变，只是把 Funnel 路由修回本端口）
+      if (String(liveConfig.publicBaseUrl || '').trim().length > 0) return
       saveConfigPatch({ publicBaseUrl: detected })
       appendLog({
         at: new Date().toISOString(), scope: 'system', name: '公网地址',
