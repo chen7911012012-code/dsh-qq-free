@@ -6979,12 +6979,7 @@ export async function apply(ctx, config) {
       return
     }
     if (request.kind === 'joinVerify') {
-      const current = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
-      const groups = payload.enabled === true
-        ? [...new Set([...current, groupOpenid])]
-        : current.filter((item) => item !== groupOpenid)
-      saveConfigPatch({ joinVerifyEnabled: groups.length > 0, joinVerifyGroups: groups })
-      // 单独板块开关 ↔ 群功能开关里的「入群人机验证」，保持一致
+      // 只改群功能开关；全局名单/flag 由 deriveGlobalFeatureConfig 自动派生
       setGroupBlockFeatureEnabled(groupOpenid, 'joinVerify', payload.enabled === true)
       return
     }
@@ -7006,14 +7001,7 @@ export async function apply(ctx, config) {
       return
     }
     if (request.kind === 'fortune') {
-      const configured = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
-      const allGroups = state.targets.filter((item) => item.scope === 'group').map((item) => item.openid)
-      const current = configured.length > 0 ? configured : allGroups
-      const groups = payload.enabled === true
-        ? [...new Set([...current, groupOpenid])]
-        : current.filter((item) => item !== groupOpenid)
-      saveConfigPatch({ fortuneEnabled: payload.enabled === true || groups.length > 0, fortuneGroups: groups })
-      // 单独板块开关 ↔ 群功能开关里的「今日运势」，保持一致
+      // 只改群功能开关；全局名单/flag 由 deriveGlobalFeatureConfig 自动派生
       setGroupBlockFeatureEnabled(groupOpenid, 'fortune', payload.enabled === true)
       return
     }
