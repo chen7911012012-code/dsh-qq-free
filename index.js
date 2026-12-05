@@ -6761,6 +6761,12 @@ export async function apply(ctx, config) {
       return { results }
     }
     if (action === 'media') {
+      // 发图片/文件也属于「自主发言」，同样受群功能开关限制
+      if (!featureEnabled(groupOpenid, 'auto')) {
+        const error = new Error('该群未开启「自主发言」，分群网页不能发图片/文件（请在后台开启该群自主发言）')
+        error.statusCode = 403
+        throw error
+      }
       const caption = typeof body.caption === 'string' ? body.caption : ''
       const mention = String(body.mention ?? '').trim()
       if (mention.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(mention)) throw new Error('@成员 openid 不合法')
@@ -6782,6 +6788,12 @@ export async function apply(ctx, config) {
       })
     }
     if (action === 'mute' || action === 'unmute' || action === 'kick') {
+      // 禁言/踢人属于「群管理」，群没开启时不允许分群网页操作
+      if (!featureEnabled(groupOpenid, 'moderation')) {
+        const error = new Error('该群未开启「群管理」，分群网页不能禁言/踢人（请在后台开启该群群管理）')
+        error.statusCode = 403
+        throw error
+      }
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
       const groupPath = `/v2/groups/${encodeURIComponent(groupOpenid)}`
       if (action === 'kick') {
