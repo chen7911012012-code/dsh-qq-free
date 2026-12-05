@@ -7,7 +7,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>QQ 自由发言控制台</title>
+<title>QQ机器人控制台</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -54,7 +54,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 <body>
 <div class="wrap">
   <div>
-    <h1>QQ 自由发言控制台</h1>
+    <h1>QQ机器人控制台</h1>
     <p class="sub">发送 · 自动发言 · 问答 · 管理 · 设置（手机可用）</p>
   </div>
 
@@ -322,6 +322,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <div class="muted" id="napcatStatus">状态：加载中…</div>
         <button id="napcatSyncBtn">用 NapCat 同步成员昵称</button>
         <div class="notice hidden" id="napcatNotice"></div>
+      </div>
+
+      <div class="card">
+        <strong style="font-size:14px">权限完整性自检</strong>
+        <div class="muted">自动测试本群需要的能力（读群信息、成员资料、成员列表、禁言、入群申请、OneBot 连接）是否可用，并告诉你缺什么权限。</div>
+        <button id="permCheckBtn">测试本群权限</button>
+        <pre id="permCheckResult" class="muted" style="white-space:pre-wrap;margin:8px 0 0"></pre>
+        <div class="notice hidden" id="permCheckNotice"></div>
       </div>
 
       <div class="card">
@@ -1371,8 +1379,23 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
       .catch(function (e) { notice($('clNotice'), e.message, 'err') })
   }
-  $('joinDetectSave').onclick = function () {
-    post('/api/joinDetect', { source: $('joinDetectSource').value })
+  $('permCheckBtn').onclick = function () {
+    var target = (state.targets || []).filter(function (t) { return t.scope === 'group' })[0]
+    if (!target) { notice($('permCheckNotice'), '先添加一个群聊目标', 'err'); return }
+    var groupOpenid = ($('featureGroup') && $('featureGroup').value) || target.openid
+    $('permCheckBtn').disabled = true
+    $('permCheckResult').textContent = '检测中…'
+    post('/api/permissionCheck', { groupOpenid: groupOpenid })
+      .then(function (result) {
+        var info = (result && (result.result || result)) || {}
+        $('permCheckResult').textContent = info.text || '（没有返回内容）'
+        notice($('permCheckNotice'), info.ok ? '权限正常' : '发现问题，见下方清单', info.ok ? 'ok' : 'err')
+      })
+      .catch(function (e) { notice($('permCheckNotice'), e.message, 'err'); $('permCheckResult').textContent = '' })
+      .finally(function () { $('permCheckBtn').disabled = false })
+  }
+
+  $('joinDetectSave').onclick = function () {    post('/api/joinDetect', { source: $('joinDetectSource').value })
       .then(function (result) {
         notice($('joinDetectNotice'), '已保存：' + (result && result.source === 'onebot' ? 'OneBot 事件' : '官方机器人事件'), 'ok')
         loadState(true)
