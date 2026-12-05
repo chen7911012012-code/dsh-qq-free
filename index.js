@@ -4565,7 +4565,7 @@ export async function apply(ctx, config) {
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/^[/／]\s*/, '')
-    if (!/^(获取信息|群信息|获取群信息)$/.test(text)) return null
+    if (!/^获取信息$/.test(text)) return null
     const role = String(data.author?.member_role ?? '')
     const askerOpenid = String(data.author?.member_openid ?? '')
     if (role !== 'admin' && role !== 'owner' && !isOwnerMember(askerOpenid)) {
