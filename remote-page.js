@@ -540,6 +540,10 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     })
 
     var qaList = $('qaList'); qaList.innerHTML = ''
+    // 问答库触发方式回显
+    if ($('qaTriggerMode') && state.qaTriggerMode) {
+      if (document.activeElement !== $('qaTriggerMode')) $('qaTriggerMode').value = state.qaTriggerMode
+    }
     ;(Array.isArray(state.qa) ? state.qa : []).slice(0, 50).forEach(function (item) {
       var div = document.createElement('div'); div.className = 'item'
       var main = document.createElement('div'); main.className = 'item-main'
