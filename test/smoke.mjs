@@ -1276,6 +1276,24 @@ if (ws) {
     JSON.stringify(silentReplies.map((item) => item.body?.content)).slice(0, 300))
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
 
+  // 回归：群开关是唯一真相——开启功能后立刻生效，不改全局设置也不会被误判成关闭
+  for (const [feature, flagKey, listKey] of [
+    ['welcome', 'welcomeEnabled', 'welcomeGroups'],
+    ['fortune', 'fortuneEnabled', 'fortuneGroups'],
+    ['joinVerify', 'joinVerifyEnabled', 'joinVerifyGroups'],
+    ['moderation', 'moderationEnabled', 'moderationGroups'],
+  ]) {
+    await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: [] })
+    await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: [feature] })
+    const st = (await call('/qq-free/state')).body
+    const stateRow = st.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
+    check(`开启「${feature}」后功能开关立刻生效`, Array.isArray(stateRow?.enabled) && stateRow.enabled.includes(feature),
+      JSON.stringify(stateRow))
+    check(`开启「${feature}」后全局总开关自动点亮`, st[feature === 'moderation' ? 'moderation' : feature]?.enabled === true
+      || st[feature]?.enabled === true, JSON.stringify({ feature, cfg: st[feature] }))
+  }
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+
   result = await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
   })
