@@ -88,6 +88,8 @@ export function createChatChannel(deps) {
   const onMemberActivity = deps.onMemberActivity
   const onGroupAllBlocked = deps.onGroupAllBlocked
   const onGroupFeatureBlocked = deps.onGroupFeatureBlocked
+  // 私聊闲聊总开关（默认开启，可在面板/主网页关闭）
+  const onPrivateChatEnabled = deps.onPrivateChatEnabled
   const onInfoCommand = deps.onInfoCommand
   const onFortune = deps.onFortune
   const onCheckIn = deps.onCheckIn
@@ -694,6 +696,26 @@ export function createChatChannel(deps) {
     // 群全量消息事件只有 @ 机器人的那条才处理，避免对每条群消息都插嘴
     if (scope === 'group' && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'chat')) return
     if (type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)) return
+    // 私聊：只走「闲聊」，且必须开着私聊闲聊才回复（不处理签到/运势/禁言等任何指令）
+    if (scope === 'c2c') {
+      if (typeof onPrivateChatEnabled === 'function' && onPrivateChatEnabled() !== true) return
+      const privateQuestion = stripMentions(data.content)
+      if (privateQuestion.length === 0) return
+      if (id.length === 0 || !remember(id)) return
+      status.messages += 1
+      status.lastEventAt = new Date().toISOString()
+      const privateKey = `c2c:${openid}`
+      const privatePrev = queues.get(privateKey) ?? Promise.resolve()
+      const privateNext = privatePrev
+        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName }))
+        .catch((error) => {
+          const message = error instanceof Error ? error.message : String(error)
+          setStatus({ lastError: message })
+          logger.warn(`qq-free channel: 私聊处理失败: ${message}`)
+        })
+      queues.set(privateKey, privateNext)
+      return
+    }
     const question = stripMentions(data.content)
 
     status.messages += 1
