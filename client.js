@@ -308,6 +308,7 @@ window.__ModuleLoader__.load({
       const [joinDetectSource, setJoinDetectSource] = useState('official')
       const [permCheckGroup, setPermCheckGroup] = useState('')
       const [permCheckText, setPermCheckText] = useState('')
+      const [qaTriggerMode, setQaTriggerMode] = useState('both')
       const [napcatRosterGroup, setNapcatRosterGroup] = useState('')
       const [napcatRoster, setNapcatRoster] = useState([])
       const [napcatRosterBusy, setNapcatRosterBusy] = useState(false)
@@ -469,6 +470,7 @@ window.__ModuleLoader__.load({
           setNapcatUrl(String(data.napcat.wsUrl || data.napcat.url || 'ws://127.0.0.1:3001'))
         }
         if (data.joinDetect) setJoinDetectSource(data.joinDetect.source === 'onebot' ? 'onebot' : 'official')
+        if (data.qaTriggerMode) setQaTriggerMode(['keyword', 'at', 'both'].includes(data.qaTriggerMode) ? data.qaTriggerMode : 'both')
         if (cleanupForm === null && data.inactiveCleanup) {
           setCleanupForm({
             enabled: data.inactiveCleanup.enabled === true,
@@ -1108,8 +1110,12 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', 'NapCat 同步设置已保存。')
       }
 
-      async function runPermissionCheck() {
-        const result = await run('perm-check', () => request('/qq-free/permission-check', { groupOpenid: permCheckGroup }))
+      async function saveQaTrigger() {
+        const result = await run('qa-trigger', () => request('/qq-free/qa', { action: 'trigger-mode', mode: qaTriggerMode }))
+        if (result !== null) flash('ok', '问答库触发方式已保存。')
+      }
+
+      async function runPermissionCheck() {        const result = await run('perm-check', () => request('/qq-free/permission-check', { groupOpenid: permCheckGroup }))
         if (result === null) return
         const info = result.result ?? result
         setPermCheckText(String(info.text ?? '（没有返回内容）'))
@@ -1682,10 +1688,30 @@ window.__ModuleLoader__.load({
               })()),
 
             h(Card, {
+              title: '问答库触发方式',
+              wide: true,
+              hint: '「只认关键词」：只有整句正好是问题原文或关键词才用库答案，闲聊里带个词不会误触发；'
+                + '「只认 @机器人」：只有 @ 机器人提问才查库；「两者都认」：@ 时宽松匹配，未 @ 只认关键词。',
+            },
+              h('div', { className: 'qqf-row' },
+                h('select', {
+                  className: 'qqf-select',
+                  value: qaTriggerMode,
+                  onChange: (event) => setQaTriggerMode(event.target.value),
+                },
+                  h('option', { value: 'keyword' }, '只认关键词（整句命中）'),
+                  h('option', { value: 'at' }, '只认 @机器人 时的提问'),
+                  h('option', { value: 'both' }, '两者都认')),
+                h('button', {
+                  className: 'qqf-btn',
+                  disabled: busy !== '',
+                  onClick: () => void saveQaTrigger(),
+                }, busy === 'qa-trigger' ? '保存中…' : '保存触发方式'))),
+
+            h(Card, {
               title: '问答库',
               wide: true,
-              hint: '群友 @ 机器人提问时，它会先查这里的答案，再决定怎么回；网页里也能查，并可一键发到 QQ。'
-                + '注意：官方只把 @ 机器人的群消息下发给机器人，普通群消息里的关键词触发做不到。',
+              hint: '群友 @ 机器人提问时，它会先查这里的答案，再决定怎么回；网页里也能查，并可一键发到 QQ。',
               actions: h('span', { className: 'qqf-hint' }, `共 ${qa.stats.count} 条 · 命中 ${qa.stats.hits} 次`),
             },
               h('div', { className: 'qqf-row' },
