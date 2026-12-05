@@ -6780,6 +6780,10 @@ export async function apply(ctx, config) {
         everyDays: Number(liveConfig.inactiveCleanupEveryDays) || 7,
         monthDay: Number(liveConfig.inactiveCleanupMonthDay) || 1,
       },
+      // 问答库触发方式（分群网页也能看/改）
+      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
+        ? String(liveConfig.qaTriggerMode)
+        : 'both',
       fortune: {
         enabled: liveConfig.fortuneEnabled === true
           && ((Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []).length === 0
@@ -7067,6 +7071,13 @@ export async function apply(ctx, config) {
     }
     if (action === 'fortune-save') {
       return requestOrApplyToggle(groupOpenid, 'fortune', body.enabled === true)
+    }
+    if (action === 'qa-trigger-mode') {
+      // 分群网页也能改问答库触发方式：这是设置项，直接生效
+      const mode = String(body.mode ?? '')
+      if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
+      saveConfigPatch({ qaTriggerMode: mode })
+      return { ok: true, mode }
     }
     if (action === 'cleanup-save') {
       const payload = {
