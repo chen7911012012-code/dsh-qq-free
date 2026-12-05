@@ -6550,7 +6550,7 @@ export async function apply(ctx, config) {
         records: Object.values(state.fortunes)
           .filter((item) => item && item.groupOpenid === groupOpenid)
           .sort((left, right) => String(right.date ?? '').localeCompare(String(left.date ?? '')))
-          .slice(0, 50),
+          .slice(0, 10),
       },
     }
   }
