@@ -1940,8 +1940,8 @@ export async function apply(ctx, config) {
       updatedAt: new Date().toISOString(),
     }
     persistState()
-    // 单群欢迎开关 ↔ 群功能开关里的「入群欢迎」，保持一致
-    try { setGroupBlockFeatureEnabled(openid, 'welcome', enabled === true) } catch { /* ignore */ }
+    // 注意：这里**不**去改群功能开关。群功能开关是总闸，单群欢迎只是它的从属配置，
+    // 从属配置不能反过来打开总闸（否则用户关掉功能后，保存一次单群设置又被打开）。
     return getGroupWelcome(openid)
   }
 
@@ -3134,7 +3134,9 @@ export async function apply(ctx, config) {
   async function runInactiveCleanup(force = false) {
     if (cleanupBusy) return { skipped: true }
     if (!force && liveConfig.inactiveCleanupEnabled !== true) return { skipped: true }
-    const enabledGroups = Array.isArray(liveConfig.inactiveCleanupGroups) ? liveConfig.inactiveCleanupGroups : []
+    const enabledGroups = (Array.isArray(liveConfig.inactiveCleanupGroups) ? liveConfig.inactiveCleanupGroups : [])
+      // 沉默清理属于「群管理命令」能力：该群没开启就跳过
+      .filter((groupOpenid) => featureEnabled(groupOpenid, 'commands'))
     if (enabledGroups.length === 0) return { skipped: true }
     cleanupBusy = true
     const now = new Date()
@@ -3830,6 +3832,11 @@ export async function apply(ctx, config) {
 
   /** 官方撤回接口失败时，用 NapCat 兜底撤回：按「同群 + 同一 QQ 号 + 时间 ±20 秒 + 文本对得上」找到那条消息再删。 */
   async function recallViaNapCat(groupOpenid, memberOpenid, memberName, timestamp, contentText) {
+    // 群没有开启「违禁词/自动撤回」能力时，绝不动别人的消息
+    if (!featureEnabled(groupOpenid, 'moderation')
+      && !featureEnabled(groupOpenid, 'linkFilter')
+      && !featureEnabled(groupOpenid, 'abuseFilter')
+      && !featureEnabled(groupOpenid, 'contentFilter')) return false
     if (napcatClient.status().connected !== true) return false
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     if (!target) return false
@@ -4123,12 +4130,15 @@ export async function apply(ctx, config) {
     if (ALWAYS_ON_FEATURES.has(feature)) return true
     const block = getGroupBlock(groupOpenid)
     if (block === null) {
-      // 没有开关记录（比如刚被拉进的新群）：按该功能的总开关默认，
-      // 统一语义为「空名单 = 全部群」，不再出现某功能「名单为空等于没人开」的矛盾。
+      // 没有开关记录：严格按「新群默认关闭全部功能」策略。
+      // 以前这里会退回全局总开关（默认多为 true），于是新群/漏配群会「没开也有功能」。
+      // 现在只有显式关掉该策略时，才按全局总开关兜底。
+      if (liveConfig.defaultBlockNewGroups === true) return false
       const flagKey = FEATURE_FLAG_KEYS[feature]
       return flagKey === undefined ? true : liveConfig[flagKey] === true
     }
-    return isGroupFeatureBlocked(groupOpenid, feature) !== true
+    if (block.all === true) return false
+    return !(Array.isArray(block.features) && block.features.includes(feature))
   }
 
 
