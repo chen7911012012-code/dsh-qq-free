@@ -150,6 +150,19 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
     <div class="pane hidden" id="pane-qa">
       <div class="card">
+        <strong style="font-size:14px">问答库触发方式</strong>
+        <div class="muted">决定群里的消息什么时候会用问答库回答。</div>
+        <div class="row">
+          <select id="qaTriggerMode" class="grow">
+            <option value="keyword">只认关键词（必须整句命中问题或关键词）</option>
+            <option value="at">只认 @机器人 时的提问</option>
+            <option value="both">两者都认（@机器人宽松匹配，未 @ 只认关键词）</option>
+          </select>
+          <button id="qaTriggerSave">保存</button>
+        </div>
+        <div class="notice hidden" id="qaTriggerNotice"></div>
+      </div>
+      <div class="card">
         <strong style="font-size:14px">问答库</strong>
         <div class="list" id="qaList"></div>
         <div class="row" style="margin-top:6px">
@@ -1433,6 +1446,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       .catch(function (e) { notice($('qaNotice'), e.message, 'err') })
   }
   $('qaRefresh').onclick = function () { loadState(true) }
+  $('qaTriggerSave').onclick = function () {
+    post('/api/qa', { action: 'trigger-mode', mode: $('qaTriggerMode').value })
+      .then(function (result) {
+        notice($('qaTriggerNotice'), '已保存：' + ({ keyword: '只认关键词', at: '只认 @机器人', both: '两者都认' }[$('qaTriggerMode').value] || ''), 'ok')
+        loadState(true)
+      })
+      .catch(function (e) { notice($('qaTriggerNotice'), e.message, 'err') })
+  }
   $('joinsRefresh').onclick = function () {
     post('/api/group-admin', { action: 'list', groupOpenid: (state.targets.filter(function (t) { return t.scope === 'group' })[0] || {}).openid || '' })
       .then(function () { notice($('modNotice'), '已刷新', 'ok') }).catch(function (e) { notice($('modNotice'), e.message, 'err') })
