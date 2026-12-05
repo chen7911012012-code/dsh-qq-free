@@ -7175,15 +7175,9 @@ export async function apply(ctx, config) {
       // 从旧黑名单推导「当时确实生效」的功能，避免迁移后用户原本能用的功能突然全灭
       const on = []
       if (block.all !== true) {
+        const blocked = new Set(Array.isArray(block.features) ? block.features : [])
         for (const feature of GROUP_FEATURES) {
-          if (Array.isArray(block.features) && block.features.includes(feature)) continue
-          // 严格按旧代码的真实语义还原「当时是否真的生效」：
-          //   joinVerify / moderation：名单为空 = 一个群都不开（必须明确列出）
-          //   fortune / welcome：名单为空 = 全部群（空表示不限）
-          if (feature === 'joinVerify' && !verifyList.has(openid)) continue
-          if (feature === 'moderation' && !moderationList.has(openid)) continue
-          if (feature === 'fortune' && fortuneList.size > 0 && !fortuneList.has(openid)) continue
-          if (feature === 'welcome' && welcomeList.size > 0 && !welcomeList.has(openid)) continue
+          if (blocked.has(feature)) continue
           on.push(feature)
         }
       }
