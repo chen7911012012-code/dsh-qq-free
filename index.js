@@ -4377,6 +4377,10 @@ export async function apply(ctx, config) {
       // 把「入群人机验证 / 今日运势 / 入群欢迎」这些单独的板块同步成一致
       const finalEnabled = all ? [] : GROUP_FEATURES.filter((item) => !features.includes(item))
       syncFeatureSideConfig(groupOpenid, finalEnabled)
+      // 群开关是唯一真相：按它重新派生全局名单/flag，保证界面和实际行为一致
+      try { reconcileFeatureConfig() } catch (error) {
+        logger.warn(`qq-free: 对齐全局设置失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
       return { saved: true, groupOpenid, all, features, enabled: finalEnabled }
     }
     if (action === 'remove') {
@@ -4385,6 +4389,7 @@ export async function apply(ctx, config) {
       state.groupBlocks = state.groupBlocks.filter((item) => item.groupOpenid !== groupOpenid)
       if (state.groupBlocks.length === before) throw new Error('没有找到这个群的屏蔽设置')
       persistState()
+      try { reconcileFeatureConfig() } catch { /* ignore */ }
       return { removed: true }
     }
     return { list: state.groupBlocks, features: GROUP_FEATURES }
