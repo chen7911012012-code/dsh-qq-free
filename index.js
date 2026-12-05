@@ -207,6 +207,8 @@ const DEFAULT_CONFIG = {
   napcatWsUrl: 'ws://127.0.0.1:3001',
   // 入群检测来源：official=官方机器人事件（默认），onebot=OneBot 事件；只能在主网页/面板里手动切换
   joinDetectSource: 'official',
+  // 私聊（c2c）：默认只开启闲聊；关闭后私信机器人不回复任何内容
+  privateChatEnabled: true,
   // 新发现的群默认关闭全部功能（获取信息恒开）；老版本默认关闭该策略，保持原有行为
   defaultBlockNewGroups: false,
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
@@ -303,6 +305,8 @@ function pickConfig(input) {
       out[key] = url.slice(0, 200)
     } else if (key === 'joinDetectSource') {
       out[key] = value === 'onebot' ? 'onebot' : 'official'
+    } else if (key === 'privateChatEnabled') {
+      out[key] = value !== false
     } else if (key === 'webPort') {
       const port = Number(value)
       if (!Number.isFinite(port)) continue
@@ -5029,6 +5033,8 @@ export async function apply(ctx, config) {
     onGroupSeen: (data) => rememberGroupTarget(data),
     onGroupAllBlocked: (groupOpenid) => isGroupAllBlocked(groupOpenid),
     onGroupFeatureBlocked: (groupOpenid, feature) => isGroupFeatureBlocked(groupOpenid, feature),
+    // 私聊默认只开启「闲聊」：默认 true，可在面板/主网页关闭
+    onPrivateChatEnabled: () => liveConfig.privateChatEnabled !== false,
     onFeatureNotice: (info) => {
       const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === info.groupOpenid)?.name || '未知群'
       const block = getGroupBlock(info.groupOpenid)
