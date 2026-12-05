@@ -4222,19 +4222,14 @@ export async function apply(ctx, config) {
   }
 
   function groupFeatureSummary(groupOpenid) {
+    // 界面显示必须和 featureEnabled 完全一致，否则「面板显示开着、实际没生效」
+    const enabled = GROUP_FEATURES.filter((feature) => featureEnabled(groupOpenid, feature))
     const block = getGroupBlock(groupOpenid)
-    const blockedAll = block !== null && block.all === true
-    const blocked = new Set(blockedAll
-      ? GROUP_FEATURES
-      : (Array.isArray(block?.features) ? block.features : []))
-    for (const item of state.featureBlocks) {
-      if (item.groupOpenid === groupOpenid) blocked.add(item.feature)
-    }
     return {
       groupOpenid,
-      enabled: GROUP_FEATURES.filter((feature) => !blocked.has(feature)),
-      blockedAll,
-      defaultBlocked: block?.defaultBlocked === true,
+      enabled,
+      blockedAll: block !== null && block.all === true,
+      defaultBlocked: block === null || block?.defaultBlocked === true,
     }
   }
 
