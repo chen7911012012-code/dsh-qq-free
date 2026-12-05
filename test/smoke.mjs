@@ -1719,6 +1719,15 @@ const gpDenied = await httpCall(`${remoteBase}/gapi/say?token=${encodeURICompone
 })
 check('分群无发言权限提示你无权限', gpDenied.status === 403 && gpDenied.json().error === '你无权限')
 await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: true, expiresAt: '' })
+// 分群网页发言受群功能开关限制：先关掉「自主发言」应被拒绝
+await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: [] })
+const gpBlockedSay = await httpCall(`${remoteBase}/gapi/say?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: { text: '应该被拒绝' },
+})
+check('后台关闭自主发言后分群网页不能发言', gpBlockedSay.status === 400
+  && String(gpBlockedSay.json().error ?? '').includes('未开启「自主发言」'), JSON.stringify(gpBlockedSay.json()))
+// 开启「自主发言」后才允许
+await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['auto', 'chat'] })
 const gpAllowed = await httpCall(`${remoteBase}/gapi/say?token=${encodeURIComponent(groupToken)}`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: { text: '分群网页发言测试' },
 })
