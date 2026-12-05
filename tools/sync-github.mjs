@@ -60,4 +60,11 @@ const sync = createGitHubSync({
 
 const result = await sync.pushAll()
 console.log(`同步完成：${result.synced}/${result.total} 个文件有更新，仓库 ${owner}/${repo}`)
-if (result.synced === 0) console.log('（所有文件都和 GitHub 一致，没有新提交）')
+if (result.synced === 0) {
+  console.log('（同步范围内的文件都和 GitHub 一致，没有新提交）')
+}
+// 说清楚「同步范围」：publish/ 下的打包产物（tgz/zip）按 .gitignore 不入库，
+// 走 Releases 附件；market/index.json 才是插件市场读取的版本索引。
+console.log('说明：本次同步的是插件源码 + market/index.json；')
+console.log('      publish/*.tgz 等打包文件不入库，发布时上传到 GitHub Releases。')
+
