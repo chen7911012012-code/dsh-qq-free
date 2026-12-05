@@ -5,8 +5,8 @@
     "zh": "QQ 自动发言插件源"
   },
   "description": {
-    "en": "A DSH plugin index with the QQ free-talk bundle by 都有文明每天.",
-    "zh": "只收录都有文明每天开发的 QQ 自动发言插件的 DSH 插件索引。"
+    "en": "A DSH plugin index with the QQ free-talk bundle.",
+    "zh": "只收录 QQ 自动发言插件的 DSH 插件索引。"
   },
   "metadata": {
     "categories": {
@@ -49,10 +49,10 @@
         "zh": "QQ 自动发言"
       },
       "description": {
-        "en": "Let an official QQ bot speak without being mentioned, with DeepSeek chat, moderation, group management and a remote console.",
-        "zh": "让 QQ 官方机器人不用被 @ 也能主动开口：DeepSeek 对话、违禁词、群管理、远程控制台。"
+        "en": "Let an official QQ bot speak without being mentioned: proactive messages, DeepSeek-written lines, scheduled auto talk, and a web console.",
+        "zh": "让 QQ 官方机器人不用被 @ 也能主动开口：主动消息、DeepSeek 现写、定时自动发言，附网页控制台。"
       },
-      "icon": "https://chen7911012012-code.github.io/dsh-qq-free/icon.svg",
+      "icon": "https://cdn.jsdelivr.net/gh/chen7911012012-code/dsh-qq-free@main/icon.svg",
       "author": "都有文明每天",
       "homepage": "https://github.com/chen7911012012-code/dsh-qq-free",
       "repository": {
@@ -73,17 +73,17 @@
           "deepseek"
         ],
         "sortKeys": {
-          "published": 1795543710
+          "published": 1796439956
         }
       },
       "versions": [
         {
-          "version": "1.36.0",
-          "publishTimestamp": 1795543710,
+          "version": "1.76.16",
+          "publishTimestamp": 1796440000,
           "source": {
             "type": "git",
             "url": "https://github.com/chen7911012012-code/dsh-qq-free",
-            "commit": "fc98476de0e8dc63a823b9c7c8d7c5c76d25381d"
+            "commit": "4ef57ce0d00e8fee8408b8a79928125b74b8bf6f"
           },
           "engines": {}
         }
