@@ -159,6 +159,9 @@ const DEFAULT_CONFIG = {
   joinNoticeAvatar: true,
   replyLogFile: 'qq-replies.md',
   chatUseQa: true,
+  // 问答库触发方式：keyword=只认关键词（必须整句就是关键词或问题原文，不混在闲聊里）
+  //               at=只认 @机器人 时提问；both=两者都认
+  qaTriggerMode: 'both',
   webEnabled: false,
   webPort: 8788,
   webToken: '',
@@ -291,6 +294,8 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinNoticeAvatar') {
       out[key] = value === true || value === 'true'
+    } else if (key === 'qaTriggerMode') {
+      out[key] = ['keyword', 'at', 'both'].includes(String(value)) ? String(value) : 'both'
     } else if (key === 'chatUseQa') {
       out[key] = value === true || value === 'true'
     } else if (key === 'webEnabled') {
@@ -1204,6 +1209,53 @@ export async function apply(ctx, config) {
     let intersection = 0
     for (const gram of a) if (b.has(gram)) intersection += 1
     return (2 * intersection) / (a.size + b.size)
+  }
+
+  /**
+   * 严格问答匹配：只用于「关键词触发」模式。
+   *
+   * 只认两种情况，命中不掺水：
+   *   1. 整句（去掉标点空格后）完全等于问题原文
+   *   2. 整句完全等于某个关键词，或多个关键词按顺序拼接（允许中间有空格）
+   * 不做包含匹配、不做相似度匹配——避免闲聊里带到一个词就误触发。
+   */
+  function findQaStrictMatch(question) {
+    const query = normalizeText(question)
+    if (query.length === 0) return null
+    for (const entry of qa) {
+      if (!entry.enabled) continue
+      const target = normalizeText(entry.question)
+      if (target.length > 0 && target === query) return { entry, score: 1 }
+      const keywords = entry.keywords.map(normalizeText).filter((k) => k.length > 0)
+      if (keywords.length === 0) continue
+      // 单个关键词整句命中
+      if (keywords.some((keyword) => keyword === query)) return { entry, score: 1 }
+      // 多个关键词整句拼接命中（顺序拼接，中间可有空格）
+      if (keywords.length > 1 && keywords.join('') === query) return { entry, score: 1 }
+      // 关键词之间用空格分隔时，query 去掉空格后也能对上
+      const joined = keywords.join('')
+      const queryNoSpace = query
+      if (joined.length > 0 && joined === queryNoSpace) return { entry, score: 1 }
+    }
+    return null
+  }
+
+  /**
+   * 按当前触发方式选匹配函数：
+   *   keyword → 只做严格关键词匹配（不认模糊）
+   *   at      → 只有 @机器人 时才走问答库（用宽松匹配）
+   *   both    → @机器人 时宽松匹配；没 @ 时也允许严格关键词匹配
+   * @returns {{entry: object, score: number}|null}
+   */
+  function matchQaForMessage(question, { mentioned = false } = {}) {
+    if (liveConfig.chatUseQa === false) return null
+    const mode = ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
+      ? String(liveConfig.qaTriggerMode)
+      : 'both'
+    if (mode === 'keyword') return findQaStrictMatch(question)
+    if (mode === 'at') return mentioned ? findQaMatch(question) : null
+    // both
+    return mentioned ? findQaMatch(question) : findQaStrictMatch(question)
   }
 
   /**
@@ -4988,7 +5040,8 @@ export async function apply(ctx, config) {
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
     uploadMedia: (openid, url) => uploadImageFile({ scope: 'group', openid, name: '' }, url),
-    searchQa: (question) => findQaMatch(question),
+    // 问答库触发方式在这里统一判定（关键词严格匹配 / 仅 @机器人 / 两者）
+    searchQa: (question, options) => matchQaForMessage(question, options ?? {}),
     recordQaHit: (entry) => {
       entry.hits = (Number(entry.hits) || 0) + 1
       saveQa()
@@ -6318,6 +6371,20 @@ export async function apply(ctx, config) {
       return handlePageAnnouncements(body)
     },
     async qa(body) {      const action = String(body.action ?? 'list')
+      if (action === 'trigger-mode') {
+        const mode = String(body.mode ?? '')
+        if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
+        saveConfigPatch({ qaTriggerMode: mode })
+        appendLog({
+          at: new Date().toISOString(),
+          scope: 'system',
+          name: '问答库',
+          text: `触发方式已改为：${mode === 'keyword' ? '只认关键词' : mode === 'at' ? '只认 @机器人' : '两者都认'}`,
+          ok: true,
+          kind: 'qa-trigger',
+        })
+        return { mode }
+      }
       if (action === 'add') {
         const saved = addQaEntry({
           question: body.question,
@@ -7762,6 +7829,10 @@ export async function apply(ctx, config) {
       },
       usage,
       qa: qaStats(),
+      // 问答库触发方式（关键词 / 仅 @机器人 / 两者）
+      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
+        ? String(liveConfig.qaTriggerMode)
+        : 'both',
       chat: {
         enabled: Boolean(liveConfig.chatEnabled),
         persona: liveConfig.chatPersona || '',
