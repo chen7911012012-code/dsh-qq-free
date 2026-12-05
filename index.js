@@ -4097,19 +4097,6 @@ export async function apply(ctx, config) {
    *   2. 全局 flag 只作为「功能总开关」，reconcile 会按群开关自动置为 true
    *   3. 全局名单不再参与判断，只由 reconcile 派生维护，供界面展示
    */
-  const ALWAYS_ON_FEATURES = new Set(['info'])
-  function featureEnabled(groupOpenid, feature) {
-    if (ALWAYS_ON_FEATURES.has(feature)) return true
-    const block = getGroupBlock(groupOpenid)
-    if (block === null) {
-      // 没有开关记录（比如刚被拉进的新群）：按该功能的总开关默认，
-      // 统一语义为「空名单 = 全部群」，不再出现某功能「名单为空等于没人开」的矛盾。
-      const flagKey = FEATURE_FLAG_KEYS[feature]
-      return flagKey === undefined ? true : liveConfig[flagKey] === true
-    }
-    return isGroupFeatureBlocked(groupOpenid, feature) !== true
-  }
-
   // 全局 flag 键（功能总开关）：只包含「群功能开关」里有的功能
   const FEATURE_FLAG_KEYS = {
     welcome: 'welcomeEnabled',
@@ -4124,6 +4111,19 @@ export async function apply(ctx, config) {
     fortune: 'fortuneGroups',
     moderation: 'moderationGroups',
   }
+  const ALWAYS_ON_FEATURES = new Set(['info'])
+  function featureEnabled(groupOpenid, feature) {
+    if (ALWAYS_ON_FEATURES.has(feature)) return true
+    const block = getGroupBlock(groupOpenid)
+    if (block === null) {
+      // 没有开关记录（比如刚被拉进的新群）：按该功能的总开关默认，
+      // 统一语义为「空名单 = 全部群」，不再出现某功能「名单为空等于没人开」的矛盾。
+      const flagKey = FEATURE_FLAG_KEYS[feature]
+      return flagKey === undefined ? true : liveConfig[flagKey] === true
+    }
+    return isGroupFeatureBlocked(groupOpenid, feature) !== true
+  }
+
 
   /**
    * 把「群功能开关」和「全局 flag / 全局名单」对齐：群开关是唯一真相。
@@ -4377,13 +4377,10 @@ export async function apply(ctx, config) {
         state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
       }
       persistState()
-      // 把「入群人机验证 / 今日运势 / 入群欢迎」这些单独的板块同步成一致
+      // 群功能开关是唯一真相。这里只把「全局总开关」按需要点亮，
+      // 不再反向推算出「全局名单」去覆盖其它群，也不再遍历所有群重算（那会把用户刚点开的开关又关掉）。
       const finalEnabled = all ? [] : GROUP_FEATURES.filter((item) => !features.includes(item))
       syncFeatureSideConfig(groupOpenid, finalEnabled)
-      // 群开关是唯一真相：按它重新派生全局名单/flag，保证界面和实际行为一致
-      try { reconcileFeatureConfig() } catch (error) {
-        logger.warn(`qq-free: 对齐全局设置失败 ${error instanceof Error ? error.message : String(error)}`)
-      }
       return { saved: true, groupOpenid, all, features, enabled: finalEnabled }
     }
     if (action === 'remove') {
@@ -4392,7 +4389,6 @@ export async function apply(ctx, config) {
       state.groupBlocks = state.groupBlocks.filter((item) => item.groupOpenid !== groupOpenid)
       if (state.groupBlocks.length === before) throw new Error('没有找到这个群的屏蔽设置')
       persistState()
-      try { reconcileFeatureConfig() } catch { /* ignore */ }
       return { removed: true }
     }
     return { list: state.groupBlocks, features: GROUP_FEATURES }
