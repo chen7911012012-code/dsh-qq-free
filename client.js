@@ -306,6 +306,8 @@ window.__ModuleLoader__.load({
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
       const [joinDetectSource, setJoinDetectSource] = useState('official')
+      const [permCheckGroup, setPermCheckGroup] = useState('')
+      const [permCheckText, setPermCheckText] = useState('')
       const [napcatRosterGroup, setNapcatRosterGroup] = useState('')
       const [napcatRoster, setNapcatRoster] = useState([])
       const [napcatRosterBusy, setNapcatRosterBusy] = useState(false)
@@ -1106,8 +1108,15 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', 'NapCat 同步设置已保存。')
       }
 
-      async function saveJoinDetect() {
-        const result = await run('join-detect', () => request('/qq-free/config', {
+      async function runPermissionCheck() {
+        const result = await run('perm-check', () => request('/qq-free/permission-check', { groupOpenid: permCheckGroup }))
+        if (result === null) return
+        const info = result.result ?? result
+        setPermCheckText(String(info.text ?? '（没有返回内容）'))
+        flash(info.ok === true ? 'ok' : 'error', info.ok === true ? '该群权限正常。' : '发现缺失权限，见下方清单。')
+      }
+
+      async function saveJoinDetect() {        const result = await run('join-detect', () => request('/qq-free/config', {
           joinDetectSource,
         }))
         if (result !== null) flash('ok', '入群检测来源已保存。')
@@ -2805,6 +2814,27 @@ window.__ModuleLoader__.load({
                 joinDetectSource === 'official'
                   ? '当前：官方机器人事件（入群验证需要官方 openid，功能最完整）'
                   : '当前：OneBot 事件（只有 QQ 号，能识别入群/退群；新成员拿不到官方 openid，入群验证可能不生效）')),
+
+            h(Card, {
+              title: '权限完整性自检',
+              wide: true,
+              hint: '自动测试本群需要的能力（读群信息、成员资料、成员列表、禁言、入群申请、OneBot 连接）是否可用，并列出缺什么权限。',
+            },
+              h('div', { className: 'qqf-row' },
+                h('select', {
+                  className: 'qqf-select',
+                  value: permCheckGroup,
+                  onChange: (event) => setPermCheckGroup(event.target.value),
+                },
+                  ...groupTargets.map((target) => h('option', { key: target.openid, value: target.openid }, target.name || target.openid))),
+                h('button', {
+                  className: 'qqf-btn',
+                  disabled: busy !== '' || permCheckGroup.length === 0,
+                  onClick: () => void runPermissionCheck(),
+                }, busy === 'perm-check' ? '检测中…' : '测试本群权限')),
+              permCheckText.length > 0
+                ? h('pre', { className: 'qqf-hint', style: { whiteSpace: 'pre-wrap', margin: 0 } }, permCheckText)
+                : h('p', { className: 'qqf-empty' }, '选择群后点「测试本群权限」。')),
 
             h(Card, {
               title: '沉默低等级成员清理',
