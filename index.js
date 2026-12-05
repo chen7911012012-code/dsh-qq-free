@@ -7019,12 +7019,23 @@ export async function apply(ctx, config) {
   async function refreshPublicBaseUrl() {
     if (publicBaseBusy) return
     if (liveConfig.webEnabled !== true) return
-    if (String(liveConfig.publicBaseUrl || '').trim().length > 0) return
     publicBaseBusy = true
     try {
       const port = Number(liveConfig.webPort) || 8788
       publicBaseDetect.binary = findTailscaleBinary()
       publicBaseDetect.checkedAt = Date.now()
+      // 关键：即使已经保存过 publicBaseUrl，也要检查 Funnel 是否还指向本插件端口。
+      // 别的程序（例如 DSH 自带的隧道插件）会把根路径改到别的端口，导致公网网页打不开。
+      const funnel = await ensureTailscaleFunnel(port)
+      if (funnel.applied && funnel.ok) {
+        appendLog({
+          at: new Date().toISOString(), scope: 'system', name: '公网地址',
+          text: `已自动把 Tailscale Funnel 指回 127.0.0.1:${port}`, ok: true, kind: 'public-url',
+        })
+        logger.info(`qq-free: 已自动恢复 Tailscale Funnel → 127.0.0.1:${port}`)
+      } else if (!funnel.ok && funnel.reason) {
+        publicBaseDetect.lastError = `Tailscale Funnel 不可用：${funnel.reason}`
+      }
       const detected = await detectTailscaleBaseUrl(port, publicBaseDetect.binary)
       if (detected.length === 0) {
         publicBaseDetect.lastError = publicBaseDetect.binary.length === 0
@@ -7073,7 +7084,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => {
     if (liveConfig.webEnabled !== true) return () => {}
     const first = setTimeout(() => { safeBackground(ensureStablePublicUrl(), '恢复固定公网地址') }, 2000)
-    const timer = setInterval(() => { safeBackground(refreshPublicBaseUrl(), '刷新公网地址') }, 5 * 60_000)
+    const timer = setInterval(() => { safeBackground(refreshPublicBaseUrl(), '检查并修复公网地址') }, 2 * 60_000)
     first.unref?.()
     timer.unref?.()
     return () => {
