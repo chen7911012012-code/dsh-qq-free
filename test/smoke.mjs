@@ -1354,7 +1354,7 @@ check('cloudflared 临时隧道已停用（外网只走 Funnel）', result.statu
 await sleep(200)
 const remoteBase = `http://127.0.0.1:${remotePort}`
 const pageRes = await httpCall(`${remoteBase}/`)
-check('远程网页可打开', pageRes.status === 200 && pageRes.text.includes('QQ 自由发言'))
+check('远程网页可打开', pageRes.status === 200 && pageRes.text.includes('QQ机器人控制台'))
 const unauth = await httpCall(`${remoteBase}/api/state`)
 check('远程接口拒绝无 token', unauth.status === 401)
 const authRes = await httpCall(`${remoteBase}/api/state`, { headers: { authorization: 'Bearer test12' } })
