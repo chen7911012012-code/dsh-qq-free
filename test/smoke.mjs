@@ -473,7 +473,7 @@ if (ws) {
     && welcomeContent.includes('QQ号：')
     && welcomeContent.includes('QQ等级：')
     && welcomeContent.includes('入群时间：')
-    && !('msg_id' in welcome.body))
+    && !('msg_id' in welcome.body), JSON.stringify({ len: sent.slice(beforeWelcome).length, text: welcomeContent.slice(0, 100) }))
 
   const beforeJoin = sent.length
   ws.emit({
