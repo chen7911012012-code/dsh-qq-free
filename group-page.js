@@ -116,6 +116,17 @@ section{display:none}section.on{display:block}
       <p class="muted">打开（取消屏蔽）需要申请；关闭立即生效。</p>
     </div>
     <div class="card">
+      <h2>问答库触发方式（本群）</h2>
+      <select id="qaTriggerMode" style="width:100%">
+        <option value="keyword">只认关键词（整句命中问题或关键词）</option>
+        <option value="at">只认 @机器人 时的提问</option>
+        <option value="both">两者都认（@ 时宽松匹配，未 @ 只认关键词）</option>
+      </select>
+      <div class="row" style="margin-top:8px"><button id="qaTriggerSave">保存触发方式</button></div>
+      <div class="notice hidden" id="qaTriggerNotice"></div>
+      <p class="muted">「只认关键词」不会把混在闲聊里的话当成问题；三种方式都只回答整句匹配的内容。</p>
+    </div>
+    <div class="card">
       <h2>其他群功能开关</h2>
       <div class="grid" id="featureGrid"></div>
       <div class="row" style="margin-top:10px"><button id="blockBtn">保存功能开关</button></div>
@@ -645,6 +656,8 @@ $('aiChatSave').onclick = () => {
   if ($('autoOn').checked) blocked.delete('auto'); else blocked.add('auto');
   act('save-blocks', { all: false, features: [...blocked] });
 };
+// 问答库触发方式（本群）
+$('qaTriggerSave').onclick = () => act('qa-trigger-mode', { mode: $('qaTriggerMode').value });
 $('welcomeBtn').onclick = () => act('welcome-save', { enabled: $('welcomeOn').checked, text: $('welcomeText').value });
 // 发送图片：先在浏览器里压缩（手机原图动辄几 MB，走公网隧道很慢甚至超时），再走 media 动作
 let mediaFile = null;
