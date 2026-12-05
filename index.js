@@ -4100,8 +4100,14 @@ export async function apply(ctx, config) {
   const ALWAYS_ON_FEATURES = new Set(['info'])
   function featureEnabled(groupOpenid, feature) {
     if (ALWAYS_ON_FEATURES.has(feature)) return true
-    if (isGroupFeatureBlocked(groupOpenid, feature)) return false
-    return true
+    const block = getGroupBlock(groupOpenid)
+    if (block === null) {
+      // 没有开关记录（比如刚被拉进的新群）：按该功能的总开关默认，
+      // 统一语义为「空名单 = 全部群」，不再出现某功能「名单为空等于没人开」的矛盾。
+      const flagKey = FEATURE_FLAG_KEYS[feature]
+      return flagKey === undefined ? true : liveConfig[flagKey] === true
+    }
+    return isGroupFeatureBlocked(groupOpenid, feature) !== true
   }
 
   // 全局 flag 键（功能总开关）：只包含「群功能开关」里有的功能
