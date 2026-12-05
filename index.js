@@ -4104,13 +4104,12 @@ export async function apply(ctx, config) {
     return true
   }
 
-  // 全局 flag 键（功能总开关）
+  // 全局 flag 键（功能总开关）：只包含「群功能开关」里有的功能
   const FEATURE_FLAG_KEYS = {
     welcome: 'welcomeEnabled',
     joinVerify: 'joinVerifyEnabled',
     fortune: 'fortuneEnabled',
     moderation: 'moderationEnabled',
-    inactiveCleanup: 'inactiveCleanupEnabled',
   }
   // 全局名单键（派生数据，只用于界面展示）
   const FEATURE_GROUP_KEYS = {
@@ -4118,7 +4117,6 @@ export async function apply(ctx, config) {
     joinVerify: 'joinVerifyGroups',
     fortune: 'fortuneGroups',
     moderation: 'moderationGroups',
-    inactiveCleanup: 'inactiveCleanupGroups',
   }
 
   /**
