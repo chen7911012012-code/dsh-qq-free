@@ -4523,6 +4523,11 @@ export async function apply(ctx, config) {
         entry.lastAt = now.toISOString()
         persistState()
         for (const groupOpenid of Array.isArray(entry.groupOpenids) ? entry.groupOpenids : []) {
+          // 定时公告属于「群管理命令」能力：该群没开启就不发
+          if (!featureEnabled(groupOpenid, 'commands')) {
+            results.push({ groupOpenid, ok: false, error: '该群未开启群管理命令（定时公告）' })
+            continue
+          }
           if (isGroupAllBlocked(groupOpenid)) {
             results.push({ groupOpenid, ok: false, error: '该群屏蔽了所有功能' })
             continue
