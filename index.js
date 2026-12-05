@@ -7847,14 +7847,6 @@ export async function apply(ctx, config) {
           return
         }
         const previousAppId = String(liveConfig.appId ?? '')
-        const previousFeatureConfig = {
-          joinVerify: new Set(Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []),
-          joinVerifyEnabled: liveConfig.joinVerifyEnabled === true,
-          fortune: new Set(Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []),
-          fortuneEnabled: liveConfig.fortuneEnabled === true,
-          welcome: new Set(Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []),
-          welcomeEnabled: liveConfig.welcomeEnabled === true,
-        }
         reloadConfig()
         const nextAppId = String(liveConfig.appId ?? '')
         const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
@@ -7867,10 +7859,8 @@ export async function apply(ctx, config) {
           try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
         }
         applyNapCatState()
-        // 全局功能设置（入群验证 / 今日运势 / 入群欢迎）改动后，同步各群功能开关
-        // 注意：这里不再反向 reconcile——用户刚改的就是全局设置，以这次改动为准；
-        // 启动时和保存群功能开关时才按群开关重新对齐。
-        syncFeatureBlocksFromGlobalConfig(previousFeatureConfig)
+        // 全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，按绝对状态写进各群功能开关
+        syncFeatureBlocksFromGlobalConfig()
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
