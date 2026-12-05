@@ -19,6 +19,10 @@ const MAX_CHUNKS = 4
 
 function stripMentions(text) {
   return String(text ?? '')
+    // 官方 QQ 群消息里 @ 的写法：<qqbot-at-user id="..." />、<qqbot-at-everyone />
+    .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+    .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+    // 兼容旧写法 <@123> / <@!123>
     .replace(/<@!?[^>]+>/g, '')
     .replace(/<@[^>]+>/g, '')
     .replace(/\s+/g, ' ')
