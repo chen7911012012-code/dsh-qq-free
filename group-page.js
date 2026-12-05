@@ -441,6 +441,8 @@ function fmtJoinTime(value) {
   $('featureGrid').innerHTML = (data.features || []).filter((key) => !CHAT_FEATURES.includes(key)).map((key) => '<label class="check"><input type="checkbox" data-feature="' + key + '" ' + (effectiveBlocked.has(key) ? '' : 'checked') + '> ' + (FEATURE_LABELS[key] || key) + '</label>').join('') + '<label class="check"><input type="checkbox" data-feature="__all" ' + (allBlocked ? 'checked' : '') + '> 全部屏蔽（关闭所有功能）</label>';
   $('aiChatOn').checked = !effectiveBlocked.has('chat');
   $('autoOn').checked = !effectiveBlocked.has('auto');
+  // 问答库触发方式回显
+  if ($('qaTriggerMode') && data.qaTriggerMode) $('qaTriggerMode').value = data.qaTriggerMode;
   // 全部屏蔽时所有功能都是关闭状态；要开启必须申请
   $('welcomeOn').checked = allBlocked ? false : data.welcome?.enabled === true;
   $('welcomeText').value = data.welcome?.text || '';
