@@ -7846,9 +7846,9 @@ export async function apply(ctx, config) {
         }
         applyNapCatState()
         // 全局功能设置（入群验证 / 今日运势 / 入群欢迎）改动后，同步各群功能开关
+        // 注意：这里不再反向 reconcile——用户刚改的就是全局设置，以这次改动为准；
+        // 启动时和保存群功能开关时才按群开关重新对齐。
         syncFeatureBlocksFromGlobalConfig(previousFeatureConfig)
-        // 反过来再对齐一次：群开关是唯一真相，全局名单/flag 按它派生（防止两处仍然打架）
-        try { reconcileFeatureConfig() } catch { /* ignore */ }
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
