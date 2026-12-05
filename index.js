@@ -1910,21 +1910,24 @@ export async function apply(ctx, config) {
 
   /** 每个群独立的欢迎设置；没单独设置过的群沿用全局默认。 */
   function getGroupWelcome(groupOpenid) {
+    // 群功能开关是硬门槛：开关关着，单群配置再开也不生效
+    const featureOn = featureEnabled(groupOpenid, 'welcome')
     const perGroup = state.groupWelcomes[groupOpenid]
     if (perGroup && typeof perGroup === 'object') {
       return {
-        enabled: perGroup.enabled === true,
+        enabled: featureOn && perGroup.enabled === true,
         text: String(perGroup.text ?? ''),
         perGroup: true,
         updatedAt: perGroup.updatedAt || '',
+        featureOn,
       }
     }
-    // 是否开启只看群功能开关（全局名单由 reconcileFeatureConfig 派生维护）
     return {
-      enabled: featureEnabled(groupOpenid, 'welcome'),
+      enabled: featureOn,
       text: String(liveConfig.welcomeText ?? ''),
       perGroup: false,
       updatedAt: '',
+      featureOn,
     }
   }
 
@@ -2113,6 +2116,8 @@ export async function apply(ctx, config) {
   }
 
   function getJoinAnswerRule(groupOpenid) {
+    // 入群申请处理没开启时，问答自动通过也不能生效
+    if (!featureEnabled(groupOpenid, 'joinRequest')) return null
     const rule = state.joinAnswers[groupOpenid]
     if (!rule || rule.enabled !== true) return null
     const answer = String(rule.answer ?? '').trim()
@@ -2147,6 +2152,8 @@ export async function apply(ctx, config) {
 
   /** 按 QQ 资料卡等级的入群规则：达到阈值（≥ minLevel）才自动同意。 */
   function getJoinLevelRule(groupOpenid) {
+    // 入群申请处理没开启时，按等级自动同意也不能生效
+    if (!featureEnabled(groupOpenid, 'joinRequest')) return null
     const rule = state.joinLevelRules[groupOpenid]
     if (!rule || rule.enabled !== true) return null
     return { enabled: true, minLevel: Math.max(1, Math.min(300, Number(rule.minLevel) || 30)) }
