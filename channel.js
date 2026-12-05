@@ -701,7 +701,6 @@ export function createChatChannel(deps) {
       if (typeof onPrivateChatEnabled === 'function' && onPrivateChatEnabled() !== true) return
       const privateQuestion = stripMentions(data.content)
       if (privateQuestion.length === 0) return
-      if (id.length === 0 || !remember(id)) return
       status.messages += 1
       status.lastEventAt = new Date().toISOString()
       const privateKey = `c2c:${openid}`
