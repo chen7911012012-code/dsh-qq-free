@@ -4298,49 +4298,42 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 面板/主网页里的「全局功能设置」（入群验证、今日运势、入群欢迎的群名单）改动后，
-   * 把这些改动同步到各群的「功能开关」，避免两处显示不一致。
+   * 面板/主网页里的「全局功能设置」（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，
+   * 直接把这些设置写进各群的「功能开关」。
+   *
+   * 关键：这里**按绝对状态写**，不做 before/after 差集推断——
+   * 差集推断在「名单为空=全部群」这种语义下很容易算错，导致改了却没生效。
    */
-  function syncFeatureBlocksFromGlobalConfig(previous) {
-    const groupOpenids = new Set(state.targets.filter((target) => target.scope === 'group').map((target) => target.openid))
-
-    const verifyGroups = new Set(Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [])
-    for (const openid of groupOpenids) {
-      const before = previous.joinVerify.has(openid) && previous.joinVerifyEnabled === true
-      const after = verifyGroups.has(openid) && liveConfig.joinVerifyEnabled === true
-      if (before !== after) setGroupBlockFeatureEnabled(openid, 'joinVerify', after)
-    }
-
-    const fortuneGroups = new Set(Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : [])
-    for (const openid of groupOpenids) {
-      const before = previous.fortune.has(openid) && previous.fortuneEnabled === true
-      const after = fortuneGroups.has(openid) && liveConfig.fortuneEnabled === true
-      if (before !== after) setGroupBlockFeatureEnabled(openid, 'fortune', after)
-    }
-
-    const welcomeGroups = new Set(Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : [])
-    for (const openid of groupOpenids) {
-      const before = previous.welcome.has(openid) && previous.welcomeEnabled === true
-      const after = welcomeGroups.has(openid) && liveConfig.welcomeEnabled === true
-      if (before !== after) {
-        // 全局欢迎设置改了：这里只改「功能开关」本身，不覆盖各群单独配置的文案
+  function syncFeatureBlocksFromGlobalConfig() {
+    const groups = state.targets.filter((target) => target.scope === 'group').map((target) => target.openid)
+    const applyList = (feature, flagKey, listKey) => {
+      const flag = liveConfig[flagKey] === true
+      const list = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
+      // 名单为空 = 全部群（统一语义）
+      const targets = list.length === 0 ? groups : list
+      for (const openid of groups) {
+        const shouldOn = flag && targets.includes(openid)
         const block = getGroupBlock(openid)
-        if (after) {
-          if (block !== null && block.all === true) {
-            block.all = false
-            block.features = GROUP_FEATURES.filter((item) => item !== 'welcome')
-            block.updatedAt = new Date().toISOString()
-          } else if (block !== null && Array.isArray(block.features)) {
-            block.features = block.features.filter((item) => item !== 'welcome')
-            block.updatedAt = new Date().toISOString()
-          }
-        } else if (block !== null && block.all !== true && Array.isArray(block.features) && !block.features.includes('welcome')) {
-          block.features = [...block.features, 'welcome']
-          block.updatedAt = new Date().toISOString()
+        if (block === null) {
+          // 没有记录：只在需要关闭时创建记录
+          if (!shouldOn) setGroupBlockFeatureEnabled(openid, feature, false)
+          continue
         }
-        persistState()
+        if (block.all === true) continue
+        const blocked = new Set(Array.isArray(block.features) ? block.features : [])
+        const isOn = !blocked.has(feature)
+        if (isOn === shouldOn) continue
+        if (shouldOn) blocked.delete(feature)
+        else blocked.add(feature)
+        block.features = GROUP_FEATURES.filter((item) => blocked.has(item))
+        block.updatedAt = new Date().toISOString()
       }
     }
+    applyList('joinVerify', 'joinVerifyEnabled', 'joinVerifyGroups')
+    applyList('fortune', 'fortuneEnabled', 'fortuneGroups')
+    applyList('welcome', 'welcomeEnabled', 'welcomeGroups')
+    applyList('moderation', 'moderationEnabled', 'moderationGroups')
+    persistState()
   }
 
   function handleGroupBlocks(body) {
