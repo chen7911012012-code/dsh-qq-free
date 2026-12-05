@@ -73,17 +73,17 @@
           "deepseek"
         ],
         "sortKeys": {
-          "published": 1796446110
+          "published": 1796447222
         }
       },
       "versions": [
         {
           "version": "1.79.0",
-          "publishTimestamp": 1796447102,
+          "publishTimestamp": 1796447231,
           "source": {
             "type": "git",
             "url": "https://github.com/chen7911012012-code/dsh-qq-free",
-            "commit": "648d39513f75342fad8d5258a7e81e634df3a76d"
+            "commit": "207fb5e51039f33e44590cd52c3516c2e078740e"
           },
           "engines": {}
         }
