@@ -706,7 +706,7 @@ export function createChatChannel(deps) {
       const privateKey = `c2c:${openid}`
       const privatePrev = queues.get(privateKey) ?? Promise.resolve()
       const privateNext = privatePrev
-        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName }))
+        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName, mentioned: true }))
         .catch((error) => {
           const message = error instanceof Error ? error.message : String(error)
           setStatus({ lastError: message })
@@ -722,7 +722,7 @@ export function createChatChannel(deps) {
     const key = `${scope}:${openid}`
     const previous = queues.get(key) ?? Promise.resolve()
     const next = previous
-      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName }))
+      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName, mentioned: scope === 'group' ? mentionsBot(data) : true }))
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
         setStatus({ lastError: message })
@@ -830,7 +830,7 @@ export function createChatChannel(deps) {
     return true
   }
 
-  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName }) {
+  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false }) {
     const cfg = getConfig()
     const history = histories.get(key) ?? []
     let answer = ''
@@ -842,7 +842,8 @@ export function createChatChannel(deps) {
       // 不管分类结果先查问答库：避免「本来是个问题」被误判成闲聊而答偏
       try {
         const isQuestion = typeof classifyQuestion === 'function' ? await classifyQuestion(question) : true
-        const match = cfg.chatUseQa !== false ? searchQa(question) : null
+        // 把「这条消息是否 @ 了机器人」传给问答库，由触发方式决定要不要查、怎么查
+        const match = searchQa(question, { mentioned: mentioned === true }) ?? null
         if (match !== null) {
           answer = String(match.entry.answer ?? '').trim()
           source = 'library'
