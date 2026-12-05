@@ -7155,6 +7155,44 @@ export async function apply(ctx, config) {
     await refreshPublicBaseUrl()
   }
 
+  // 一次性迁移 v2：把黑名单（features=屏蔽）转成白名单（enabled=开启）。
+  // 只保留「用户确实看到过生效」的功能：入群欢迎/运势等 per-group 有配置的，或全局名单里明确列出的。
+  if (state.migrations.featureWhitelistMigrated !== true) {
+    const verifyList = new Set(Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [])
+    const fortuneList = new Set(Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : [])
+    const welcomeList = new Set(Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : [])
+    const moderationList = new Set(Array.isArray(liveConfig.moderationGroups) ? liveConfig.moderationGroups : [])
+    for (const target of state.targets) {
+      if (target.scope !== 'group') continue
+      const openid = target.openid
+      let block = state.groupBlocks.find((item) => item.groupOpenid === openid)
+      if (!block) {
+        block = { groupOpenid: openid, all: true, features: [], enabled: [], updatedAt: new Date().toISOString() }
+        state.groupBlocks.push(block)
+        continue
+      }
+      if (Array.isArray(block.enabled)) continue
+      // 从旧黑名单推导「当时确实生效」的功能，避免迁移后用户原本能用的功能突然全灭
+      const on = []
+      if (block.all !== true) {
+        for (const feature of GROUP_FEATURES) {
+          if (Array.isArray(block.features) && block.features.includes(feature)) continue
+          // 全局类功能只认「明确列在本群」的
+          if (feature === 'joinVerify' && !verifyList.has(openid)) continue
+          if (feature === 'fortune' && fortuneList.size > 0 && !fortuneList.has(openid)) continue
+          if (feature === 'welcome' && welcomeList.size > 0 && !welcomeList.has(openid)) continue
+          if (feature === 'moderation' && moderationList.size > 0 && !moderationList.has(openid)) continue
+          on.push(feature)
+        }
+      }
+      block.enabled = on
+      block.features = GROUP_FEATURES.filter((item) => !on.includes(item))
+      block.updatedAt = new Date().toISOString()
+    }
+    state.migrations.featureWhitelistMigrated = true
+    persistState()
+    logger.info('qq-free: 功能开关已迁移为白名单模型（需要哪些功能请在各群显式打开）')
+  }
   // 一次性迁移：把「历史生效状态」固化成每个群的开关记录。
   // 之后 featureEnabled() 只读群开关，不再受全局名单影响，也不会因为「没有记录」而默认开启。
   if (state.migrations.featureBlockCanonicalized !== true) {
