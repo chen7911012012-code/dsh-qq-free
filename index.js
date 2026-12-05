@@ -4126,19 +4126,22 @@ export async function apply(ctx, config) {
     moderation: 'moderationGroups',
   }
   const ALWAYS_ON_FEATURES = new Set(['info'])
+  /**
+   * 功能是否对某个群生效——**唯一判定入口**。
+   *
+   * 历史坑：以前用的是「黑名单」模型（block.features 里没列出 = 开启），
+   * 于是每加一个新功能、或全局类功能（如违禁词），所有老群都会自动变成「已开启」，
+   * 出现「我明明没开，怎么有效果」。现在改为**白名单**：
+   *   block.enabled = 显式开启的功能列表，不在列表里就是关闭。
+   */
   function featureEnabled(groupOpenid, feature) {
     if (ALWAYS_ON_FEATURES.has(feature)) return true
     const block = getGroupBlock(groupOpenid)
-    if (block === null) {
-      // 没有开关记录：严格按「新群默认关闭全部功能」策略。
-      // 以前这里会退回全局总开关（默认多为 true），于是新群/漏配群会「没开也有功能」。
-      // 现在只有显式关掉该策略时，才按全局总开关兜底。
-      if (liveConfig.defaultBlockNewGroups === true) return false
-      const flagKey = FEATURE_FLAG_KEYS[feature]
-      return flagKey === undefined ? true : liveConfig[flagKey] === true
-    }
+    if (block === null) return false
     if (block.all === true) return false
-    return !(Array.isArray(block.features) && block.features.includes(feature))
+    if (Array.isArray(block.enabled)) return block.enabled.includes(feature)
+    // 还没有 enabled 字段（迁移前）：按黑名单保守判定，并把结果算作关闭优先
+    return Array.isArray(block.features) ? !block.features.includes(feature) : false
   }
 
 
@@ -4368,13 +4371,15 @@ export async function apply(ctx, config) {
         : (Array.isArray(body.features)
           ? [...new Set(body.features.map((item) => String(item)))].filter((item) => GROUP_FEATURES.includes(item))
           : [])
+      const enabledList = all ? [] : GROUP_FEATURES.filter((item) => !features.includes(item))
       const existing = getGroupBlock(groupOpenid)
       if (existing) {
         existing.all = all
         existing.features = features
+        existing.enabled = enabledList
         existing.updatedAt = new Date().toISOString()
       } else {
-        state.groupBlocks.push({ groupOpenid, all, features, updatedAt: new Date().toISOString() })
+        state.groupBlocks.push({ groupOpenid, all, features, enabled: enabledList, updatedAt: new Date().toISOString() })
       }
       // 旧的「功能屏蔽名单」与群功能开关重复：按群设置时一并清掉，避免两套设置打架。
       state.featureBlocks = state.featureBlocks.filter((item) => item.groupOpenid !== groupOpenid)
