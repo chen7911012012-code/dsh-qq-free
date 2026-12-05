@@ -674,8 +674,7 @@ export async function apply(ctx, config) {
       if (!blocked) delete state.groupWelcomes[target.openid]
     }
     state.migrations.welcomeFeatureSyncFixed = true
-    persistState()
-  }
+    persistState()  }
   // 分群网页提交的权限/开关改动申请，需要面板或主网页同意后才会生效
   state.groupChangeRequests = Array.isArray(state.groupChangeRequests)
     ? state.groupChangeRequests
@@ -7146,6 +7145,15 @@ export async function apply(ctx, config) {
       publicBaseDetect.lastError = error instanceof Error ? error.message : String(error)
     }
     await refreshPublicBaseUrl()
+  }
+
+  // 启动时按「群功能开关」校准一次全局 flag / 名单，修掉历史遗留的两边不一致。
+  // 这样不管以前是哪套配置写的，启动后「后台显示」和「实际生效」一定一致。
+  try {
+    const aligned = reconcileFeatureConfig()
+    if (aligned.changed === true) logger.info('qq-free: 启动校准完成（全局设置已按群功能开关对齐）')
+  } catch (error) {
+    logger.warn(`qq-free: 启动校准失败 ${error instanceof Error ? error.message : String(error)}`)
   }
 
   ctx.effect(() => {
