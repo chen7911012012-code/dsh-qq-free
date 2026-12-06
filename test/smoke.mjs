@@ -611,6 +611,34 @@ if (ws) {
   const commandReply = sent.slice(beforeCommand).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
   check('群内管理员「同意」生效', sent.some((item) => item.target.includes('/approval_join_request/MEMBERREQ1') && item.body?.op === 'approve')
     && commandReply?.body?.msg_id === 'EV-CMD1' && commandReply?.body?.content.includes('已由 测试管理员 通过'), JSON.stringify(commandReply?.body))
+
+  // 群管理指令：不需要 /，也不需要 @机器人；@ 目标成员用官方 <qqbot-at-user/> 形式
+  const beforeMute = sent.length
+  ws.emit({
+    op: 0, s: 70, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-MUTE-NOSLASH', content: '禁 <qqbot-at-user id="MUTETARGET1"/> 30', group_openid: GROUP,
+      mentions: [{ member_openid: 'MUTETARGET1', username: '被禁言' }],
+      author: { member_openid: 'ADMIN1', member_role: 'admin', member_nickname: '管理' },
+    },
+  })
+  await sleep(180)
+  const muteCall = sent.slice(beforeMute).find((item) => item.target.includes('/restrict_chat_setting') && JSON.stringify(item.body || {}).includes('MUTETARGET1'))
+  const muteReply = sent.slice(beforeMute).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-MUTE-NOSLASH')
+  check('群管理指令不需要 / 也不需要 @机器人（禁 @x 30）', Boolean(muteCall) && Boolean(muteReply), JSON.stringify(muteReply?.body))
+
+  const beforeMuteSlash = sent.length
+  ws.emit({
+    op: 0, s: 71, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-MUTE-SLASH', content: '/禁 <qqbot-at-user id="MUTETARGET2"/> 30', group_openid: GROUP,
+      mentions: [{ member_openid: 'MUTETARGET2', username: '被禁言2' }],
+      author: { member_openid: 'ADMIN1', member_role: 'admin', member_nickname: '管理' },
+    },
+  })
+  await sleep(180)
+  const muteCallSlash = sent.slice(beforeMuteSlash).find((item) => item.target.includes('/restrict_chat_setting') && JSON.stringify(item.body || {}).includes('MUTETARGET2'))
+  check('群管理指令加 / 也能识别', Boolean(muteCallSlash), JSON.stringify(muteCallSlash?.body))
   check('命令处理后申请已移除', !(await call('/qq-free/state')).body.pendingJoins.some((entry) => entry.memberOpenid === 'MEMBERREQ1'))
 
   result = await call('/qq-free/group-admin', 'POST', {
