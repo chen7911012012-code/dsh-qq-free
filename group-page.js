@@ -116,17 +116,6 @@ section{display:none}section.on{display:block}
       <p class="muted">打开（取消屏蔽）需要申请；关闭立即生效。</p>
     </div>
     <div class="card">
-      <h2>问答库触发方式（本群）</h2>
-      <select id="qaTriggerMode" style="width:100%">
-        <option value="keyword">只认关键词（整句命中问题或关键词）</option>
-        <option value="at">只认 @机器人 时的提问</option>
-        <option value="both">两者都认（@ 时宽松匹配，未 @ 只认关键词）</option>
-      </select>
-      <div class="row" style="margin-top:8px"><button id="qaTriggerSave">保存触发方式</button></div>
-      <div class="notice hidden" id="qaTriggerNotice"></div>
-      <p class="muted">「只认关键词」不会把混在闲聊里的话当成问题；三种方式都只回答整句匹配的内容。</p>
-    </div>
-    <div class="card">
       <h2>其他群功能开关</h2>
       <div class="grid" id="featureGrid"></div>
       <div class="row" style="margin-top:10px"><button id="blockBtn">保存功能开关</button></div>
@@ -441,8 +430,6 @@ function fmtJoinTime(value) {
   $('featureGrid').innerHTML = (data.features || []).filter((key) => !CHAT_FEATURES.includes(key)).map((key) => '<label class="check"><input type="checkbox" data-feature="' + key + '" ' + (effectiveBlocked.has(key) ? '' : 'checked') + '> ' + (FEATURE_LABELS[key] || key) + '</label>').join('') + '<label class="check"><input type="checkbox" data-feature="__all" ' + (allBlocked ? 'checked' : '') + '> 全部屏蔽（关闭所有功能）</label>';
   $('aiChatOn').checked = !effectiveBlocked.has('chat');
   $('autoOn').checked = !effectiveBlocked.has('auto');
-  // 问答库触发方式回显
-  if ($('qaTriggerMode') && data.qaTriggerMode) $('qaTriggerMode').value = data.qaTriggerMode;
   // 全部屏蔽时所有功能都是关闭状态；要开启必须申请
   $('welcomeOn').checked = allBlocked ? false : data.welcome?.enabled === true;
   $('welcomeText').value = data.welcome?.text || '';
@@ -658,8 +645,6 @@ $('aiChatSave').onclick = () => {
   if ($('autoOn').checked) blocked.delete('auto'); else blocked.add('auto');
   act('save-blocks', { all: false, features: [...blocked] });
 };
-// 问答库触发方式（本群）
-$('qaTriggerSave').onclick = () => act('qa-trigger-mode', { mode: $('qaTriggerMode').value });
 $('welcomeBtn').onclick = () => act('welcome-save', { enabled: $('welcomeOn').checked, text: $('welcomeText').value });
 // 发送图片：先在浏览器里压缩（手机原图动辄几 MB，走公网隧道很慢甚至超时），再走 media 动作
 let mediaFile = null;
