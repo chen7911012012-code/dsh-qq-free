@@ -623,9 +623,9 @@ if (ws) {
     },
   })
   await sleep(180)
-  const muteCall = sent.slice(beforeMute).find((item) => item.target.includes('/restrict_chat_setting') && JSON.stringify(item.body || {}).includes('MUTETARGET1'))
+  const muteCallNoSlash = sent.slice(beforeMute).find((item) => item.target.includes('/restrict_chat_setting') && JSON.stringify(item.body || {}).includes('MUTETARGET1'))
   const muteReply = sent.slice(beforeMute).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-MUTE-NOSLASH')
-  check('群管理指令不需要 / 也不需要 @机器人（禁 @x 30）', Boolean(muteCall) && Boolean(muteReply), JSON.stringify(muteReply?.body))
+  check('群管理指令不需要 / 也不需要 @机器人（禁 @x 30）', Boolean(muteCallNoSlash) && Boolean(muteReply), JSON.stringify(muteReply?.body))
 
   const beforeMuteSlash = sent.length
   ws.emit({
