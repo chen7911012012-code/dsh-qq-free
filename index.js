@@ -3543,19 +3543,30 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 签到配图：随便抓一张二次元图（和今日运势同一个图源 nekos.best）。
-   * 拿不到就返回空字符串，签到文字照常发，不影响签到本身。
+   * 签到配图：随便抓一张二次元图。多图源依次尝试，任意一个成功就用它。
+   * 三个源都失败就返回空字符串——签到文字照常发，不影响签到本身。
    */
   async function fetchCheckinImage() {
-    try {
-      const response = await fetch('https://nekos.best/api/v2/neko', { signal: AbortSignal.timeout(8_000) })
-      if (!response.ok) return ''
-      const data = await response.json()
-      const url = String(data?.results?.[0]?.url ?? '')
-      return /^https?:\/\//i.test(url) ? url : ''
-    } catch {
-      return ''
+    const sources = [
+      { url: 'https://nekos.best/api/v2/neko', pick: (d) => d?.results?.[0]?.url },
+      { url: 'https://nekos.life/api/v2/img/neko', pick: (d) => d?.url },
+      { url: 'https://api.waifu.pics/sfw/neko', pick: (d) => d?.url },
+    ]
+    for (const source of sources) {
+      try {
+        const response = await fetch(source.url, {
+          signal: AbortSignal.timeout(8_000),
+          headers: { 'user-agent': 'dsh-qq-free/1.0 (+https://github.com/chen7911012012-code/dsh-qq-free)' },
+        })
+        if (!response.ok) continue
+        const data = await response.json()
+        const url = String(source.pick(data) ?? '')
+        if (/^https?:\/\//i.test(url)) return url
+      } catch {
+        // 换下一个源
+      }
     }
+    return ''
   }
 
   async function fetchFortuneImage(groupOpenid, memberOpenid, date) {
