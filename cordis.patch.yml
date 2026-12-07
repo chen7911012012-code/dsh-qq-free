@@ -59,3 +59,7 @@
         tunnelEnabled: false
         tunnelBin: ''
         publicBaseUrl: ''
+        kitEnabled: false
+        kitPrefix: '!'
+        kitPluginsFile: ''
+        kitNotes: ''
