@@ -13,7 +13,7 @@ import { join } from 'node:path'
 
 const ROOT_FILES = [
   'index.js', 'channel.js', 'remote.js', 'remote-page.js', 'client.js', 'cloud.js', 'github.js', 'tunnel.js',
-  'verification-image.js', 'group-page.js', 'napcat.js', 'public-url.js',
+  'verification-image.js', 'group-page.js', 'napcat.js', 'public-url.js', 'onebot-login.js',
   'package.json', 'cordis.patch.yml', 'icon.svg', 'README.md', 'LICENSE', 'NOTICE.md', 'AUTHORS.md', 'CHANGELOG.md',
   'index.html', '.gitignore',
 ]
