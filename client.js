@@ -305,7 +305,14 @@ window.__ModuleLoader__.load({
       const [jvMuteMinutes, setJvMuteMinutes] = useState(60)
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
+      // qqbot-kit 兼容层：影子网关，不建第二条连接
+      const [kitEnabled, setKitEnabled] = useState(null)
+      const [kitPrefix, setKitPrefix] = useState('!')
+      const [kitPluginsFile, setKitPluginsFile] = useState('')
       const [joinDetectSource, setJoinDetectSource] = useState('official')
+      const [permCheckGroup, setPermCheckGroup] = useState('')
+      const [permCheckText, setPermCheckText] = useState('')
+      const [qaTriggerMode, setQaTriggerMode] = useState('both')
       const [napcatRosterGroup, setNapcatRosterGroup] = useState('')
       const [napcatRoster, setNapcatRoster] = useState([])
       const [napcatRosterBusy, setNapcatRosterBusy] = useState(false)
@@ -466,7 +473,13 @@ window.__ModuleLoader__.load({
           setNapcatEnabled(data.napcat.enabled === true)
           setNapcatUrl(String(data.napcat.wsUrl || data.napcat.url || 'ws://127.0.0.1:3001'))
         }
+        if (kitEnabled === null && data.kit) {
+          setKitEnabled(data.kit.enabled === true)
+          setKitPrefix(String(data.kit.prefix || '!'))
+          setKitPluginsFile(String(data.kit.pluginsFile || ''))
+        }
         if (data.joinDetect) setJoinDetectSource(data.joinDetect.source === 'onebot' ? 'onebot' : 'official')
+        if (data.qaTriggerMode) setQaTriggerMode(['keyword', 'at', 'both'].includes(data.qaTriggerMode) ? data.qaTriggerMode : 'both')
         if (cleanupForm === null && data.inactiveCleanup) {
           setCleanupForm({
             enabled: data.inactiveCleanup.enabled === true,
@@ -1106,8 +1119,43 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', 'NapCat 同步设置已保存。')
       }
 
-      async function saveJoinDetect() {
-        const result = await run('join-detect', () => request('/qq-free/config', {
+      /** qqbot-kit 兼容层：开关 + 前缀 + 插件清单，保存后立即生效（不必重连网关）。 */
+      async function saveKit() {
+        const prefix = String(kitPrefix || '!').trim()
+        if (prefix.length === 0 || prefix === '/' || prefix === '／') {
+          flash('error', '前缀不能为空，也不能用 qq-free 已占用的 / 或 ／')
+          return
+        }
+        const result = await run('kit', () => request('/qq-free/config', {
+          kitEnabled: kitEnabled === true,
+          kitPrefix: prefix,
+          kitPluginsFile: String(kitPluginsFile || '').trim(),
+        }))
+        if (result !== null) flash('ok', 'qqbot-kit 设置已保存，立即生效。')
+      }
+
+      /** 重载兼容层插件：只重跑插件 apply，不重连网关、不打断正在进行的会话。 */
+      async function reloadKit() {
+        const result = await run('kit-reload', () => request('/qq-free/kit', { action: 'reload' }))
+        if (result === null) return
+        const loaded = result.reloaded?.loaded ?? 0
+        const skipped = result.reloaded?.skipped ?? 0
+        flash(skipped > 0 ? 'error' : 'ok', `兼容层已重载：${loaded} 个插件载入，${skipped} 个跳过` + (skipped > 0 ? '（看运行日志）' : ''))
+      }
+
+      async function saveQaTrigger() {
+        const result = await run('qa-trigger', () => request('/qq-free/qa', { action: 'trigger-mode', mode: qaTriggerMode }))
+        if (result !== null) flash('ok', '问答库触发方式已保存。')
+      }
+
+      async function runPermissionCheck() {        const result = await run('perm-check', () => request('/qq-free/permission-check', { groupOpenid: permCheckGroup }))
+        if (result === null) return
+        const info = result.result ?? result
+        setPermCheckText(String(info.text ?? '（没有返回内容）'))
+        flash(info.ok === true ? 'ok' : 'error', info.ok === true ? '该群权限正常。' : '发现缺失权限，见下方清单。')
+      }
+
+      async function saveJoinDetect() {        const result = await run('join-detect', () => request('/qq-free/config', {
           joinDetectSource,
         }))
         if (result !== null) flash('ok', '入群检测来源已保存。')
@@ -1673,10 +1721,30 @@ window.__ModuleLoader__.load({
               })()),
 
             h(Card, {
+              title: '问答库触发方式',
+              wide: true,
+              hint: '「只认关键词」：只有整句正好是问题原文或关键词才用库答案，闲聊里带个词不会误触发；'
+                + '「只认 @机器人」：只有 @ 机器人提问才查库；「两者都认」：@ 时宽松匹配，未 @ 只认关键词。',
+            },
+              h('div', { className: 'qqf-row' },
+                h('select', {
+                  className: 'qqf-select',
+                  value: qaTriggerMode,
+                  onChange: (event) => setQaTriggerMode(event.target.value),
+                },
+                  h('option', { value: 'keyword' }, '只认关键词（整句命中）'),
+                  h('option', { value: 'at' }, '只认 @机器人 时的提问'),
+                  h('option', { value: 'both' }, '两者都认')),
+                h('button', {
+                  className: 'qqf-btn',
+                  disabled: busy !== '',
+                  onClick: () => void saveQaTrigger(),
+                }, busy === 'qa-trigger' ? '保存中…' : '保存触发方式'))),
+
+            h(Card, {
               title: '问答库',
               wide: true,
-              hint: '群友 @ 机器人提问时，它会先查这里的答案，再决定怎么回；网页里也能查，并可一键发到 QQ。'
-                + '注意：官方只把 @ 机器人的群消息下发给机器人，普通群消息里的关键词触发做不到。',
+              hint: '群友 @ 机器人提问时，它会先查这里的答案，再决定怎么回；网页里也能查，并可一键发到 QQ。',
               actions: h('span', { className: 'qqf-hint' }, `共 ${qa.stats.count} 条 · 命中 ${qa.stats.hits} 次`),
             },
               h('div', { className: 'qqf-row' },
@@ -2784,6 +2852,57 @@ window.__ModuleLoader__.load({
                   : 'NapCat 未连接。')),
 
             h(Card, {
+              title: 'qqbot-kit 兼容层（第三方插件框架）',
+              wide: true,
+              hint: '把 qqbot-kit（github.com/qitry/qqbot-kit）的插件与命令挂进本插件。它不会另开网关连接——'
+                + '官方同一 AppID 只允许一个稳定接收方，再连一条会和本插件互踢；这里用的是「影子网关」：'
+                + '消息由本插件喂进去，发送复用本插件的接口。命令前缀默认 ! （qq-free 吃中文指令和 /，用 ! 才不会两边抢）；'
+                + '与内置指令同名的插件命令会被拒绝注册。插件清单是 qqbot-kit 的 qqbot.plugins.json 格式。',
+            },
+              h('label', { className: 'qqf-row' },
+                h('input', {
+                  type: 'checkbox', checked: kitEnabled === true,
+                  onChange: (event) => setKitEnabled(event.target.checked),
+                }),
+                h('span', null, '启用 qqbot-kit 兼容层')),
+              h('div', { className: 'qqf-row' },
+                h('span', { className: 'qqf-hint' }, '命令前缀'),
+                h('input', {
+                  className: 'qqf-input qqf-input--sm', value: kitPrefix, placeholder: '!', maxLength: 3,
+                  onChange: (event) => setKitPrefix(event.target.value),
+                })),
+              h('input', {
+                className: 'qqf-input', value: kitPluginsFile,
+                placeholder: '插件清单路径（可留空，默认读 <数据目录>/qqbot-kit/qqbot.plugins.json）',
+                onChange: (event) => setKitPluginsFile(event.target.value),
+              }),
+              h('div', { className: 'qqf-row' },
+                h('button', { className: 'qqf-btn', disabled: busy !== '', onClick: () => void saveKit() },
+                  busy === 'kit' ? '保存中…' : '保存兼容层设置'),
+                h('button', {
+                  className: 'qqf-btn', disabled: busy !== '' || data.kit?.enabled !== true,
+                  onClick: () => void reloadKit(),
+                }, busy === 'kit-reload' ? '重载中…' : '重载插件')),
+              h('p', { className: 'qqf-hint' },
+                `状态：${data.kit?.ready === true ? '已就绪' : (data.kit?.enabled === true ? '启动中' : '未启用')}`
+                + ` · 模式：影子网关（不占第二条连接）`
+                + ` · 对齐 core ${data.kit?.coreVersion || '—'}`
+                + ` · 插件 ${Array.isArray(data.kit?.plugins) ? data.kit.plugins.length : 0} 个`
+                + ` · 命令 ${data.kit?.commandCount ?? 0} 个`
+                + (data.kit?.intercepted ? ` · 已接管 ${data.kit.intercepted} 条` : '')
+                + (data.kit?.errors ? ` · 错误 ${data.kit.errors}` : '')
+                + (data.kit?.lastError ? ` · ${data.kit.lastError}` : '')),
+              Array.isArray(data.kit?.skipped) && data.kit.skipped.length > 0
+                ? h('ul', { className: 'qqf-targets' },
+                  data.kit.skipped.slice(0, 20).map((item, index) => h('li', { key: `kit-skip-${index}`, className: 'qqf-target' },
+                    h('div', { className: 'qqf-target-main' },
+                      h('span', { className: 'qqf-target-name' }, String(item?.entry ?? '未知条目')),
+                      h('span', { className: 'qqf-hint' }, String(item?.reason ?? ''))))))
+                : null,
+              h('p', { className: 'qqf-hint' },
+                `数据目录：${data.kit?.dataDir || '—'}（与 qq-free 的 config.json / state.json 完全分开）`)),
+
+            h(Card, {
               title: '入群检测来源（仅主网页 / 面板可切换）',
               wide: true,
               hint: '新成员入群、退群事件从哪边识别：官方机器人事件，或 OneBot 事件。官方机器人不需要管理员权限就能识别新成员入群，推荐用官方；选了哪边就只用哪边，不会自动切换。分群网页不能改。',
@@ -2805,6 +2924,27 @@ window.__ModuleLoader__.load({
                 joinDetectSource === 'official'
                   ? '当前：官方机器人事件（入群验证需要官方 openid，功能最完整）'
                   : '当前：OneBot 事件（只有 QQ 号，能识别入群/退群；新成员拿不到官方 openid，入群验证可能不生效）')),
+
+            h(Card, {
+              title: '权限完整性自检',
+              wide: true,
+              hint: '自动测试本群需要的能力（读群信息、成员资料、成员列表、禁言、入群申请、OneBot 连接）是否可用，并列出缺什么权限。',
+            },
+              h('div', { className: 'qqf-row' },
+                h('select', {
+                  className: 'qqf-select',
+                  value: permCheckGroup,
+                  onChange: (event) => setPermCheckGroup(event.target.value),
+                },
+                  ...groupTargets.map((target) => h('option', { key: target.openid, value: target.openid }, target.name || target.openid))),
+                h('button', {
+                  className: 'qqf-btn',
+                  disabled: busy !== '' || permCheckGroup.length === 0,
+                  onClick: () => void runPermissionCheck(),
+                }, busy === 'perm-check' ? '检测中…' : '测试本群权限')),
+              permCheckText.length > 0
+                ? h('pre', { className: 'qqf-hint', style: { whiteSpace: 'pre-wrap', margin: 0 } }, permCheckText)
+                : h('p', { className: 'qqf-empty' }, '选择群后点「测试本群权限」。')),
 
             h(Card, {
               title: '沉默低等级成员清理',
