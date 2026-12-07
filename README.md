@@ -33,6 +33,7 @@ DSH 插件：让 **QQ 官方机器人**主动开口（不必等 @），内容由
 - **云端同步**：源码改动约 3 秒直连提交到 GitHub，同时同步 WebDAV；GitHub Actions 每 5 分钟再从 WebDAV 兜底同步。
 - **群板块**：把 1–3 个群组成板块，发送/生成/媒体/自动发言/远程网页可一次发到多个群。
 - **智能体工具**：`qq_free_say` 主动发言、`qq_qa_lookup` 查问答库、`qq_qa_save` 记住一条问答；任意 DSH 会话可用。
+- **qqbot-kit 兼容层**：把 [qqbot-kit](https://github.com/qitry/qqbot-kit) 的插件 / 命令挂进本插件。不另开网关连接（官方同一 AppID 只允许一个稳定接收方，再连一条会互踢），用的是「影子网关」：消息由本插件喂进去，发送复用本插件接口。命令前缀默认 `!`，与内置中文指令同名的插件命令直接拒绝注册。
 - **网页控制台**：左侧栏「QQ 自由发言」、设置页栏目、插件详情入口；凭据、目标、发送、生成、自动发言、发送记录都在里面。
 
 ## 安装
@@ -82,6 +83,32 @@ npx @deepseek-ai/dsh plugin --profile <profile> add C:\path\to\dsh-qq-free
 - 主动消息受 QQ 平台频率/配额限制；插件另有一层每会话每日上限（默认 4，`0` 为不限）。
 
 数据目录默认为 `~/.dsh/qq-free/`（有 `DSH_PROFILE_DIR` 时用 profile 下的 `.qq-free/`）。详细说明见 `docs/DETAIL.md`。
+
+## qqbot-kit 兼容层
+
+qqbot-kit 的插件放进 `<数据目录>/qqbot-kit/qqbot.plugins.json`（qqbot-kit 原生格式），面板上勾「启用 qqbot-kit 兼容层」即生效。
+
+```json
+{
+  "plugins": [
+    "./my-plugin.mjs",
+    "file:C:/path/to/plugin"
+  ],
+  "disabled": [],
+  "options": {}
+}
+```
+
+四个不冲突的约定：
+
+| 冲突面 | 处理 |
+|---|---|
+| 网关连接 | 不建第二条。kit 的 bot 是影子 bot，收发都走本插件 |
+| 命令前缀 | 默认 `!`，本插件用中文指令和 `/`，两边不重叠 |
+| 同名指令 | `签到`、`今日运势`、`群信息`、`禁言`、`踢人`、`同意` 等一律拒绝注册 |
+| 存储 | 落在 `<数据目录>/qqbot-kit/`，不碰 `config.json` / `state.json` / `qa.json` |
+
+命令处理发生在违规处理之后、内置指令之前；未识别的 `!xxx` 不抢答，交回本插件。
 
 ## 更新日志
 
