@@ -305,10 +305,6 @@ window.__ModuleLoader__.load({
       const [jvMuteMinutes, setJvMuteMinutes] = useState(60)
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
-      // qqbot-kit 兼容层：影子网关，不建第二条连接
-      const [kitEnabled, setKitEnabled] = useState(null)
-      const [kitPrefix, setKitPrefix] = useState('!')
-      const [kitPluginsFile, setKitPluginsFile] = useState('')
       const [joinDetectSource, setJoinDetectSource] = useState('official')
       const [permCheckGroup, setPermCheckGroup] = useState('')
       const [permCheckText, setPermCheckText] = useState('')
@@ -472,11 +468,6 @@ window.__ModuleLoader__.load({
         if (napcatEnabled === null && data.napcat) {
           setNapcatEnabled(data.napcat.enabled === true)
           setNapcatUrl(String(data.napcat.wsUrl || data.napcat.url || 'ws://127.0.0.1:3001'))
-        }
-        if (kitEnabled === null && data.kit) {
-          setKitEnabled(data.kit.enabled === true)
-          setKitPrefix(String(data.kit.prefix || '!'))
-          setKitPluginsFile(String(data.kit.pluginsFile || ''))
         }
         if (data.joinDetect) setJoinDetectSource(data.joinDetect.source === 'onebot' ? 'onebot' : 'official')
         if (data.qaTriggerMode) setQaTriggerMode(['keyword', 'at', 'both'].includes(data.qaTriggerMode) ? data.qaTriggerMode : 'both')
@@ -1117,30 +1108,6 @@ window.__ModuleLoader__.load({
           napcatWsUrl: url,
         }))
         if (result !== null) flash('ok', 'NapCat 同步设置已保存。')
-      }
-
-      /** qqbot-kit 兼容层：开关 + 前缀 + 插件清单，保存后立即生效（不必重连网关）。 */
-      async function saveKit() {
-        const prefix = String(kitPrefix || '!').trim()
-        if (prefix.length === 0 || prefix === '/' || prefix === '／') {
-          flash('error', '前缀不能为空，也不能用 qq-free 已占用的 / 或 ／')
-          return
-        }
-        const result = await run('kit', () => request('/qq-free/config', {
-          kitEnabled: kitEnabled === true,
-          kitPrefix: prefix,
-          kitPluginsFile: String(kitPluginsFile || '').trim(),
-        }))
-        if (result !== null) flash('ok', 'qqbot-kit 设置已保存，立即生效。')
-      }
-
-      /** 重载兼容层插件：只重跑插件 apply，不重连网关、不打断正在进行的会话。 */
-      async function reloadKit() {
-        const result = await run('kit-reload', () => request('/qq-free/kit', { action: 'reload' }))
-        if (result === null) return
-        const loaded = result.reloaded?.loaded ?? 0
-        const skipped = result.reloaded?.skipped ?? 0
-        flash(skipped > 0 ? 'error' : 'ok', `兼容层已重载：${loaded} 个插件载入，${skipped} 个跳过` + (skipped > 0 ? '（看运行日志）' : ''))
       }
 
       async function saveQaTrigger() {
@@ -2850,57 +2817,6 @@ window.__ModuleLoader__.load({
                 : h('p', { className: 'qqf-empty' }, data.napcat?.connected === true
                   ? '需要看群成员时点「加载群成员名单」（只读，最多 500 人）。'
                   : 'NapCat 未连接。')),
-
-            h(Card, {
-              title: 'qqbot-kit 兼容层（第三方插件框架）',
-              wide: true,
-              hint: '把 qqbot-kit（github.com/qitry/qqbot-kit）的插件与命令挂进本插件。它不会另开网关连接——'
-                + '官方同一 AppID 只允许一个稳定接收方，再连一条会和本插件互踢；这里用的是「影子网关」：'
-                + '消息由本插件喂进去，发送复用本插件的接口。命令前缀默认 ! （qq-free 吃中文指令和 /，用 ! 才不会两边抢）；'
-                + '与内置指令同名的插件命令会被拒绝注册。插件清单是 qqbot-kit 的 qqbot.plugins.json 格式。',
-            },
-              h('label', { className: 'qqf-row' },
-                h('input', {
-                  type: 'checkbox', checked: kitEnabled === true,
-                  onChange: (event) => setKitEnabled(event.target.checked),
-                }),
-                h('span', null, '启用 qqbot-kit 兼容层')),
-              h('div', { className: 'qqf-row' },
-                h('span', { className: 'qqf-hint' }, '命令前缀'),
-                h('input', {
-                  className: 'qqf-input qqf-input--sm', value: kitPrefix, placeholder: '!', maxLength: 3,
-                  onChange: (event) => setKitPrefix(event.target.value),
-                })),
-              h('input', {
-                className: 'qqf-input', value: kitPluginsFile,
-                placeholder: '插件清单路径（可留空，默认读 <数据目录>/qqbot-kit/qqbot.plugins.json）',
-                onChange: (event) => setKitPluginsFile(event.target.value),
-              }),
-              h('div', { className: 'qqf-row' },
-                h('button', { className: 'qqf-btn', disabled: busy !== '', onClick: () => void saveKit() },
-                  busy === 'kit' ? '保存中…' : '保存兼容层设置'),
-                h('button', {
-                  className: 'qqf-btn', disabled: busy !== '' || data.kit?.enabled !== true,
-                  onClick: () => void reloadKit(),
-                }, busy === 'kit-reload' ? '重载中…' : '重载插件')),
-              h('p', { className: 'qqf-hint' },
-                `状态：${data.kit?.ready === true ? '已就绪' : (data.kit?.enabled === true ? '启动中' : '未启用')}`
-                + ` · 模式：影子网关（不占第二条连接）`
-                + ` · 对齐 core ${data.kit?.coreVersion || '—'}`
-                + ` · 插件 ${Array.isArray(data.kit?.plugins) ? data.kit.plugins.length : 0} 个`
-                + ` · 命令 ${data.kit?.commandCount ?? 0} 个`
-                + (data.kit?.intercepted ? ` · 已接管 ${data.kit.intercepted} 条` : '')
-                + (data.kit?.errors ? ` · 错误 ${data.kit.errors}` : '')
-                + (data.kit?.lastError ? ` · ${data.kit.lastError}` : '')),
-              Array.isArray(data.kit?.skipped) && data.kit.skipped.length > 0
-                ? h('ul', { className: 'qqf-targets' },
-                  data.kit.skipped.slice(0, 20).map((item, index) => h('li', { key: `kit-skip-${index}`, className: 'qqf-target' },
-                    h('div', { className: 'qqf-target-main' },
-                      h('span', { className: 'qqf-target-name' }, String(item?.entry ?? '未知条目')),
-                      h('span', { className: 'qqf-hint' }, String(item?.reason ?? ''))))))
-                : null,
-              h('p', { className: 'qqf-hint' },
-                `数据目录：${data.kit?.dataDir || '—'}（与 qq-free 的 config.json / state.json 完全分开）`)),
 
             h(Card, {
               title: '入群检测来源（仅主网页 / 面板可切换）',
