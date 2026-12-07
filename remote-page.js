@@ -338,6 +338,21 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">OneBot 扫码登录</strong>
+        <div class="muted" id="onebotLoginStatus">状态：加载中…</div>
+        <div id="onebotQrBox" style="margin:8px 0;display:none">
+          <img id="onebotQrImg" alt="登录二维码" style="width:200px;height:200px;background:#fff;border-radius:8px">
+          <div class="muted" id="onebotQrHint"></div>
+        </div>
+        <div class="row">
+          <button id="onebotQrBtn">获取登录二维码</button>
+          <button class="ghost" id="onebotRefreshBtn">刷新二维码</button>
+        </div>
+        <div class="muted" id="onebotQuickList" style="margin-top:8px"></div>
+        <div class="notice hidden" id="onebotLoginNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">权限完整性自检</strong>
         <div class="muted">自动测试本群需要的能力（读群信息、成员资料、成员列表、禁言、入群申请、OneBot 连接）是否可用，并告诉你缺什么权限。</div>
         <button id="permCheckBtn">测试本群权限</button>
@@ -1396,6 +1411,74 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
       .catch(function (e) { notice($('clNotice'), e.message, 'err') })
   }
+  $('onebotQrBtn').onclick = function () { loadOnebotQr(false) }
+  $('onebotRefreshBtn').onclick = function () { loadOnebotQr(true) }
+
+  // ── OneBot 扫码登录 ──────────────────────────────────────────────────
+  function renderOnebotLoginStatus(info) {
+    var box = $('onebotLoginStatus')
+    if (!box) return
+    var status = (info && info.status) || {}
+    if (status.ok !== true) {
+      box.textContent = '状态：无法连接 LLBot（' + (status.error || '未知') + '）'
+      return
+    }
+    var state = info.state || {}
+    var detail = info.info || {}
+    var parts = []
+    parts.push(state.online === true ? '已登录' : ('未登录（' + (state.phase || 'unknown') + '）'))
+    if (detail.nick || detail.uin) parts.push((detail.nick || '') + ' ' + (detail.uin || ''))
+    if (status.port) parts.push('网关 ' + status.host + ':' + status.port + '/' + status.instance)
+    box.textContent = '状态：' + parts.join(' · ')
+    // 快捷登录账号
+    var listBox = $('onebotQuickList')
+    if (listBox) {
+      var accounts = (info.accounts && info.accounts.accounts) || []
+      if (accounts.length === 0) {
+        listBox.textContent = ''
+      } else {
+        listBox.innerHTML = '可快捷登录：' + accounts.map(function (a) {
+          return '<button class="sm ghost" data-quick-uin="' + a.uin + '">' + (a.nickName || a.uin) + '</button>'
+        }).join(' ')
+      }
+    }
+  }
+
+  function loadOnebotLogin() {
+    post('/api/onebotLoginStatus', {}).then(renderOnebotLoginStatus).catch(function (e) {
+      var box = $('onebotLoginStatus'); if (box) box.textContent = '状态：读取失败（' + e.message + '）'
+    })
+  }
+
+  function loadOnebotQr(refresh) {
+    $('onebotQrBtn').disabled = true
+    $('onebotRefreshBtn').disabled = true
+    post('/api/onebotQrcode', { refresh: refresh === true })
+      .then(function (result) {
+        var qr = result && result.qrcode
+        if (!qr || !qr.dataUrl) throw new Error('没有拿到二维码')
+        $('onebotQrBox').style.display = 'block'
+        $('onebotQrImg').src = qr.dataUrl
+        $('onebotQrHint').textContent = '请用手机 QQ 扫码，' + (qr.expireSeconds || 120) + ' 秒内有效'
+        notice($('onebotLoginNotice'), '二维码已生成', 'ok')
+        loadOnebotLogin()
+      })
+      .catch(function (e) { notice($('onebotLoginNotice'), e.message, 'err') })
+      .finally(function () { $('onebotQrBtn').disabled = false; $('onebotRefreshBtn').disabled = false })
+  }
+
+  if ($('onebotQuickList')) {
+    $('onebotQuickList').onclick = function (event) {
+      var btn = event.target.closest('[data-quick-uin]')
+      if (!btn) return
+      post('/api/onebotQuickLogin', { uin: btn.getAttribute('data-quick-uin') })
+        .then(function () { notice($('onebotLoginNotice'), '已发起快捷登录，稍等几秒刷新状态', 'ok'); setTimeout(loadOnebotLogin, 3000) })
+        .catch(function (e) { notice($('onebotLoginNotice'), e.message, 'err') })
+    }
+  }
+
+  loadOnebotLogin()
+
   $('permCheckBtn').onclick = function () {
     var target = (state.targets || []).filter(function (t) { return t.scope === 'group' })[0]
     if (!target) { notice($('permCheckNotice'), '先添加一个群聊目标', 'err'); return }
