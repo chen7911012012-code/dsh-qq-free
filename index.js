@@ -3561,7 +3561,16 @@ export async function apply(ctx, config) {
         if (!response.ok) continue
         const data = await response.json()
         const url = String(source.pick(data) ?? '')
-        if (/^https?:\/\//i.test(url)) return url
+        if (!/^https?:\/\//i.test(url)) continue
+        // 图太大（几 MB）上传慢还容易被平台拒，先量一下大小，超过 2.5MB 换下一个源
+        try {
+          const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5_000) })
+          const size = Number(head.headers.get('content-length') ?? 0)
+          if (size > 2_500_000) continue
+        } catch {
+          // 拿不到大小就先用着
+        }
+        return url
       } catch {
         // 换下一个源
       }
