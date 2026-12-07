@@ -3515,7 +3515,8 @@ export async function apply(ctx, config) {
     const name = String(data.author?.member_nickname ?? data.author?.username ?? '').trim()
       || memberDisplayName('', memberOpenid)
     if (record.lastDate === dateKeyValue) {
-      return `今天已经签到过了，明天再来～（${checkinSummary(record)}）\n今日祝语：${checkinBlessing(dateKeyValue)}`
+      const againText = `今天已经签到过了，明天再来～（${checkinSummary(record)}）\n今日祝语：${checkinBlessing(dateKeyValue)}`
+      return { text: againText, avatar: await fetchCheckinImage() }
     }
     const gain = randomInt(1, 6)
     record.points = (Number(record.points) || 0) + gain
@@ -3536,7 +3537,25 @@ export async function apply(ctx, config) {
       ok: true,
       kind: 'checkin',
     })
-    return `✅ 签到成功，今日 +${gain} 积分\n${checkinSummary(record)}\n今日祝语：${checkinBlessing(dateKeyValue)}`
+    const successText = `✅ 签到成功，今日 +${gain} 积分\n${checkinSummary(record)}\n今日祝语：${checkinBlessing(dateKeyValue)}`
+    // 配图必须和文字在同一条消息里（由 sendReply 合成 Markdown），拿不到图就只发文字
+    return { text: successText, avatar: await fetchCheckinImage() }
+  }
+
+  /**
+   * 签到配图：随便抓一张二次元图（和今日运势同一个图源 nekos.best）。
+   * 拿不到就返回空字符串，签到文字照常发，不影响签到本身。
+   */
+  async function fetchCheckinImage() {
+    try {
+      const response = await fetch('https://nekos.best/api/v2/neko', { signal: AbortSignal.timeout(8_000) })
+      if (!response.ok) return ''
+      const data = await response.json()
+      const url = String(data?.results?.[0]?.url ?? '')
+      return /^https?:\/\//i.test(url) ? url : ''
+    } catch {
+      return ''
+    }
   }
 
   async function fetchFortuneImage(groupOpenid, memberOpenid, date) {
