@@ -21,7 +21,6 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { avatarMarkdown, createChatChannel } from './channel.js'
 import { createNapCatClient, qqAvatarUrl } from './napcat.js'
-import { createKit, KIT_VERSION } from './qqbot-kit.js'
 import { createRemoteServer } from './remote.js'
 import { createCloudSync } from './cloud.js'
 import { createGitHubSync } from './github.js'
@@ -217,14 +216,6 @@ const DEFAULT_CONFIG = {
   defaultBlockNewGroups: false,
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
-  // qqbot-kit 兼容层：把 qqbot-kit 插件 / 命令挂进本插件，不另开网关连接
-  kitEnabled: false,
-  // 命令前缀：`!` 是刻意的——qq-free 自己吃中文指令和 `/`，用 `!` 才不会两边抢
-  kitPrefix: '!',
-  // 额外插件目录或插件清单路径（qqbot.plugins.json），留空只看 <数据目录>/qqbot-kit/plugins
-  kitPluginsFile: '',
-  // 面板里展示兼容层状态
-  kitNotes: '',
 }
 
 const EDITABLE_KEYS = new Set(Object.keys(DEFAULT_CONFIG))
@@ -383,20 +374,6 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'githubEnabled' || key === 'githubAuto') {
       out[key] = value === true || value === 'true'
-    } else if (key === 'kitEnabled') {
-      out[key] = value === true || value === 'true'
-    } else if (key === 'kitPrefix') {
-      // 只接受单个非字母数字前缀，且不与 qq-free 的 `/`、`／` 撞
-      const prefix = String(value ?? '').trim().slice(0, 3)
-      if (prefix.length === 0 || prefix === '/' || prefix === '／') continue
-      if (!/^[!！$#%^&*~?？+=\-·:：;；.,，、|]{1,3}$/.test(prefix)) continue
-      out[key] = prefix
-    } else if (key === 'kitPluginsFile') {
-      const file = String(value ?? '').trim().slice(0, 500)
-      if (file.length > 0 && !/^[A-Za-z]:[\\/]|^\\\\|^\//.test(file) && !file.startsWith('.')) continue
-      out[key] = file
-    } else if (key === 'kitNotes') {
-      out[key] = String(value ?? '').trim().slice(0, 4000)
     } else if (key === 'tunnelEnabled') {
       out[key] = value === true || value === 'true'
     } else if (key === 'publicBaseUrl') {
@@ -5057,72 +5034,6 @@ export async function apply(ctx, config) {
     persistState()
   }
 
-  // ── qqbot-kit 兼容层 ───────────────────────────────────────────────────────
-  // 不建第二条网关连接（官方同一 AppID 只允许一个稳定接收方，两连会互踢）。
-  // kit 的 bot 是影子 bot：收消息由 channel 喂进来，发消息复用下面这套 sendText。
-  const KIT_DIR = join(DATA_DIR, 'qqbot-kit')
-  const kit = createKit({
-    cwd: PLUGIN_DIR,
-    dataDir: KIT_DIR,
-    commandPrefix: String(liveConfig.kitPrefix || '!'),
-    logger,
-    sendText: (target, text, meta = {}) => sendText(target, text, { kind: 'kit', ...meta }),
-    replyTo: async ({ scope, openid, text }) => {
-      // 兜底回复：没有被动回复上下文时按普通发送走（受每日额度限制，和手工发送同一条路）
-      const target = { scope: scope === 'c2c' ? 'c2c' : 'group', openid, name: 'qqbot-kit' }
-      return sendText(target, text, { kind: 'kit', ignoreDailyLimit: true })
-    },
-  })
-
-  /** 读插件清单：qqbot.plugins.json 形状（plugins 数组），与 qqbot-kit 生态一致。 */
-  function readKitPluginEntries() {
-    const candidates = []
-    if (String(liveConfig.kitPluginsFile || '').trim().length > 0) candidates.push(String(liveConfig.kitPluginsFile).trim())
-    candidates.push(join(KIT_DIR, 'qqbot.plugins.json'))
-    candidates.push(join(PLUGIN_DIR, 'qqbot.plugins.json'))
-    for (const file of candidates) {
-      const raw = readJson(file, null)
-      if (raw === null || typeof raw !== 'object') continue
-      const list = Array.isArray(raw.plugins) ? raw.plugins : Array.isArray(raw.entries) ? raw.entries : []
-      if (list.length === 0) continue
-      const disabled = new Set(Array.isArray(raw.disabled) ? raw.disabled.map(String) : [])
-      return list
-        .filter((entry) => {
-          const name = typeof entry === 'string' ? entry : String(entry?.package ?? '')
-          return name.length > 0 && !disabled.has(name)
-        })
-        .map((entry) => (entry && typeof entry === 'object' && entry.enabled === false ? { ...entry, enabled: false } : entry))
-        .filter((entry) => !(entry && typeof entry === 'object' && entry.enabled === false))
-    }
-    return []
-  }
-
-  let kitReady = false
-  ctx.effect(() => {
-    if (liveConfig.kitEnabled !== true) {
-      logger.info('qq-free: qqbot-kit 兼容层未启用（kitEnabled=false）')
-      return undefined
-    }
-    const entries = readKitPluginEntries()
-    void (async () => {
-      try {
-        if (entries.length > 0) {
-          const result = await kit.loadPlugins(entries)
-          logger.info(`qq-free: qqbot-kit 插件载入 ${result.loaded} 个，跳过 ${result.skipped} 个`)
-        }
-        await kit.start()
-        kitReady = true
-        logger.info(`qq-free: qqbot-kit 兼容层就绪（前缀 ${kit.prefix}，数据目录 ${KIT_DIR}）`)
-      } catch (error) {
-        logger.warn(`qq-free: qqbot-kit 兼容层启动失败: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    })()
-    return () => {
-      kitReady = false
-      void kit.stop().catch(() => {})
-    }
-  }, 'qq-free.qqbot-kit')
-
   const chatChannel = createChatChannel({
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
@@ -5192,11 +5103,6 @@ export async function apply(ctx, config) {
     onCheckIn: (data) => handleCheckIn(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
-    // qqbot-kit 兼容层：只在启用时接管，返回 true 表示这条消息不再走 qq-free 的指令与 AI
-    onKitMessage: (payload) => {
-      if (liveConfig.kitEnabled !== true || kitReady !== true) return false
-      return kit.feed(payload)
-    },
     getGatewaySession: () => readGatewaySession(),
     saveGatewaySession: (session) => storeGatewaySession(session),
     logger,
@@ -7954,17 +7860,6 @@ export async function apply(ctx, config) {
       },
       // 入群检测来源（手动切换）：official=官方机器人 / onebot=OneBot
       joinDetect: { source: joinDetectSource() },
-      // qqbot-kit 兼容层（影子网关：不另开连接，只借用本插件的收发链路）
-      kit: {
-        enabled: liveConfig.kitEnabled === true,
-        ready: kitReady,
-        prefix: kit.prefix,
-        coreVersion: KIT_VERSION,
-        dataDir: KIT_DIR,
-        notes: liveConfig.kitNotes || '',
-        pluginsFile: liveConfig.kitPluginsFile || '',
-        ...kit.status(),
-      },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
       welcome: {
@@ -8249,35 +8144,6 @@ export async function apply(ctx, config) {
         const members = await napcatRosterFor(groupOpenid, { force: true, levels: true })
         if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
         sendJson(res, 200, { ok: true, members })
-      }),
-    }))
-
-    // qqbot-kit 兼容层：查看状态 / 重载插件（不重连网关，随时可点）
-    disposers.push(webServer.register({
-      kind: 'exact',
-      path: '/qq-free/kit',
-      handler: route(async (req, res) => {
-        if (!requirePost(req, res)) return
-        const body = await readJsonBody(req)
-        const action = String(body.action ?? 'status')
-        if (action === 'reload') {
-          await kit.stop().catch(() => {})
-          const entries = readKitPluginEntries()
-          const result = entries.length > 0 ? await kit.loadPlugins(entries) : { loaded: 0, skipped: 0 }
-          await kit.start()
-          kitReady = liveConfig.kitEnabled === true
-          appendLog({
-            at: new Date().toISOString(),
-            scope: 'system',
-            name: 'qqbot-kit',
-            text: `重载兼容层：插件 ${result.loaded} 个载入、${result.skipped} 个跳过`,
-            ok: true,
-            kind: 'kit-reload',
-          })
-          sendJson(res, 200, { ok: true, reloaded: result, kit: kit.status(), state: snapshot() })
-          return
-        }
-        sendJson(res, 200, { ok: true, kit: kit.status(), state: snapshot() })
       }),
     }))
 
