@@ -94,9 +94,6 @@ export function createChatChannel(deps) {
   const onFortune = deps.onFortune
   const onCheckIn = deps.onCheckIn
   const onVerifyCode = deps.onVerifyCode
-  // qqbot-kit 兼容层：每条有效消息喂给它，返回 true 表示「本次由 kit 接管」。
-  // 它拿到的 reply 是通道内部的被动回复（带 msg_id），不占主动消息额度。
-  const onKitMessage = deps.onKitMessage
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
   /** 上传图片拿 file_info（由插件主模块提供：群/私聊共用同一套鉴权与地址）。 */
@@ -614,39 +611,6 @@ export function createChatChannel(deps) {
             logger.warn(`qq-free channel: 违规警告发送失败: ${message}`)
           }
         }
-        return
-      }
-    }
-
-    // qqbot-kit 兼容层：只接管它「认识」的消息（前缀命令 / 插件中间件明确要处理的）。
-    // 位置讲究：
-    //   · 在违规处理之后——违规消息先被拦下，kit 拿不到；
-    //   · 在签到 / 运势 / 群管理之前——`!xxx` 优先，避免内置指令抢先；
-    //   · 在「群全量消息必须 @机器人」那道闸之前——否则群里不 @ 的 `!xxx` 永远到不了。
-    // 返回 true = 已接管，后面 qq-free 的指令与 AI 全部跳过，绝不双回。
-    if (typeof onKitMessage === 'function') {
-      let handled = false
-      try {
-        handled = await onKitMessage({
-          scope,
-          openid,
-          msgId: id,
-          content: String(data.content ?? ''),
-          senderId: asker,
-          senderName: askerName,
-          mentions: Array.isArray(data.mentions) ? data.mentions : [],
-          timestamp: data.timestamp,
-          raw: data,
-          reply: (text) => sendReply(scope, openid, id, text),
-        }) === true
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        setStatus({ lastError: message })
-        logger.warn(`qq-free channel: qqbot-kit 兼容层处理失败: ${message}`)
-      }
-      if (handled) {
-        status.messages += 1
-        status.lastEventAt = new Date().toISOString()
         return
       }
     }
