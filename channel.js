@@ -19,6 +19,10 @@ const MAX_CHUNKS = 4
 
 function stripMentions(text) {
   return String(text ?? '')
+    // 官方 QQ 群消息里 @ 的写法：<qqbot-at-user id="..." />、<qqbot-at-everyone />
+    .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+    .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+    // 兼容旧写法 <@123> / <@!123>
     .replace(/<@!?[^>]+>/g, '')
     .replace(/<@[^>]+>/g, '')
     .replace(/\s+/g, ' ')
@@ -84,10 +88,15 @@ export function createChatChannel(deps) {
   const onMemberActivity = deps.onMemberActivity
   const onGroupAllBlocked = deps.onGroupAllBlocked
   const onGroupFeatureBlocked = deps.onGroupFeatureBlocked
+  // 私聊闲聊总开关（默认开启，可在面板/主网页关闭）
+  const onPrivateChatEnabled = deps.onPrivateChatEnabled
   const onInfoCommand = deps.onInfoCommand
   const onFortune = deps.onFortune
   const onCheckIn = deps.onCheckIn
   const onVerifyCode = deps.onVerifyCode
+  // qqbot-kit 兼容层：每条有效消息喂给它，返回 true 表示「本次由 kit 接管」。
+  // 它拿到的 reply 是通道内部的被动回复（带 msg_id），不占主动消息额度。
+  const onKitMessage = deps.onKitMessage
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
   /** 上传图片拿 file_info（由插件主模块提供：群/私聊共用同一套鉴权与地址）。 */
@@ -389,10 +398,19 @@ export function createChatChannel(deps) {
   }
 
   function isOpenModerationCommand(data) {
-    const text = String(data?.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-    // 禁/解/踢 快捷管理（支持「禁@x」「禁@x60」「禁言 60」「禁@x60分钟」），以及同意/拒绝入群申请，都不需要 @机器人
+    // 先清掉官方 @ 标记和旧格式 @，再判断是不是群管理指令（群管理指令不需要 / 也不需要 @机器人）
+    const text = String(data?.content ?? '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[/／]\s*/, '')
+    // 同意 / 拒绝入群申请：带不带昵称都算
     if (/^(同意|通过|拒绝|不同意)(\s+\S+)?$/.test(text)) return true
+    // 禁 / 解 / 踢 / 飞 等快捷管理：允许后面跟时长、分钟单位，@ 已被上面清掉
     if (!/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(text)) return false
+    // 必须 @ 了一个具体成员（不是机器人自己）才放行
     const mentions = Array.isArray(data?.mentions) ? data.mentions : []
     return mentions.some((mention) => mention && mention.is_you !== true && mention.member_openid)
   }
@@ -487,7 +505,7 @@ export function createChatChannel(deps) {
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
             if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
               noFeatureNoticeAt.set(openid, Date.now())
-              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请加主人3645411938或1174293395').catch(() => {})
+              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请联系主人3645411938（chen3645411938@qq.com）或1174293395').catch(() => {})
             }
           }
           return
@@ -600,6 +618,39 @@ export function createChatChannel(deps) {
       }
     }
 
+    // qqbot-kit 兼容层：只接管它「认识」的消息（前缀命令 / 插件中间件明确要处理的）。
+    // 位置讲究：
+    //   · 在违规处理之后——违规消息先被拦下，kit 拿不到；
+    //   · 在签到 / 运势 / 群管理之前——`!xxx` 优先，避免内置指令抢先；
+    //   · 在「群全量消息必须 @机器人」那道闸之前——否则群里不 @ 的 `!xxx` 永远到不了。
+    // 返回 true = 已接管，后面 qq-free 的指令与 AI 全部跳过，绝不双回。
+    if (typeof onKitMessage === 'function') {
+      let handled = false
+      try {
+        handled = await onKitMessage({
+          scope,
+          openid,
+          msgId: id,
+          content: String(data.content ?? ''),
+          senderId: asker,
+          senderName: askerName,
+          mentions: Array.isArray(data.mentions) ? data.mentions : [],
+          timestamp: data.timestamp,
+          raw: data,
+          reply: (text) => sendReply(scope, openid, id, text),
+        }) === true
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        setStatus({ lastError: message })
+        logger.warn(`qq-free channel: qqbot-kit 兼容层处理失败: ${message}`)
+      }
+      if (handled) {
+        status.messages += 1
+        status.lastEventAt = new Date().toISOString()
+        return
+      }
+    }
+
     // 「@某人 获取信息」：公开查询，不需要管理员；群全量消息必须 @ 当前机器人
     if (scope === 'group' && typeof onInfoCommand === 'function'
       && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))) {      let infoReply = null
@@ -690,6 +741,25 @@ export function createChatChannel(deps) {
     // 群全量消息事件只有 @ 机器人的那条才处理，避免对每条群消息都插嘴
     if (scope === 'group' && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'chat')) return
     if (type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)) return
+    // 私聊：只走「闲聊」，且必须开着私聊闲聊才回复（不处理签到/运势/禁言等任何指令）
+    if (scope === 'c2c') {
+      if (typeof onPrivateChatEnabled === 'function' && onPrivateChatEnabled() !== true) return
+      const privateQuestion = stripMentions(data.content)
+      if (privateQuestion.length === 0) return
+      status.messages += 1
+      status.lastEventAt = new Date().toISOString()
+      const privateKey = `c2c:${openid}`
+      const privatePrev = queues.get(privateKey) ?? Promise.resolve()
+      const privateNext = privatePrev
+        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName, mentioned: true }))
+        .catch((error) => {
+          const message = error instanceof Error ? error.message : String(error)
+          setStatus({ lastError: message })
+          logger.warn(`qq-free channel: 私聊处理失败: ${message}`)
+        })
+      queues.set(privateKey, privateNext)
+      return
+    }
     const question = stripMentions(data.content)
 
     status.messages += 1
@@ -697,7 +767,7 @@ export function createChatChannel(deps) {
     const key = `${scope}:${openid}`
     const previous = queues.get(key) ?? Promise.resolve()
     const next = previous
-      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName }))
+      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName, mentioned: scope === 'group' ? mentionsBot(data) : true }))
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
         setStatus({ lastError: message })
@@ -805,7 +875,7 @@ export function createChatChannel(deps) {
     return true
   }
 
-  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName }) {
+  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false }) {
     const cfg = getConfig()
     const history = histories.get(key) ?? []
     let answer = ''
@@ -817,7 +887,8 @@ export function createChatChannel(deps) {
       // 不管分类结果先查问答库：避免「本来是个问题」被误判成闲聊而答偏
       try {
         const isQuestion = typeof classifyQuestion === 'function' ? await classifyQuestion(question) : true
-        const match = cfg.chatUseQa !== false ? searchQa(question) : null
+        // 把「这条消息是否 @ 了机器人」传给问答库，由触发方式决定要不要查、怎么查
+        const match = searchQa(question, { mentioned: mentioned === true }) ?? null
         if (match !== null) {
           answer = String(match.entry.answer ?? '').trim()
           source = 'library'
