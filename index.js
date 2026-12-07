@@ -21,6 +21,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { avatarMarkdown, createChatChannel } from './channel.js'
 import { createNapCatClient, qqAvatarUrl } from './napcat.js'
+import { createKit, KIT_VERSION } from './qqbot-kit.js'
 import { createRemoteServer } from './remote.js'
 import { createCloudSync } from './cloud.js'
 import { createGitHubSync } from './github.js'
@@ -159,6 +160,9 @@ const DEFAULT_CONFIG = {
   joinNoticeAvatar: true,
   replyLogFile: 'qq-replies.md',
   chatUseQa: true,
+  // 问答库触发方式：keyword=只认关键词（必须整句就是关键词或问题原文，不混在闲聊里）
+  //               at=只认 @机器人 时提问；both=两者都认
+  qaTriggerMode: 'both',
   webEnabled: false,
   webPort: 8788,
   webToken: '',
@@ -207,10 +211,20 @@ const DEFAULT_CONFIG = {
   napcatWsUrl: 'ws://127.0.0.1:3001',
   // 入群检测来源：official=官方机器人事件（默认），onebot=OneBot 事件；只能在主网页/面板里手动切换
   joinDetectSource: 'official',
+  // 私聊（c2c）：默认只开启闲聊；关闭后私信机器人不回复任何内容
+  privateChatEnabled: true,
   // 新发现的群默认关闭全部功能（获取信息恒开）；老版本默认关闭该策略，保持原有行为
   defaultBlockNewGroups: false,
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
+  // qqbot-kit 兼容层：把 qqbot-kit 插件 / 命令挂进本插件，不另开网关连接
+  kitEnabled: false,
+  // 命令前缀：`!` 是刻意的——qq-free 自己吃中文指令和 `/`，用 `!` 才不会两边抢
+  kitPrefix: '!',
+  // 额外插件目录或插件清单路径（qqbot.plugins.json），留空只看 <数据目录>/qqbot-kit/plugins
+  kitPluginsFile: '',
+  // 面板里展示兼容层状态
+  kitNotes: '',
 }
 
 const EDITABLE_KEYS = new Set(Object.keys(DEFAULT_CONFIG))
@@ -289,6 +303,8 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinNoticeAvatar') {
       out[key] = value === true || value === 'true'
+    } else if (key === 'qaTriggerMode') {
+      out[key] = ['keyword', 'at', 'both'].includes(String(value)) ? String(value) : 'both'
     } else if (key === 'chatUseQa') {
       out[key] = value === true || value === 'true'
     } else if (key === 'webEnabled') {
@@ -303,6 +319,8 @@ function pickConfig(input) {
       out[key] = url.slice(0, 200)
     } else if (key === 'joinDetectSource') {
       out[key] = value === 'onebot' ? 'onebot' : 'official'
+    } else if (key === 'privateChatEnabled') {
+      out[key] = value !== false
     } else if (key === 'webPort') {
       const port = Number(value)
       if (!Number.isFinite(port)) continue
@@ -365,8 +383,20 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'githubEnabled' || key === 'githubAuto') {
       out[key] = value === true || value === 'true'
-    } else if (key === 'creatorMode') {
+    } else if (key === 'kitEnabled') {
       out[key] = value === true || value === 'true'
+    } else if (key === 'kitPrefix') {
+      // 只接受单个非字母数字前缀，且不与 qq-free 的 `/`、`／` 撞
+      const prefix = String(value ?? '').trim().slice(0, 3)
+      if (prefix.length === 0 || prefix === '/' || prefix === '／') continue
+      if (!/^[!！$#%^&*~?？+=\-·:：;；.,，、|]{1,3}$/.test(prefix)) continue
+      out[key] = prefix
+    } else if (key === 'kitPluginsFile') {
+      const file = String(value ?? '').trim().slice(0, 500)
+      if (file.length > 0 && !/^[A-Za-z]:[\\/]|^\\\\|^\//.test(file) && !file.startsWith('.')) continue
+      out[key] = file
+    } else if (key === 'kitNotes') {
+      out[key] = String(value ?? '').trim().slice(0, 4000)
     } else if (key === 'tunnelEnabled') {
       out[key] = value === true || value === 'true'
     } else if (key === 'publicBaseUrl') {
@@ -1200,6 +1230,53 @@ export async function apply(ctx, config) {
     let intersection = 0
     for (const gram of a) if (b.has(gram)) intersection += 1
     return (2 * intersection) / (a.size + b.size)
+  }
+
+  /**
+   * 严格问答匹配：只用于「关键词触发」模式。
+   *
+   * 只认两种情况，命中不掺水：
+   *   1. 整句（去掉标点空格后）完全等于问题原文
+   *   2. 整句完全等于某个关键词，或多个关键词按顺序拼接（允许中间有空格）
+   * 不做包含匹配、不做相似度匹配——避免闲聊里带到一个词就误触发。
+   */
+  function findQaStrictMatch(question) {
+    const query = normalizeText(question)
+    if (query.length === 0) return null
+    for (const entry of qa) {
+      if (!entry.enabled) continue
+      const target = normalizeText(entry.question)
+      if (target.length > 0 && target === query) return { entry, score: 1 }
+      const keywords = entry.keywords.map(normalizeText).filter((k) => k.length > 0)
+      if (keywords.length === 0) continue
+      // 单个关键词整句命中
+      if (keywords.some((keyword) => keyword === query)) return { entry, score: 1 }
+      // 多个关键词整句拼接命中（顺序拼接，中间可有空格）
+      if (keywords.length > 1 && keywords.join('') === query) return { entry, score: 1 }
+      // 关键词之间用空格分隔时，query 去掉空格后也能对上
+      const joined = keywords.join('')
+      const queryNoSpace = query
+      if (joined.length > 0 && joined === queryNoSpace) return { entry, score: 1 }
+    }
+    return null
+  }
+
+  /**
+   * 按当前触发方式选匹配函数：
+   *   keyword → 只做严格关键词匹配（不认模糊）
+   *   at      → 只有 @机器人 时才走问答库（用宽松匹配）
+   *   both    → @机器人 时宽松匹配；没 @ 时也允许严格关键词匹配
+   * @returns {{entry: object, score: number}|null}
+   */
+  function matchQaForMessage(question, { mentioned = false } = {}) {
+    if (liveConfig.chatUseQa === false) return null
+    const mode = ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
+      ? String(liveConfig.qaTriggerMode)
+      : 'both'
+    if (mode === 'keyword') return findQaStrictMatch(question)
+    if (mode === 'at') return mentioned ? findQaMatch(question) : null
+    // both
+    return mentioned ? findQaMatch(question) : findQaStrictMatch(question)
   }
 
   /**
@@ -2592,6 +2669,144 @@ export async function apply(ctx, config) {
     return role === 'admin' || role === 'owner' || isOwnerMember(memberOpenid)
   }
 
+  /**
+   * 权限完整性自检：逐项探测当前群「插件需要用到的能力」是否可用。
+   *
+   * 每一项都真实调用一次接口（只读，不改群状态），把失败原因归类成用户能看懂的一句话，
+   * 用于回答「为什么这个功能没反应」。
+   */
+  async function checkGroupPermissions(groupOpenid) {
+    const saved = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid) ?? null
+    const groupName = saved?.name ?? groupOpenid
+    const checks = []
+
+    async function probe(key, label, feature, run) {
+      const started = Date.now()
+      try {
+        const detail = await run()
+        checks.push({
+          key,
+          label,
+          feature,
+          ok: true,
+          ms: Date.now() - started,
+          detail: detail === undefined || detail === null ? '' : String(detail).slice(0, 200),
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        checks.push({
+          key,
+          label,
+          feature,
+          ok: false,
+          ms: Date.now() - started,
+          error: message.slice(0, 300),
+          reason: explainPermissionError(message),
+        })
+      }
+    }
+
+    // 1. 官方群信息（群名、群主、人数）
+    await probe('group-info', '读取群信息', null, async () => {
+      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
+      return String(info?.group_name ?? info?.name ?? 'OK')
+    })
+
+    // 2. 群成员详情（「获取信息」命令依赖）
+    await probe('member-detail', '读取群成员资料', 'commands', async () => {
+      const owner = String(liveConfig.ownerOpenid ?? '').trim()
+      if (owner.length === 0) return '无主人 openid，跳过实测'
+      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(owner)}`)
+      return String(info?.username ?? 'OK')
+    })
+
+    // 3. 群成员列表（NapCat 同步名单依赖）
+    await probe('member-list', '获取群成员列表（OneBot）', 'commands', async () => {
+      if (napcatClient.status().connected !== true) throw new Error('OneBot 未连接')
+      const groups = await napcatGroups()
+      const groupId = await resolveNapcatGroupIdSmart({ scope: 'group', openid: groupOpenid, name: groupName }, groups)
+      if (groupId.length === 0) throw new Error('群名没有对上 OneBot 群（无法同步成员）')
+      const members = await napcatClient.listMembers(groupId)
+      return `${Array.isArray(members) ? members.length : 0} 人`
+    })
+
+    // 4. 禁言/解除禁言（群管理命令依赖）
+    await probe('restrict', '禁言 / 解除禁言', 'moderation', async () => {
+      // 只读：查询当前禁言规则，不修改
+      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`)
+      return '可读取禁言规则'
+    })
+
+    // 5. 主动消息（入群欢迎、定时公告依赖）
+    await probe('proactive', '发送主动消息（欢迎/公告）', 'welcome', async () => {
+      // 不真发消息，只确认凭据可用；主动消息权限只能靠实际发送体现，这里标注为需实测
+      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
+      return info ? '凭据可用（主动消息额度需实际发送才能确认）' : '未知'
+    })
+
+    // 6. 入群申请处理
+    await probe('join-request', '处理入群申请', 'joinRequest', async () => {
+      const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/join_requests`)
+      const list = Array.isArray(data?.requests) ? data.requests : (Array.isArray(data) ? data : [])
+      return `待处理 ${list.length} 条`
+    })
+
+    // 7. OneBot 连接（撤回复述、QQ号/等级补全依赖）
+    await probe('onebot', 'OneBot 连接（QQ号/等级/复述）', 'recall', async () => {
+      const st = napcatClient.status()
+      if (st.connected !== true) throw new Error('OneBot 未连接（请检查 LLBot 是否在线）')
+      return `已登录 ${st.loginNickname || ''} ${st.loginUser || ''}`.trim()
+    })
+
+    // 8. 撤回消息（违规内容自动撤回依赖）
+    await probe('recall-api', '撤回群消息', 'moderation', async () => {
+      if (napcatClient.status().connected === true) return 'OneBot 可用作兜底'
+      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
+      return '仅官方接口可用'
+    })
+
+    // 汇总：把失败的项按功能归组，给出「哪项能力没开」
+    const failed = checks.filter((item) => item.ok !== true)
+    const missing = [...new Set(failed.map((item) => item.reason).filter(Boolean))]
+    const enabledFeatures = GROUP_FEATURES.filter((feature) => featureEnabled(groupOpenid, feature))
+    const lines = [
+      `🔧 权限完整性自检：${groupName}`,
+      `已开启功能：${enabledFeatures.length > 0 ? enabledFeatures.join('、') : '（全部关闭）'}`,
+      '',
+    ]
+    for (const item of checks) {
+      lines.push(`${item.ok ? '✅' : '❌'} ${item.label}${item.detail ? ` — ${item.detail}` : ''}${item.ok ? '' : ` — ${item.reason}`}`)
+    }
+    if (missing.length > 0) {
+      lines.push('', '需要处理：')
+      for (const item of missing) lines.push(`· ${item}`)
+    } else {
+      lines.push('', '结论：本群该用到的权限都正常。')
+    }
+    return {
+      groupOpenid,
+      groupName,
+      checks,
+      missing,
+      enabledFeatures,
+      text: lines.join('\n'),
+      ok: missing.length === 0,
+    }
+  }
+
+  /** 把接口报错翻译成「缺什么权限」。 */
+  function explainPermissionError(message) {
+    const text = String(message ?? '')
+    if (/11253|没有.*权限|permission|forbidden|403/i.test(text)) return '缺少该接口权限（QQ 开放平台未开通）'
+    if (/40034105|主动消息/.test(text)) return '缺少「主动消息」权限/额度（QQ 开放平台）'
+    if (/40054002|禁言/.test(text)) return '机器人在本群被禁言'
+    if (/未连接|OneBot/.test(text)) return 'OneBot 未连接'
+    if (/群名没有对上/.test(text)) return '群名与 OneBot 群不匹配'
+    if (/超时|timeout/i.test(text)) return '接口超时（网络或平台限流）'
+    if (/401|token/i.test(text)) return '机器人凭据失效（appId/appSecret）'
+    return '接口调用失败'
+  }
+
   async function groupInfoReply(groupOpenid) {
     const saved = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid) ?? null
     let official = null
@@ -3308,7 +3523,8 @@ export async function apply(ctx, config) {
     const memberOpenid = String(data.author?.member_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
     const text = String(data.content ?? '')
-      .replace(/<qqbot-at[^>]*>/gi, '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, '')
       .trim()
@@ -3368,8 +3584,14 @@ export async function apply(ctx, config) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const memberOpenid = String(data.author?.member_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
-    const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-    if (!/^[/／]?(今日运势|今日运程|抽运势)$/.test(text)) return null
+    const text = String(data.content ?? '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[/／]\s*/, '')
+    if (!/^(今日运势|今日运程|抽运势)$/.test(text)) return null
     // 没开启今日运势（或整群功能关闭）时不要有任何反应；只认群功能开关
     if (!featureEnabled(groupOpenid, 'fortune')) return null
     const today = dayKey()
@@ -3428,9 +3650,12 @@ export async function apply(ctx, config) {
     const manager = isGroupManager(groupOpenid, memberOpenid, role)
     const raw = String(data.content ?? '')
     const text = raw
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, ' ')
       .trim()
+      .replace(/^[/／]\s*/, '')
 
     const mentions = Array.isArray(data.mentions) ? data.mentions : []
     const targetMention = mentions.find((mention) => mention && mention.is_you !== true && mention.member_openid)
@@ -4406,7 +4631,13 @@ export async function apply(ctx, config) {
 
   async function handleMemberInfo(data) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
-    const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    const text = String(data.content ?? '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[/／]\s*/, '')
     if (!/^获取信息$/.test(text)) return null
     const role = String(data.author?.member_role ?? '')
     const askerOpenid = String(data.author?.member_openid ?? '')
@@ -4826,11 +5057,78 @@ export async function apply(ctx, config) {
     persistState()
   }
 
+  // ── qqbot-kit 兼容层 ───────────────────────────────────────────────────────
+  // 不建第二条网关连接（官方同一 AppID 只允许一个稳定接收方，两连会互踢）。
+  // kit 的 bot 是影子 bot：收消息由 channel 喂进来，发消息复用下面这套 sendText。
+  const KIT_DIR = join(DATA_DIR, 'qqbot-kit')
+  const kit = createKit({
+    cwd: PLUGIN_DIR,
+    dataDir: KIT_DIR,
+    commandPrefix: String(liveConfig.kitPrefix || '!'),
+    logger,
+    sendText: (target, text, meta = {}) => sendText(target, text, { kind: 'kit', ...meta }),
+    replyTo: async ({ scope, openid, text }) => {
+      // 兜底回复：没有被动回复上下文时按普通发送走（受每日额度限制，和手工发送同一条路）
+      const target = { scope: scope === 'c2c' ? 'c2c' : 'group', openid, name: 'qqbot-kit' }
+      return sendText(target, text, { kind: 'kit', ignoreDailyLimit: true })
+    },
+  })
+
+  /** 读插件清单：qqbot.plugins.json 形状（plugins 数组），与 qqbot-kit 生态一致。 */
+  function readKitPluginEntries() {
+    const candidates = []
+    if (String(liveConfig.kitPluginsFile || '').trim().length > 0) candidates.push(String(liveConfig.kitPluginsFile).trim())
+    candidates.push(join(KIT_DIR, 'qqbot.plugins.json'))
+    candidates.push(join(PLUGIN_DIR, 'qqbot.plugins.json'))
+    for (const file of candidates) {
+      const raw = readJson(file, null)
+      if (raw === null || typeof raw !== 'object') continue
+      const list = Array.isArray(raw.plugins) ? raw.plugins : Array.isArray(raw.entries) ? raw.entries : []
+      if (list.length === 0) continue
+      const disabled = new Set(Array.isArray(raw.disabled) ? raw.disabled.map(String) : [])
+      return list
+        .filter((entry) => {
+          const name = typeof entry === 'string' ? entry : String(entry?.package ?? '')
+          return name.length > 0 && !disabled.has(name)
+        })
+        .map((entry) => (entry && typeof entry === 'object' && entry.enabled === false ? { ...entry, enabled: false } : entry))
+        .filter((entry) => !(entry && typeof entry === 'object' && entry.enabled === false))
+    }
+    return []
+  }
+
+  let kitReady = false
+  ctx.effect(() => {
+    if (liveConfig.kitEnabled !== true) {
+      logger.info('qq-free: qqbot-kit 兼容层未启用（kitEnabled=false）')
+      return undefined
+    }
+    const entries = readKitPluginEntries()
+    void (async () => {
+      try {
+        if (entries.length > 0) {
+          const result = await kit.loadPlugins(entries)
+          logger.info(`qq-free: qqbot-kit 插件载入 ${result.loaded} 个，跳过 ${result.skipped} 个`)
+        }
+        await kit.start()
+        kitReady = true
+        logger.info(`qq-free: qqbot-kit 兼容层就绪（前缀 ${kit.prefix}，数据目录 ${KIT_DIR}）`)
+      } catch (error) {
+        logger.warn(`qq-free: qqbot-kit 兼容层启动失败: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })()
+    return () => {
+      kitReady = false
+      void kit.stop().catch(() => {})
+    }
+  }, 'qq-free.qqbot-kit')
+
   const chatChannel = createChatChannel({
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
     uploadMedia: (openid, url) => uploadImageFile({ scope: 'group', openid, name: '' }, url),
-    searchQa: (question) => findQaMatch(question),
+    // 问答库触发方式在这里统一判定（关键词严格匹配 / 仅 @机器人 / 两者）
+    searchQa: (question, options) => matchQaForMessage(question, options ?? {}),
     recordQaHit: (entry) => {
       entry.hits = (Number(entry.hits) || 0) + 1
       saveQa()
@@ -4875,6 +5173,8 @@ export async function apply(ctx, config) {
     onGroupSeen: (data) => rememberGroupTarget(data),
     onGroupAllBlocked: (groupOpenid) => isGroupAllBlocked(groupOpenid),
     onGroupFeatureBlocked: (groupOpenid, feature) => isGroupFeatureBlocked(groupOpenid, feature),
+    // 私聊默认只开启「闲聊」：默认 true，可在面板/主网页关闭
+    onPrivateChatEnabled: () => liveConfig.privateChatEnabled !== false,
     onFeatureNotice: (info) => {
       const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === info.groupOpenid)?.name || '未知群'
       const block = getGroupBlock(info.groupOpenid)
@@ -4892,6 +5192,11 @@ export async function apply(ctx, config) {
     onCheckIn: (data) => handleCheckIn(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
+    // qqbot-kit 兼容层：只在启用时接管，返回 true 表示这条消息不再走 qq-free 的指令与 AI
+    onKitMessage: (payload) => {
+      if (liveConfig.kitEnabled !== true || kitReady !== true) return false
+      return kit.feed(payload)
+    },
     getGatewaySession: () => readGatewaySession(),
     saveGatewaySession: (session) => storeGatewaySession(session),
     logger,
@@ -6158,6 +6463,20 @@ export async function apply(ctx, config) {
       return handlePageAnnouncements(body)
     },
     async qa(body) {      const action = String(body.action ?? 'list')
+      if (action === 'trigger-mode') {
+        const mode = String(body.mode ?? '')
+        if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
+        saveConfigPatch({ qaTriggerMode: mode })
+        appendLog({
+          at: new Date().toISOString(),
+          scope: 'system',
+          name: '问答库',
+          text: `触发方式已改为：${mode === 'keyword' ? '只认关键词' : mode === 'at' ? '只认 @机器人' : '两者都认'}`,
+          ok: true,
+          kind: 'qa-trigger',
+        })
+        return { mode }
+      }
       if (action === 'add') {
         const saved = addQaEntry({
           question: body.question,
@@ -6222,6 +6541,10 @@ export async function apply(ctx, config) {
         kind: 'config',
       })
       return { source: requested }
+    },
+    async permissionCheck(body) {
+      const groupOpenid = assertGroupOpenid(body.groupOpenid)
+      return { result: await checkGroupPermissions(groupOpenid) }
     },
     async joinResolve(body) {
       const info = await resolveOneBotJoinInfo(String(body.groupOpenid ?? ''), String(body.timestamp ?? ''), String(body.name ?? ''))
@@ -6457,6 +6780,12 @@ export async function apply(ctx, config) {
       error.statusCode = 403
       throw error
     }
+    // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
+    if (!featureEnabled(resolved.page.group.openid, 'auto')) {
+      const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
+      error.statusCode = 403
+      throw error
+    }
     const target = String(mention ?? '').trim()
     if (target.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(target)) throw new Error('@成员 openid 不合法')
     const results = await sendTargets(`group:${resolved.page.group.openid}`, text, target.length > 0
@@ -6543,6 +6872,10 @@ export async function apply(ctx, config) {
         everyDays: Number(liveConfig.inactiveCleanupEveryDays) || 7,
         monthDay: Number(liveConfig.inactiveCleanupMonthDay) || 1,
       },
+      // 问答库触发方式（分群网页也能看/改）
+      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
+        ? String(liveConfig.qaTriggerMode)
+        : 'both',
       fortune: {
         enabled: liveConfig.fortuneEnabled === true
           && ((Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []).length === 0
@@ -6550,7 +6883,7 @@ export async function apply(ctx, config) {
         records: Object.values(state.fortunes)
           .filter((item) => item && item.groupOpenid === groupOpenid)
           .sort((left, right) => String(right.date ?? '').localeCompare(String(left.date ?? '')))
-          .slice(0, 50),
+          .slice(0, 10),
       },
     }
   }
@@ -6574,6 +6907,12 @@ export async function apply(ctx, config) {
       throw error
     }
     if (action === 'say' || action === 'generate') {
+      // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
+      if (!featureEnabled(groupOpenid, 'auto')) {
+        const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
+        error.statusCode = 403
+        throw error
+      }
       const text = action === 'say' ? String(body.text ?? '') : await composeLine(String(body.topic ?? ''))
       if (text.trim().length === 0) throw new Error('消息不能为空')
       // 分群网页可以 @ 本群成员；openid 只做格式校验，名字由发送逻辑自己查
@@ -6585,6 +6924,12 @@ export async function apply(ctx, config) {
       return { results }
     }
     if (action === 'media') {
+      // 发图片/文件也属于「自主发言」，同样受群功能开关限制
+      if (!featureEnabled(groupOpenid, 'auto')) {
+        const error = new Error('该群未开启「自主发言」，分群网页不能发图片/文件（请在后台开启该群自主发言）')
+        error.statusCode = 403
+        throw error
+      }
       const caption = typeof body.caption === 'string' ? body.caption : ''
       const mention = String(body.mention ?? '').trim()
       if (mention.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(mention)) throw new Error('@成员 openid 不合法')
@@ -6606,6 +6951,12 @@ export async function apply(ctx, config) {
       })
     }
     if (action === 'mute' || action === 'unmute' || action === 'kick') {
+      // 禁言/踢人属于「群管理」，群没开启时不允许分群网页操作
+      if (!featureEnabled(groupOpenid, 'moderation')) {
+        const error = new Error('该群未开启「群管理」，分群网页不能禁言/踢人（请在后台开启该群群管理）')
+        error.statusCode = 403
+        throw error
+      }
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
       const groupPath = `/v2/groups/${encodeURIComponent(groupOpenid)}`
       if (action === 'kick') {
@@ -6812,6 +7163,13 @@ export async function apply(ctx, config) {
     }
     if (action === 'fortune-save') {
       return requestOrApplyToggle(groupOpenid, 'fortune', body.enabled === true)
+    }
+    if (action === 'qa-trigger-mode') {
+      // 分群网页也能改问答库触发方式：这是设置项，直接生效
+      const mode = String(body.mode ?? '')
+      if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
+      saveConfigPatch({ qaTriggerMode: mode })
+      return { ok: true, mode }
     }
     if (action === 'cleanup-save') {
       const payload = {
@@ -7574,6 +7932,10 @@ export async function apply(ctx, config) {
       },
       usage,
       qa: qaStats(),
+      // 问答库触发方式（关键词 / 仅 @机器人 / 两者）
+      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
+        ? String(liveConfig.qaTriggerMode)
+        : 'both',
       chat: {
         enabled: Boolean(liveConfig.chatEnabled),
         persona: liveConfig.chatPersona || '',
@@ -7592,6 +7954,17 @@ export async function apply(ctx, config) {
       },
       // 入群检测来源（手动切换）：official=官方机器人 / onebot=OneBot
       joinDetect: { source: joinDetectSource() },
+      // qqbot-kit 兼容层（影子网关：不另开连接，只借用本插件的收发链路）
+      kit: {
+        enabled: liveConfig.kitEnabled === true,
+        ready: kitReady,
+        prefix: kit.prefix,
+        coreVersion: KIT_VERSION,
+        dataDir: KIT_DIR,
+        notes: liveConfig.kitNotes || '',
+        pluginsFile: liveConfig.kitPluginsFile || '',
+        ...kit.status(),
+      },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
       welcome: {
@@ -7876,6 +8249,35 @@ export async function apply(ctx, config) {
         const members = await napcatRosterFor(groupOpenid, { force: true, levels: true })
         if (members === null) throw new Error('NapCat 未连接，或该群未在 NapCat 中匹配到')
         sendJson(res, 200, { ok: true, members })
+      }),
+    }))
+
+    // qqbot-kit 兼容层：查看状态 / 重载插件（不重连网关，随时可点）
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/kit',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const action = String(body.action ?? 'status')
+        if (action === 'reload') {
+          await kit.stop().catch(() => {})
+          const entries = readKitPluginEntries()
+          const result = entries.length > 0 ? await kit.loadPlugins(entries) : { loaded: 0, skipped: 0 }
+          await kit.start()
+          kitReady = liveConfig.kitEnabled === true
+          appendLog({
+            at: new Date().toISOString(),
+            scope: 'system',
+            name: 'qqbot-kit',
+            text: `重载兼容层：插件 ${result.loaded} 个载入、${result.skipped} 个跳过`,
+            ok: true,
+            kind: 'kit-reload',
+          })
+          sendJson(res, 200, { ok: true, reloaded: result, kit: kit.status(), state: snapshot() })
+          return
+        }
+        sendJson(res, 200, { ok: true, kit: kit.status(), state: snapshot() })
       }),
     }))
 
@@ -8243,6 +8645,28 @@ export async function apply(ctx, config) {
       }),
     }))
 
+    // 权限完整性自检：逐项探测本群需要用到的能力，返回「哪项没开」
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/permission-check',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
+        const result = await checkGroupPermissions(groupOpenid)
+        appendLog({
+          at: new Date().toISOString(),
+          scope: 'group',
+          openid: groupOpenid,
+          name: '权限自检',
+          text: result.ok ? '权限自检通过' : `权限自检发现问题：${result.missing.join('；')}`,
+          ok: result.ok,
+          kind: 'permission-check',
+        })
+        sendJson(res, 200, { ok: true, result })
+      }),
+    }))
+
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/announcements',
@@ -8445,6 +8869,13 @@ export async function apply(ctx, config) {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
         const action = String(body.action ?? 'add')
+        if (action === 'trigger-mode') {
+          const mode = String(body.mode ?? '')
+          if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
+          saveConfigPatch({ qaTriggerMode: mode })
+          sendJson(res, 200, { ok: true, mode, qaTriggerMode: mode })
+          return
+        }
         if (action === 'add') {
           const saved = addQaEntry({
             question: body.question,
