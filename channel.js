@@ -649,8 +649,15 @@ export function createChatChannel(deps) {
       } catch (error) {
         logger.warn(`qq-free channel: 签到失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      if (typeof checkinReply === 'string' && checkinReply.length > 0) {
-        await sendReply('group', openid, id, checkinReply)
+      // 签到可以返回 { text, avatar }：文字和二次元配图合成同一条消息
+      const checkinText = typeof checkinReply === 'string'
+        ? checkinReply
+        : (checkinReply !== null && typeof checkinReply === 'object' ? String(checkinReply.text ?? '') : '')
+      const checkinAvatar = checkinReply !== null && typeof checkinReply === 'object'
+        ? String(checkinReply.avatar ?? '')
+        : ''
+      if (checkinText.length > 0) {
+        await sendReply('group', openid, id, checkinText, checkinAvatar.length > 0 ? { avatar: checkinAvatar } : {})
         return
       }
     }
