@@ -26,6 +26,7 @@ import { createCloudSync } from './cloud.js'
 import { createGitHubSync } from './github.js'
 import { createTunnel } from './tunnel.js'
 import { detectTailscaleBaseUrl, ensureTailscaleFunnel, findTailscaleBinary, joinBaseUrl, normalizeBaseUrl } from './public-url.js'
+import { createOneBotLogin } from './onebot-login.js'
 import { renderVerificationImage } from './verification-image.js'
 
 export const name = 'qq-free'
@@ -6448,6 +6449,30 @@ export async function apply(ctx, config) {
       })
       return { source: requested }
     },
+    // ── OneBot 扫码登录 ────────────────────────────────────────────────
+    async onebotLoginStatus() {
+      const status = oneBotLogin.status()
+      if (status.ok !== true) return { status }
+      let state = null
+      let info = null
+      let accounts = null
+      try { state = await oneBotLogin.loginState() } catch (error) { state = { error: error instanceof Error ? error.message : String(error) } }
+      try { info = await oneBotLogin.loginInfo() } catch { info = null }
+      try { accounts = await oneBotLogin.quickLoginList() } catch { accounts = null }
+      return { status, state, info, accounts }
+    },
+    async onebotQrcode(body) {
+      const code = await oneBotLogin.qrcode(body?.refresh === true)
+      return { qrcode: code }
+    },
+    async onebotQuickLogin(body) {
+      const uin = String(body?.uin ?? '').trim()
+      if (!/^\d{5,12}$/.test(uin)) throw new Error('QQ 号格式不正确')
+      return oneBotLogin.quickLogin(uin)
+    },
+    async onebotCancelLogin() {
+      return oneBotLogin.cancelLogin()
+    },
     async permissionCheck(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       return { result: await checkGroupPermissions(groupOpenid) }
@@ -7513,6 +7538,8 @@ export async function apply(ctx, config) {
     getConfig: () => liveConfig,
     logger,
   })
+
+  const oneBotLogin = createOneBotLogin({ logger })
 
   const cloud = createCloudSync({
     pluginDir: PLUGIN_DIR,
