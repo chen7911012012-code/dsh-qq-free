@@ -1,11 +1,11 @@
-{
+﻿{
   "name": "@local/dsh-qq-free",
-  "version": "1.83.0",
+  "version": "1.84.0",
   "private": true,
   "type": "module",
-  "description": "QQ 官方机器人自由发言台：主动消息、DeepSeek 对话、问答库、入群欢迎与群管理，配网页控制台。",
+  "description": "QQ 瀹樻柟鏈哄櫒浜鸿嚜鐢卞彂瑷€鍙帮細涓诲姩娑堟伅銆丏eepSeek 瀵硅瘽銆侀棶绛斿簱銆佸叆缇ゆ杩庝笌缇ょ鐞嗭紝閰嶇綉椤垫帶鍒跺彴銆?,
   "author": {
-    "name": "都有文明每天",
+    "name": "閮芥湁鏂囨槑姣忓ぉ",
     "email": "3645411938@qq.com",
     "url": "https://github.com/chen7911012012-code"
   },
