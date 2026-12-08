@@ -19,10 +19,6 @@ const MAX_CHUNKS = 4
 
 function stripMentions(text) {
   return String(text ?? '')
-    // 官方 QQ 群消息里 @ 的写法：<qqbot-at-user id="..." />、<qqbot-at-everyone />
-    .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-    .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-    // 兼容旧写法 <@123> / <@!123>
     .replace(/<@!?[^>]+>/g, '')
     .replace(/<@[^>]+>/g, '')
     .replace(/\s+/g, ' ')
@@ -49,10 +45,9 @@ function chunkText(text, size = 1400) {
  * 正文每个换行改成空行（QQ Markdown 靠空行分段，单个换行不会换行）。
  * @param {string} text 纯文本正文（日志、降级发送都用原文）
  * @param {string} avatar 头像直链
- * @param {{alt?: string, width?: number, height?: number}} [options] 显示尺寸：默认头像方形 100×100，签到配图按原图比例给更大的框
  * @returns {string} markdown 内容
  */
-export function avatarMarkdown(text, avatar, options = {}) {
+export function avatarMarkdown(text, avatar) {
   const body = String(text ?? '')
     .trim()
     .split('\n')
@@ -61,15 +56,7 @@ export function avatarMarkdown(text, avatar, options = {}) {
     // 方括号会让昵称被当成 Markdown 链接，这里换成全角，避免出现「[点我](http://…)」这种假链接
     .map((line) => line.replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］')))
     .join('\n\n')
-  // QQ Markdown 的图片尺寸写在 alt 里（![说明 #宽px #高px](url)），不带尺寸手机端不渲染
-  const alt = String(options.alt ?? '头像').replace(/[[\]#()]/g, '').trim() || '头像'
-  const box = (value, fallback) => {
-    const number = Math.round(Number(value) || 0)
-    return number >= 20 && number <= 2000 ? number : fallback
-  }
-  const width = box(options.width, 100)
-  const height = box(options.height, 100)
-  return `![${alt} #${width}px #${height}px](${avatar})\n\n${body}`
+  return `![头像 #100px #100px](${avatar})\n\n${body}`
 }
 
 /**
@@ -97,8 +84,6 @@ export function createChatChannel(deps) {
   const onMemberActivity = deps.onMemberActivity
   const onGroupAllBlocked = deps.onGroupAllBlocked
   const onGroupFeatureBlocked = deps.onGroupFeatureBlocked
-  // 私聊闲聊总开关（默认开启，可在面板/主网页关闭）
-  const onPrivateChatEnabled = deps.onPrivateChatEnabled
   const onInfoCommand = deps.onInfoCommand
   const onFortune = deps.onFortune
   const onCheckIn = deps.onCheckIn
@@ -404,19 +389,10 @@ export function createChatChannel(deps) {
   }
 
   function isOpenModerationCommand(data) {
-    // 先清掉官方 @ 标记和旧格式 @，再判断是不是群管理指令（群管理指令不需要 / 也不需要 @机器人）
-    const text = String(data?.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[/／]\s*/, '')
-    // 同意 / 拒绝入群申请：带不带昵称都算
+    const text = String(data?.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    // 禁/解/踢 快捷管理（支持「禁@x」「禁@x60」「禁言 60」「禁@x60分钟」），以及同意/拒绝入群申请，都不需要 @机器人
     if (/^(同意|通过|拒绝|不同意)(\s+\S+)?$/.test(text)) return true
-    // 禁 / 解 / 踢 / 飞 等快捷管理：允许后面跟时长、分钟单位，@ 已被上面清掉
     if (!/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(text)) return false
-    // 必须 @ 了一个具体成员（不是机器人自己）才放行
     const mentions = Array.isArray(data?.mentions) ? data.mentions : []
     return mentions.some((mention) => mention && mention.is_you !== true && mention.member_openid)
   }
@@ -511,7 +487,7 @@ export function createChatChannel(deps) {
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
             if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
               noFeatureNoticeAt.set(openid, Date.now())
-              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请联系主人3645411938（chen3645411938@qq.com）或1174293395').catch(() => {})
+              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请加主人3645411938或1174293395').catch(() => {})
             }
           }
           return
@@ -658,26 +634,8 @@ export function createChatChannel(deps) {
       } catch (error) {
         logger.warn(`qq-free channel: 签到失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      // 签到可以返回 { text, avatar }：文字和二次元配图合成同一条消息
-      const checkinText = typeof checkinReply === 'string'
-        ? checkinReply
-        : (checkinReply !== null && typeof checkinReply === 'object' ? String(checkinReply.text ?? '') : '')
-      const checkinAvatar = checkinReply !== null && typeof checkinReply === 'object'
-        ? String(checkinReply.avatar ?? '')
-        : ''
-      // 签到配图的显示尺寸（按原图比例算好，没给就用 320×420 的框）
-      const checkinImageSize = checkinReply !== null && typeof checkinReply === 'object' && checkinReply.avatarSize !== null
-        && typeof checkinReply.avatarSize === 'object'
-        ? { width: Number(checkinReply.avatarSize.width) || 0, height: Number(checkinReply.avatarSize.height) || 0 }
-        : null
-      if (checkinText.length > 0) {
-        await sendReply('group', openid, id, checkinText, checkinAvatar.length > 0
-          ? {
-            avatar: checkinAvatar,
-            avatarAlt: '签到配图',
-            ...(checkinImageSize !== null ? { avatarWidth: checkinImageSize.width, avatarHeight: checkinImageSize.height } : {}),
-          }
-          : {})
+      if (typeof checkinReply === 'string' && checkinReply.length > 0) {
+        await sendReply('group', openid, id, checkinReply)
         return
       }
     }
@@ -732,25 +690,6 @@ export function createChatChannel(deps) {
     // 群全量消息事件只有 @ 机器人的那条才处理，避免对每条群消息都插嘴
     if (scope === 'group' && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'chat')) return
     if (type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)) return
-    // 私聊：只走「闲聊」，且必须开着私聊闲聊才回复（不处理签到/运势/禁言等任何指令）
-    if (scope === 'c2c') {
-      if (typeof onPrivateChatEnabled === 'function' && onPrivateChatEnabled() !== true) return
-      const privateQuestion = stripMentions(data.content)
-      if (privateQuestion.length === 0) return
-      status.messages += 1
-      status.lastEventAt = new Date().toISOString()
-      const privateKey = `c2c:${openid}`
-      const privatePrev = queues.get(privateKey) ?? Promise.resolve()
-      const privateNext = privatePrev
-        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName, mentioned: true }))
-        .catch((error) => {
-          const message = error instanceof Error ? error.message : String(error)
-          setStatus({ lastError: message })
-          logger.warn(`qq-free channel: 私聊处理失败: ${message}`)
-        })
-      queues.set(privateKey, privateNext)
-      return
-    }
     const question = stripMentions(data.content)
 
     status.messages += 1
@@ -758,7 +697,7 @@ export function createChatChannel(deps) {
     const key = `${scope}:${openid}`
     const previous = queues.get(key) ?? Promise.resolve()
     const next = previous
-      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName, mentioned: scope === 'group' ? mentionsBot(data) : true }))
+      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName }))
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
         setStatus({ lastError: message })
@@ -778,18 +717,13 @@ export function createChatChannel(deps) {
     const nextSeq = () => { seqNo += 1; return seqNo }
     // 头像只挂在第一条上：文字和头像必须在同一条消息里（平台不接受就用引用）
     const avatar = scope === 'group' ? String(options.avatar ?? '').trim() : ''
-    const avatarImage = {
-      alt: String(options.avatarAlt ?? '头像'),
-      width: Number(options.avatarWidth) || 100,
-      height: Number(options.avatarHeight) || 100,
-    }
     let sent = 0
     for (let index = 0; index < chunks.length; index += 1) {
       const mention = index === 0 && scope === 'group' && typeof options.mention === 'string' && options.mention.length > 0
         ? options.mention
         : ''
       if (index === 0 && avatar.length > 0) {
-        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq, avatarImage)
+        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq)
         if (delivered) {
           sent += 1
           continue
@@ -828,13 +762,13 @@ export function createChatChannel(deps) {
    * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
    * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
    */
-  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq, image = {}) {
+  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq) {
     try {
       await apiRequest(token, 'POST', path, {
         msg_id: msgId,
         msg_seq: nextSeq(),
         msg_type: 2,
-        markdown: { content: avatarMarkdown(text, avatar, image), force_verify_image_resource: true },
+        markdown: { content: avatarMarkdown(text, avatar), force_verify_image_resource: true },
       })
       return true
     } catch (error) {
@@ -871,7 +805,7 @@ export function createChatChannel(deps) {
     return true
   }
 
-  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false }) {
+  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName }) {
     const cfg = getConfig()
     const history = histories.get(key) ?? []
     let answer = ''
@@ -883,8 +817,7 @@ export function createChatChannel(deps) {
       // 不管分类结果先查问答库：避免「本来是个问题」被误判成闲聊而答偏
       try {
         const isQuestion = typeof classifyQuestion === 'function' ? await classifyQuestion(question) : true
-        // 把「这条消息是否 @ 了机器人」传给问答库，由触发方式决定要不要查、怎么查
-        const match = searchQa(question, { mentioned: mentioned === true }) ?? null
+        const match = cfg.chatUseQa !== false ? searchQa(question) : null
         if (match !== null) {
           answer = String(match.entry.answer ?? '').trim()
           source = 'library'
