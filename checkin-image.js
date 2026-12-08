@@ -189,7 +189,7 @@ async function probeImageWith(url, timeoutMs, userAgent) {
   try {
     response = await fetch(url, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(Math.max(3000, Math.min(timeoutMs, 12_000))),
+      signal: AbortSignal.timeout(Math.max(3000, Math.min(timeoutMs, 8_000))),
       headers: { 'user-agent': userAgent, accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     })
   } catch {
@@ -293,7 +293,7 @@ const SOURCES = [
 export async function pickCheckinImage(input = {}) {
   const used = input.used instanceof Set ? input.used : new Set(Array.isArray(input.used) ? input.used : [])
   const logger = input.logger
-  const deadline = Date.now() + Math.max(5000, Number(input.timeoutMs) || 20_000)
+  const deadline = Date.now() + Math.max(5000, Number(input.timeoutMs) || 15_000)
 
   for (const source of shuffle(SOURCES)) {
     if (Date.now() > deadline) break
