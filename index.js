@@ -14,8 +14,8 @@
  * @module @local/dsh-qq-free
  */
 
-import { randomInt } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomInt } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -3602,11 +3602,68 @@ export async function apply(ctx, config) {
       logger.warn(`qq-free: 签到配图获取失败 ${error instanceof Error ? error.message : String(error)}`)
     }
     if (picked === null) return { avatar: '', avatarSize: { width: 320, height: 420 } }
-    record.imageUrl = picked.url
+    record.imageUrl = storeCheckinImage(picked)
     record.imageSize = { width: picked.width, height: picked.height }
     rememberCheckinImage(picked.url)
+    if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
     logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}`)
-    return { avatar: picked.url, avatarSize: checkinAvatarSize(picked) }
+    return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked) }
+  }
+
+  /** `/checkin/<文件名>` 的本地文件解析：只认 checkin 目录里的图片，挡掉 `..` 之类的路径。 */
+  function resolveCheckinImageFile(name) {
+    const raw = String(name ?? '').trim()
+    if (!/^[a-f0-9]{8,40}\.(jpg|jpeg|png|webp|gif)$/i.test(raw)) return null
+    const file = join(DATA_DIR, 'checkin', raw)
+    try {
+      return statSync(file).isFile() ? file : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 把挑好的签到配图存到本地 `checkin/` 目录，再给一个**自己域名**的直链。
+   * 远程图床经常防盗链，QQ 平台拉不到图就渲染成空白，本机服务最稳。
+   * @returns {string} 可用的直链（本机公网地址优先，退化回原图）
+   */
+  function storeCheckinImage(picked) {
+    try {
+      if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return picked?.url ?? ''
+      const ext = picked.contentType.includes('png') ? 'png'
+        : picked.contentType.includes('webp') ? 'webp'
+          : picked.contentType.includes('gif') ? 'gif' : 'jpg'
+      const dir = join(DATA_DIR, 'checkin')
+      mkdirSync(dir, { recursive: true })
+      const digest = createHash('sha1').update(picked.data).digest('hex').slice(0, 20)
+      const file = join(dir, `${digest}.${ext}`)
+      if (!existsSync(file)) writeFileSync(file, picked.data)
+      // 只保留最近 300 张，避免无限占用磁盘
+      try {
+        const kept = readdirSync(dir)
+          .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+          .sort((left, right) => right.at - left.at)
+        for (const item of kept.slice(300)) {
+          try { unlinkSync(join(dir, item.name)) } catch { /* ignore */ }
+        }
+      } catch {
+        // 清理失败不影响发送
+      }
+      const base = String(siteBaseUrl() || '').trim().replace(/\/+$/, '')
+      // 只有公网地址才当图床用：https 一律可以；http 只在不是内网/本机时用
+      const host = (() => {
+        try { return new URL(base).hostname } catch { return '' }
+      })()
+      const isPrivate = host.length === 0 || host === 'localhost'
+        || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
+        || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
+      if (/^https:\/\//i.test(base) || (/^http:\/\//i.test(base) && !isPrivate)) {
+        return `${base}/checkin/${digest}.${ext}`
+      }
+    } catch (error) {
+      logger.warn(`qq-free: 签到配图落盘失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return picked?.url ?? ''
   }
 
   async function fetchFortuneImage(groupOpenid, memberOpenid, date) {
@@ -7413,6 +7470,9 @@ export async function apply(ctx, config) {
     sendMediaTargets: (input, options, caption, mention) => sendMediaTargets(input, options, caption, mention),
     snapshot: () => snapshot(),
     api: remoteApi,
+    checkinImage: {
+      resolve: (name) => resolveCheckinImageFile(name),
+    },
     groupPage: {
       resolve: (token) => resolveGroupPage(token),
       say: (token, text, mention) => sayGroupPage(token, text, mention),
