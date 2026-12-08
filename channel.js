@@ -665,8 +665,19 @@ export function createChatChannel(deps) {
       const checkinAvatar = checkinReply !== null && typeof checkinReply === 'object'
         ? String(checkinReply.avatar ?? '')
         : ''
+      // 签到配图的显示尺寸（按原图比例算好，没给就用 320×420 的框）
+      const checkinImageSize = checkinReply !== null && typeof checkinReply === 'object' && checkinReply.avatarSize !== null
+        && typeof checkinReply.avatarSize === 'object'
+        ? { width: Number(checkinReply.avatarSize.width) || 0, height: Number(checkinReply.avatarSize.height) || 0 }
+        : null
       if (checkinText.length > 0) {
-        await sendReply('group', openid, id, checkinText, checkinAvatar.length > 0 ? { avatar: checkinAvatar } : {})
+        await sendReply('group', openid, id, checkinText, checkinAvatar.length > 0
+          ? {
+            avatar: checkinAvatar,
+            avatarAlt: '签到配图',
+            ...(checkinImageSize !== null ? { avatarWidth: checkinImageSize.width, avatarHeight: checkinImageSize.height } : {}),
+          }
+          : {})
         return
       }
     }
@@ -767,13 +778,18 @@ export function createChatChannel(deps) {
     const nextSeq = () => { seqNo += 1; return seqNo }
     // 头像只挂在第一条上：文字和头像必须在同一条消息里（平台不接受就用引用）
     const avatar = scope === 'group' ? String(options.avatar ?? '').trim() : ''
+    const avatarImage = {
+      alt: String(options.avatarAlt ?? '头像'),
+      width: Number(options.avatarWidth) || 100,
+      height: Number(options.avatarHeight) || 100,
+    }
     let sent = 0
     for (let index = 0; index < chunks.length; index += 1) {
       const mention = index === 0 && scope === 'group' && typeof options.mention === 'string' && options.mention.length > 0
         ? options.mention
         : ''
       if (index === 0 && avatar.length > 0) {
-        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq)
+        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq, avatarImage)
         if (delivered) {
           sent += 1
           continue
@@ -812,13 +828,13 @@ export function createChatChannel(deps) {
    * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
    * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
    */
-  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq) {
+  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq, image = {}) {
     try {
       await apiRequest(token, 'POST', path, {
         msg_id: msgId,
         msg_seq: nextSeq(),
         msg_type: 2,
-        markdown: { content: avatarMarkdown(text, avatar), force_verify_image_resource: true },
+        markdown: { content: avatarMarkdown(text, avatar, image), force_verify_image_resource: true },
       })
       return true
     } catch (error) {
