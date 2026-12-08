@@ -1446,6 +1446,18 @@ result = await call('/qq-free/remote', 'POST', {
 check('固定公网地址按 http(s) 保存并去掉末尾斜杠', result.status === 200 && result.body.state.remote.publicUrl === fixedBase, result.body.error)
 const fixedLink = result.body.state.remote.publicUrls?.[0] ?? ''
 check('主网页链接用固定地址', fixedLink === `${fixedBase}/?token=test12`, fixedLink)
+// 签到配图存到本机，用自己的公网地址发：远程图床经常防盗链，QQ 平台拉不到图会渲染成空白
+const beforeHostedCheckin = sent.length
+ws.emit({ op: 0, s: 200, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-HOSTED', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN5', member_nickname: '本机图', member_role: 'member' } } })
+await sleep(400)
+const hostedReply = sent.slice(beforeHostedCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-HOSTED')
+const hostedUrl = (/!\[[^\]]*\]\((https?:\/\/[^)]+)\)/.exec(String(hostedReply?.body?.markdown?.content ?? '')) || [])[1] ?? ''
+check('签到配图用本机公网地址托管', hostedUrl.startsWith(`${fixedBase}/checkin/`), hostedUrl)
+const hostedImage = await httpCall(`http://127.0.0.1:${remotePort}${hostedUrl.slice(fixedBase.length)}`)
+check('本机 /checkin/ 能取到图片字节', hostedImage.status === 200
+  && String(hostedImage.headers['content-type'] ?? '').startsWith('image/'), JSON.stringify({ status: hostedImage.status, type: hostedImage.headers['content-type'] }))
+check('/checkin/ 挡掉目录穿越与非法文件名', (await httpCall(`http://127.0.0.1:${remotePort}/checkin/..%2Fconfig.json`)).status === 404
+  && (await httpCall(`http://127.0.0.1:${remotePort}/checkin/notahash.png`)).status === 404)
 const badBase = await call('/qq-free/remote', 'POST', { enabled: true, port: remotePort, token: 'test12', publicBaseUrl: 'not-a-url' })
 check('非法公网地址被拒绝', badBase.status !== 200, JSON.stringify(badBase.body))
 result = await call('/qq-free/remote', 'POST', { enabled: true, port: remotePort, token: 'test12', tunnelEnabled: true })
