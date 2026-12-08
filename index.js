@@ -8014,7 +8014,14 @@ export async function apply(ctx, config) {
           .filter((item) => item && typeof item.memberOpenid === 'string')
           .sort((left, right) => (Number(right.points) || 0) - (Number(left.points) || 0))
           .slice(0, 10)
-          .map((item) => ({ name: item.name || '', memberOpenid: item.memberOpenid, points: Number(item.points) || 0, days: Number(item.days) || 0, lastDate: item.lastDate || '' })),
+          .map((item) => ({
+            name: item.name || '',
+            memberOpenid: item.memberOpenid,
+            points: Number(item.points) || 0,
+            days: Number(item.days) || 0,
+            lastDate: item.lastDate || '',
+            imageUrl: String(item.imageUrl ?? ''),
+          })),
       },
       joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true })),
       joinAnswers: state.joinAnswers,
