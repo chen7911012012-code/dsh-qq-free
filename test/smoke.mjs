@@ -146,8 +146,31 @@ const ctx = {
 }
 
 const sent = []
+/** 签到配图的假图源：每次请求返回一批不同的直链，图片是能被 readImageSize 解析的假 PNG 头 */
+let imageSeq = 0
+function fakePng(width, height) {
+  const buffer = Buffer.alloc(33)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buffer, 0)
+  buffer.writeUInt32BE(13, 8)
+  buffer.write('IHDR', 12, 'ascii')
+  buffer.writeUInt32BE(width, 16)
+  buffer.writeUInt32BE(height, 20)
+  return buffer
+}
 globalThis.fetch = async (url, init = {}) => {
   const target = String(url)
+  // 签到图源：一次给 6 张新图，模拟「每次都能找到没用过的图」
+  if (target.startsWith('https://nekos.best/api/v2/neko?amount=')) {
+    imageSeq += 1
+    const results = Array.from({ length: 6 }, (_, index) => ({
+      url: `https://img.example.com/checkin/${imageSeq}-${index}.png`,
+      dimensions: { width: 800 + index, height: 1200 + index },
+    }))
+    return new Response(JSON.stringify({ results }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  if (target.startsWith('https://img.example.com/checkin/')) {
+    return new Response(fakePng(800, 1200), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
+  }
   if (target.includes('getAppAccessToken')) {
     return new Response(JSON.stringify({ access_token: 'TOKEN', expires_in: 7200 }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
@@ -1303,12 +1326,21 @@ if (ws) {
   ws.emit({ op: 0, s: 46, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN1', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN1', member_nickname: '签到员', member_role: 'member' } } })
   await sleep(200)
   const checkinReply = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN1')
-  const checkinText = String(checkinReply?.body?.content ?? '')
+  const messageText = (item) => String(item?.body?.markdown?.content ?? item?.body?.content ?? '')
+  const checkinText = messageText(checkinReply)
   const checkinGain = Number((/今日 \+(\d+) 积分/.exec(checkinText) || [])[1])
   check('发「签到」即可签到并随机加 1~5 积分', Boolean(checkinReply)
     && checkinText.includes('签到成功')
     && Number.isInteger(checkinGain) && checkinGain >= 1 && checkinGain <= 5, checkinText)
   check('签到回复带今日祝语', checkinText.includes('今日祝语：'))
+  const checkinMarkdown = String(checkinReply?.body?.markdown?.content ?? '')
+  const checkinImageUrl = (/!\[[^\]]*\]\((https?:\/\/[^)]+)\)/.exec(checkinMarkdown) || [])[1] ?? ''
+  check('签到消息里带一张二次元配图（和文字同一条 Markdown）', checkinReply?.body?.msg_type === 2
+    && checkinImageUrl.startsWith('https://img.example.com/checkin/')
+    && /!\[签到配图 #\d+px #\d+px\]\(/.test(checkinMarkdown), checkinMarkdown.slice(0, 200))
+  const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinMarkdown)
+  check('签到配图按原图比例缩放（不是方形 100px）', Boolean(checkinSize)
+    && Number(checkinSize[1]) <= 320 && Number(checkinSize[2]) <= 420 && Number(checkinSize[2]) > Number(checkinSize[1]), String(checkinSize?.[0]))
   const checkinState = (await call('/qq-free/state')).body.checkins
   check('签到记录保存在本地', checkinState.total >= 1
     && checkinState.top.some((entry) => entry.memberOpenid === 'CHECKIN1' && entry.points === checkinGain && entry.days === 1), JSON.stringify(checkinState))
@@ -1316,25 +1348,34 @@ if (ws) {
   ws.emit({ op: 0, s: 47, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN2', content: '签到！', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN1', member_nickname: '签到员', member_role: 'member' } } })
   await sleep(200)
   const checkinAgain = sent.slice(beforeCheckinAgain).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN2')
-  check('同一天重复签到不再加积分', Boolean(checkinAgain) && String(checkinAgain.body?.content ?? '').includes('已经签到过')
-    && !String(checkinAgain.body?.content ?? '').includes('签到成功'), String(checkinAgain?.body?.content ?? ''))
+  check('同一天重复签到不再加积分', Boolean(checkinAgain) && messageText(checkinAgain).includes('已经签到过')
+    && !messageText(checkinAgain).includes('签到成功'), messageText(checkinAgain))
+  const againMarkdown = String(checkinAgain?.body?.markdown?.content ?? '')
+  const againImageUrl = (/!\[[^\]]*\]\((https?:\/\/[^)]+)\)/.exec(againMarkdown) || [])[1] ?? ''
+  check('当天重复签到用同一张图（不换新的）', againImageUrl.length > 0 && againImageUrl === checkinImageUrl,
+    `${checkinImageUrl} vs ${againImageUrl}`)
+  const checkinStateAgain = (await call('/qq-free/state')).body.checkins
+  check('重复签到不重复消耗新图', checkinStateAgain.top.find((entry) => entry.memberOpenid === 'CHECKIN1')?.imageUrl === checkinImageUrl,
+    JSON.stringify(checkinStateAgain.top.find((entry) => entry.memberOpenid === 'CHECKIN1')?.imageUrl))
   const beforeCheckinMention = sent.length
   ws.emit({ op: 0, s: 48, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN3', content: '<@!BOT> 签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN2', member_nickname: '另一个', member_role: 'member' } } })
   await sleep(200)
   const checkinMention = sent.slice(beforeCheckinMention).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN3')
-  check('「@机器人 签到」也能签到', Boolean(checkinMention) && String(checkinMention.body?.content ?? '').includes('签到成功'), String(checkinMention?.body?.content ?? ''))
+  check('「@机器人 签到」也能签到', Boolean(checkinMention) && messageText(checkinMention).includes('签到成功'), messageText(checkinMention))
+  const mentionImageUrl = (/!\[[^\]]*\]\((https?:\/\/[^)]+)\)/.exec(String(checkinMention?.body?.markdown?.content ?? '')) || [])[1] ?? ''
+  check('换个人签到换一张不一样的图', mentionImageUrl.length > 0 && mentionImageUrl !== checkinImageUrl, `${checkinImageUrl} vs ${mentionImageUrl}`)
   // 指令前面带 / 也能识别
   const beforeSlashCheckin = sent.length
   ws.emit({ op: 0, s: 49, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-SLASH', content: '<@BOT> /签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN3', member_nickname: '斜杠', member_role: 'member' } } })
   await sleep(200)
   const slashCheckin = sent.slice(beforeSlashCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-SLASH')
-  check('「@机器人 /签到」也能签到', Boolean(slashCheckin) && String(slashCheckin.body?.content ?? '').includes('签到成功'), String(slashCheckin?.body?.content ?? ''))
+  check('「@机器人 /签到」也能签到', Boolean(slashCheckin) && messageText(slashCheckin).includes('签到成功'), messageText(slashCheckin))
   // 官方 @ 格式 <qqbot-at-user id="..."/> + 紧跟斜杠指令（无空格）
   const beforeOfficialAt = sent.length
   ws.emit({ op: 0, s: 53, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-OFFICIAL-AT', content: `<qqbot-at-user id="BOT"/>/签到`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN4', member_nickname: '官方艾特', member_role: 'member' } } })
   await sleep(200)
   const officialAtCheckin = sent.slice(beforeOfficialAt).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-OFFICIAL-AT')
-  check('官方 <qqbot-at-user/> 紧跟 /签到 能识别', Boolean(officialAtCheckin) && String(officialAtCheckin.body?.content ?? '').includes('签到成功'), String(officialAtCheckin?.body?.content ?? ''))
+  check('官方 <qqbot-at-user/> 紧跟 /签到 能识别', Boolean(officialAtCheckin) && messageText(officialAtCheckin).includes('签到成功'), messageText(officialAtCheckin))
   // 群管理命令同样支持官方 @ 格式 + 斜杠
   const beforeOfficialCmd = sent.length
   ws.emit({ op: 0, s: 54, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-OFFICIAL-CMD', content: `<qqbot-at-user id="BOT"/> 群信息`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN1', member_role: 'admin' } } })
