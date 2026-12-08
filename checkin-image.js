@@ -178,8 +178,8 @@ async function probeImage(url, timeoutMs) {
   if (!isHttpUrl(url)) return null
   // 图源的防盗链策略不一样：nekos.best 只认带域名的 UA，Bing 抓来的又只认浏览器 UA，两种都试
   for (const userAgent of [PLUGIN_UA, BROWSER_UA]) {
-    const size = await probeImageWith(url, timeoutMs, userAgent)
-    if (size !== null) return size
+    const result = await probeImageWith(url, timeoutMs, userAgent)
+    if (result !== null) return result
   }
   return null
 }
@@ -206,7 +206,7 @@ async function probeImageWith(url, timeoutMs, userAgent) {
   const size = readImageSize(buffer)
   if (size === null || size.width <= 0 || size.height <= 0) return null
   if (Math.min(size.width, size.height) < MIN_EDGE) return null
-  return size
+  return { ...size, buffer, contentType: type || 'image/jpeg' }
 }
 
 // ── 图源 ────────────────────────────────────────────────────────────────────
@@ -286,9 +286,10 @@ const SOURCES = [
 ]
 
 /**
- * 挑一张没用过的二次元图片。
+ * 挑一张没用过的二次元图片，并把字节一起带回来。
+ * 带字节是为了让调用方能把图存在本地、用自己的域名发出去（远程图床在 QQ 那边经常拉不到）。
  * @param {{used?: Set<string>, logger?: object, timeoutMs?: number}} input used=已经用过的直链
- * @returns {Promise<{url: string, width: number, height: number, source: string}|null>} 拿不到返回 null
+ * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string}|null>} 拿不到返回 null
  */
 export async function pickCheckinImage(input = {}) {
   const used = input.used instanceof Set ? input.used : new Set(Array.isArray(input.used) ? input.used : [])
@@ -308,12 +309,19 @@ export async function pickCheckinImage(input = {}) {
     for (const candidate of fresh) {
       if (attempts >= 2 || Date.now() > deadline) break
       attempts += 1
-      const size = await probeImage(candidate.url, deadline - Date.now())
-      if (size === null) {
+      const image = await probeImage(candidate.url, deadline - Date.now())
+      if (image === null) {
         logger?.warn?.(`qq-free 签到配图：${source.name} 的候选图不可用 ${candidate.url.slice(0, 120)}`)
         continue
       }
-      return { url: candidate.url, width: size.width, height: size.height, source: source.name }
+      return {
+        url: candidate.url,
+        width: image.width,
+        height: image.height,
+        source: source.name,
+        data: image.buffer,
+        contentType: image.contentType,
+      }
     }
   }
   return null
