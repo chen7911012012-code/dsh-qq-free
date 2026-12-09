@@ -4182,7 +4182,9 @@ export async function apply(ctx, config) {
     })).filter((item) => item.replyId.length > 0)
     if (decorated.length === 0) return { id: '', reason: 'OneBot 的 reply 段里没有 id' }
     // 时间对不上的引用消息一律排除（防止 NapCat 晚到时删错上一条）
-    const inWindow = decorated.filter((item) => fresh(item.seconds))
+    const inWindow = decorated
+      .filter((item) => !quoteRecallUsed.has(`${groupId}:${item.replyId}`))
+      .filter((item) => fresh(item.seconds))
     if (inWindow.length === 0) {
       const newest = decorated.slice().sort((a, b) => b.seconds - a.seconds)[0]
       const agoSeconds = Math.round(Math.abs(newest.seconds * 1000 - eventMs) / 1000)
