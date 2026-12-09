@@ -131,7 +131,7 @@ section{display:none}section.on{display:block}
       <div class="grid" id="featureGrid"></div>
       <div class="row" style="margin-top:10px"><button id="blockBtn">保存功能开关</button></div>
       <p class="muted">打开功能需要申请（管理员同意后生效）；关闭功能立即生效。</p>
-      <p class="muted">「获取信息」（群主/管理员 @某人 获取信息）始终开启，不需要申请，也不受这里的开关影响。</p>
+      <p class="muted">「获取信息」（群主/管理员 @某人 获取信息）和「群管理」（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用消息后 @机器人 发「撤回」）始终开启，不需要申请，也不受这里的开关影响。</p>
       <p class="muted" id="allBlockedHint" style="display:none"></p>
       <p class="muted">关闭「入群申请处理」后，本群不再记录/通知入群申请；关闭「入群人机验证」后，本群新成员不验证。</p>
       <p class="muted" id="modPolicy">违禁词处罚：加载中…</p>
@@ -400,7 +400,7 @@ function fmtJoinTime(value) {
   const FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
+    commands: '群管理', moderation: '违禁词', linkFilter: '自动撤回链接',
     abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到', info: '获取信息',
   };
   const describeRequest = (item) => {
