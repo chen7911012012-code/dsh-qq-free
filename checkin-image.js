@@ -36,8 +36,24 @@ const STOCK_HOSTS = [
 /** 不想发到群里的画面：泳装/内衣/擦边、纯线稿、带大段文字。 */
 const EXCLUDE_TAGS = [
   '-bikini', '-swimsuit', '-swimwear', '-underwear', '-panties', '-lingerie', '-bra',
-  '-nude', '-topless', '-nipples', '-cleavage', '-wet', '-see_through',
+  '-nude', '-topless', '-nipples', '-cleavage', '-wet', '-see_through', '-leotard', '-bodysuit',
   '-monochrome', '-greyscale', '-sketch', '-comic', '-text', '-watermark', '-censored',
+]
+
+/**
+ * 双重保险的本地过滤（safebooru 的 -tag 语法对部分 tag 不生效）：
+ * 必须有「穿了衣服」的 tag，同时不能出现擦边 tag。
+ */
+const CLOTHING_TAGS = [
+  'dress', 'shirt', 'skirt', 'uniform', 'serafuku', 'jacket', 'coat', 'sweater', 'hoodie',
+  'kimono', 'yukata', 'apron', 'robe', 'cape', 'scarf', 'pants', 'shorts', 'blouse', 'vest',
+  'cardigan', 'necktie', 'suit', 'military_uniform', 'maid', 'outfit', 'clothes', 'school_uniform',
+]
+const NSFW_TAGS = [
+  'bikini', 'swimsuit', 'swimwear', 'underwear', 'panties', 'bra', 'lingerie', 'nude', 'topless',
+  'nipples', 'areolae', 'cleavage', 'leotard', 'bodysuit', 'bare_shoulders', 'midriff', 'see-through',
+  'see_through', 'wet', 'cameltoe', 'pantyshot', 'upskirt', 'underboob', 'sideboob', 'bare_back',
+  'bare_legs', 'no_bra', 'covered_nipples', 'large_breasts', 'huge_breasts', 'cleavage_cutout',
 ]
 
 const BING_QUERIES = [
