@@ -179,6 +179,28 @@ globalThis.fetch = async (url, init = {}) => {
     const index = Number(hit?.[2] ?? 0)
     return new Response(fakePng(400 + batch * 10 + index, 600 + batch * 10 + index), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
   }
+  // safebooru 角色检索：返回带角色 tag 的帖子，验证「出自哪个游戏 / 角色名」能写进消息
+  if (target.startsWith('https://safebooru.org/index.php')) {
+    const query = new URL(target).searchParams.get('tags') ?? ''
+    const hit = /([a-z0-9_()]+)\s+score:>/.exec(query) ?? /([a-z0-9_()]+)\s*$/.exec(query)
+    const tag = hit?.[1] ?? 'unknown'
+    if (/score:>(\d+)/.test(query) && Number(/score:>(\d+)/.exec(query)[1]) > 3) {
+      // 高分档故意返回空，逼它走第二档，顺便验证兜底链
+      return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const posts = [{
+      file_url: `https://img.example.com/char/${tag}-1.png`,
+      width: 1000,
+      height: 1400,
+      score: 7,
+    }]
+    return new Response(JSON.stringify(posts), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  if (target.startsWith('https://img.example.com/char/')) {
+    const name = /char\/([^-]+)-/.exec(target)?.[1] ?? 'unknown'
+    const seed = name.split('').reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
+    return new Response(fakePng(700 + (seed % 300), 1000 + (seed % 200)), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
+  }
   if (target.includes('getAppAccessToken')) {
     return new Response(JSON.stringify({ access_token: 'TOKEN', expires_in: 7200 }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
@@ -1376,6 +1398,10 @@ if (ws) {
   const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinMarkdown)
   check('签到配图按原图比例缩放（不是方形 100px）', Boolean(checkinSize)
     && Number(checkinSize[1]) <= 320 && Number(checkinSize[2]) <= 420 && Number(checkinSize[2]) > Number(checkinSize[1]), String(checkinSize?.[0]))
+  check('签到消息带上「出自哪个游戏 / 角色名」', /🎴 出自《[^》]+》· [^\n]+/.test(checkinText), checkinText)
+  const stateRecord = (await call('/qq-free/state')).body.checkins.top.find((entry) => entry.memberOpenid === 'CHECKIN1')
+  check('签到记录里存了角色与作品', Boolean(stateRecord) && String(stateRecord.character ?? '').length > 0 && String(stateRecord.work ?? '').length > 0,
+    JSON.stringify({ character: stateRecord?.character, work: stateRecord?.work }))
   const checkinUpload = sent.find((item) => item.target.endsWith('/v2/media-images/complete'))
   check('签到配图先传成平台素材（不用公网图转存）', Boolean(checkinUpload)
     && /^[a-f0-9]{32}$/.test(String(checkinUpload.body?.md5 ?? '')), JSON.stringify(checkinUpload?.body))
