@@ -4196,6 +4196,7 @@ export async function apply(ctx, config) {
     const text = raw
       .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
       .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, ' ')
       .trim()
