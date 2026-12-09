@@ -927,7 +927,7 @@ if (ws) {
   check('普通成员不能引用撤回', !sent.slice(beforeQuoteDenied).some((item) => item.method === 'DELETE')
     && String(quoteDeniedReply?.body?.content ?? '').includes('只有群主、管理员或代管'), JSON.stringify(quoteDeniedReply?.body))
 
-  // 官方不同版本给引用 id 的字段不一样：message_scene.ext 里的 ref_msg_idx 也要认
+  // 官方只给 ref_msg_idx（REFIDX_… 是索引，不是可删的消息 id）：不能拿它去 DELETE
   const beforeQuoteExt = sent.length
   ws.emit({
     op: 0, s: 18, t: 'GROUP_MESSAGE_CREATE',
@@ -937,9 +937,14 @@ if (ws) {
       author: { member_openid: 'ADMIN4', member_role: 'owner' },
     },
   })
-  await sleep(200)
-  check('引用 id 走 message_scene.ext 也能撤回', sent.slice(beforeQuoteExt).some((item) => item.method === 'DELETE' && item.target.includes('/messages/REFIDX-TARGET'))
-    && !sent.slice(beforeQuoteExt).some((item) => item.target.includes('/messages/MSGIDX-SELF')), JSON.stringify(sent.slice(beforeQuoteExt).map((item) => item.target)))
+  await sleep(600)
+  const quoteExtCalls = sent.slice(beforeQuoteExt)
+  check('REFIDX 索引和 msg_idx 都不会被当成消息 id 去删',
+    !quoteExtCalls.some((item) => item.method === 'DELETE' && /REFIDX|MSGIDX-SELF/.test(String(item.target ?? ''))),
+    JSON.stringify(quoteExtCalls.map((item) => ({ m: item.method, t: item.target }))))
+  check('官方只给索引时回复里说明卡在哪一步', quoteExtCalls.some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)
+    && item.body?.msg_id === 'EV-QUOTE-EXT' && /尝试记录|撤回失败/.test(String(item.body?.content ?? ''))),
+    JSON.stringify(quoteExtCalls.find((item) => item.body?.msg_id === 'EV-QUOTE-EXT')?.body))
 
   // 正文里带 <reply id="..."> 的写法也要认
   const beforeQuoteTag = sent.length
