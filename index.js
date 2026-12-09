@@ -4048,6 +4048,139 @@ export async function apply(ctx, config) {
     return `（操作人：${operatorLabel(data)}）`
   }
 
+  /**
+   * 从官方群消息事件里取出「被引用的那条消息」的 id。
+   * 官方不同版本字段名不一样（message_reference / message_scene.ext / 正文里的 <reply/>），
+   * 能取到就用；取不到返回空串，交给 OneBot 只做识别。
+   */
+  function extractQuotedMessageId(data) {
+    const found = []
+    const add = (value) => {
+      const text = String(value ?? '').trim()
+      if (text.length === 0) return
+      if (!/^[A-Za-z0-9_:=+/-]{4,}$/.test(text)) return
+      if (!found.includes(text)) found.push(text)
+    }
+    const fromObject = (value) => {
+      if (value === null || typeof value !== 'object') return
+      for (const key of ['message_id', 'msg_id', 'id', 'message_idx', 'msg_idx', 'ref_msg_idx', 'ref_msg_id']) add(value[key])
+    }
+    for (const key of ['message_reference', 'reference', 'quote', 'quoted_message', 'reply', 'ref_msg', 'reply_msg']) {
+      const value = data?.[key]
+      if (typeof value === 'string') add(value)
+      else fromObject(value)
+    }
+    const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
+    for (const item of ext) {
+      const text = String(item ?? '').trim()
+      // message_scene.ext 形如 ["msg_idx=REFIDX_xxx", "ref_msg_idx=REFIDX_yyy"]：只取被引用的那条
+      if (!/^ref_/i.test(text)) continue
+      const match = /^(?:ref_)?(?:msg_)?(?:idx|id)=(.+)$/i.exec(text)
+      if (match !== null) add(match[1])
+    }
+    const content = String(data?.content ?? '')
+    for (const pattern of [
+      /<qqbot-(?:reply|quote|reference)\b[^>]*\bid="([^"]+)"/i,
+      /<reply\b[^>]*\bid="([^"]+)"/i,
+    ]) {
+      const match = pattern.exec(content)
+      if (match !== null) add(match[1])
+    }
+    return found.length > 0 ? found[0] : ''
+  }
+
+  /** 这条消息像不像「引用/回复了某条消息」（有些事件只给 source=QUOTE，不给 id）。 */
+  function looksLikeQuote(data) {
+    if (extractQuotedMessageId(data).length > 0) return true
+    const source = String(data?.message_scene?.source ?? '').toUpperCase()
+    if (source === 'QUOTE' || source === 'REPLY' || source === 'REFERENCE') return true
+    return /<(?:qqbot-)?reply\b/i.test(String(data?.content ?? ''))
+  }
+
+  /**
+   * OneBot 只做识别：在 NapCat 收到的消息里找到这条「撤回」指令，读它引用的那条消息 id。
+   * NapCat 能看到全部群消息（含别人发的），所以官方事件不给 id 时靠它补齐。
+   */
+  async function findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content }) {
+    if (napcatClient.status().connected !== true) return ''
+    const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    if (!groupTarget) return ''
+    let groups = []
+    try { groups = await napcatGroups() } catch { groups = [] }
+    const groupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
+    if (groupId.length === 0) return ''
+    const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
+    const qq = String(meta?.qq ?? '').trim()
+    const hint = stripMentionText(String(content ?? '')).replace(/^[/／]\s*/, '').trim()
+    // 1) 内存缓存：同群 +（知道 QQ 号就按 QQ 号）+ 最近 5 分钟 + 带 reply 段，取最新那条
+    const cached = napcatEventCache.messages
+      .filter((item) => String(item.groupId) === groupId)
+      .filter((item) => item.replyId.length > 0)
+      .filter((item) => qq.length === 0 || String(item.userId) === qq)
+      .filter((item) => Date.now() - Number(item.at ?? 0) <= 5 * 60_000)
+      .sort((a, b) => Number(b.at) - Number(a.at))
+    const hit = cached.find((item) => /撤回|删/.test(String(item.text ?? '')) || (hint.length > 0 && String(item.text ?? '').includes(hint)))
+      ?? (qq.length > 0 ? cached[0] : null)
+    if (hit) return String(hit.replyId)
+    // 2) 缓存没有（插件刚启动 / 消息被裁掉）：用只读接口翻最近的群消息
+    let history = []
+    try { history = await napcatClient.listMessageHistory(groupId, 30) } catch { history = [] }
+    for (const message of (Array.isArray(history) ? history : [])) {
+      const segments = Array.isArray(message?.message) ? message.message : []
+      const replySegment = segments.find((segment) => String(segment?.type ?? '') === 'reply')
+      if (!replySegment) continue
+      if (qq.length > 0 && String(message?.sender?.user_id ?? '') !== qq) continue
+      const text = oneBotMessageText(message.message, message.raw_message)
+      if (!/撤回|删/.test(text) && (hint.length === 0 || !text.includes(hint))) continue
+      const id = String(replySegment?.data?.id ?? replySegment?.data?.message_id ?? '').trim()
+      if (id.length > 0) return id
+    }
+    return ''
+  }
+
+  /**
+   * 群主 / 管理员引用一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
+   * 只撤回、不复述内容（用户要求：不要复述）。官方事件拿不到引用 id 时用 OneBot 识别。
+   */
+  async function handleQuoteRecall({ data, groupOpenid, memberOpenid, memberName, content }) {
+    const quoteHint = looksLikeQuote(data)
+    const officialId = extractQuotedMessageId(data)
+    let recalled = false
+    let via = ''
+    if (officialId.length > 0) {
+      recalled = await recallGroupMessage(groupOpenid, officialId, '撤回被引用的消息')
+      if (recalled) via = 'official'
+    }
+    if (!recalled) {
+      const onebotId = await findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content })
+      if (onebotId.length > 0) {
+        // 官方接口没认这条 id：先让 OneBot 删
+        try {
+          await napcatClient.deleteMessage(onebotId)
+          recalled = true
+          via = 'onebot'
+        } catch (error) {
+          logger.warn(`qq-free: OneBot 撤回被引用消息失败 ${error instanceof Error ? error.message : String(error)}`)
+        }
+        if (!recalled) recalled = await recallGroupMessage(groupOpenid, onebotId, '撤回被引用的消息（OneBot 识别）')
+        if (recalled) via = 'official-after-onebot'
+      }
+    }
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: groupOpenid,
+      name: '群管理',
+      text: recalled ? `引用撤回：已撤回一条消息（${via}）` : `引用撤回：没有撤回成功（引用=${quoteHint ? '有' : '无'}，官方 id=${officialId || '无'}）`,
+      ok: recalled,
+      error: recalled ? '' : '没找到被引用的消息，或撤回接口拒绝（超过 2 分钟 / 机器人不是管理员）',
+      kind: 'group-admin',
+    })
+    if (recalled) return `已撤回被引用的那条消息${operatorNote(data, memberOpenid)}。`
+    if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
+    return '撤回失败：找不到被引用的那条消息，或官方接口拒绝了（机器人要是管理员、消息要在 2 分钟内）。'
+  }
+
   async function handleGroupCommand(data) {
     captureTestGroupOwner(data)
     const role = String(data.author?.member_role ?? '')
