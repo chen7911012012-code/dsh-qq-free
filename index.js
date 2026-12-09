@@ -7478,12 +7478,7 @@ export async function apply(ctx, config) {
       })
     }
     if (action === 'mute' || action === 'unmute' || action === 'kick') {
-      // 禁言/踢人属于常开的「群管理」：只拦「全部屏蔽」的群，功能开关不再参与
-      if (isGroupAllBlocked(groupOpenid)) {
-        const error = new Error('本群已屏蔽全部功能，群管理也一并停用；先在后台取消「全部屏蔽」再操作')
-        error.statusCode = 403
-        throw error
-      }
+      // 禁言 / 踢人属于常开的「群管理」：机器人进任何群都能用，功能开关和「全部屏蔽」都不拦
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
       const groupPath = `/v2/groups/${encodeURIComponent(groupOpenid)}`
       if (action === 'kick') {
