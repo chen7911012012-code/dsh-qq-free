@@ -288,6 +288,13 @@ async function searchSafeBooru(tags, limit = 40) {
   return Array.isArray(data) ? data : []
 }
 
+/** 画面是否适合发到群里：穿得规整、没有擦边 tag。 */
+function isPresentable(tags) {
+  const list = String(tags ?? '').toLowerCase().split(/\s+/).filter((tag) => tag.length > 0)
+  if (list.some((tag) => NSFW_TAGS.includes(tag))) return false
+  return list.some((tag) => CLOTHING_TAGS.includes(tag))
+}
+
 /** 按角色找图：评分高的优先，短边太小的直接排除。 */
 async function fromCharacter(character) {
   const excluded = EXCLUDE_TAGS.join(' ')
@@ -304,17 +311,20 @@ async function fromCharacter(character) {
         width: Number(item?.width) || 0,
         height: Number(item?.height) || 0,
         score: Number(item?.score) || 0,
+        tags: String(item?.tags ?? ''),
       }))
       .filter((item) => isHttpUrl(item.url))
-    if (items.length === 0) continue
+    // 穿得规整的优先；一个都没有时坚决不发（宁可换角色），避免发出擦边图
+    const presentable = items.filter((item) => isPresentable(item.tags))
+    if (presentable.length === 0) continue
     // 评分高的排前面，同分随机；短边小于 700 的不要（看着糊）
-    const good = items
+    const sharp = presentable
       .filter((item) => Math.min(item.width, item.height) >= MIN_EDGE_CHARACTER)
       .sort((left, right) => right.score - left.score)
-    const pool = (good.length > 0 ? good : items).slice(0, 8)
+    const pool = (sharp.length > 0 ? sharp : presentable).slice(0, 8)
     return shuffle(pool).map((item) => ({
       ...item,
-      minEdge: good.length > 0 ? MIN_EDGE_CHARACTER : MIN_EDGE,
+      minEdge: sharp.length > 0 ? MIN_EDGE_CHARACTER : MIN_EDGE,
       character: character.name,
       work: character.work,
     }))
