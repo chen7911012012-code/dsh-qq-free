@@ -4281,8 +4281,12 @@ export async function apply(ctx, config) {
     })
     if (recalled) return `已撤回被引用的那条消息${operatorNote(data)}。`
     if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
-    // 失败时把卡在哪一步直接说出来，方便判断是没识别到还是权限/时效问题
-    return `撤回失败。尝试记录：\n${steps.map((line) => `· ${line}`).join('\n')}\n（机器人要是群管理员，官方接口只认 2 分钟内的消息；超过就删不掉）`
+    // 失败时把卡在哪一步直接说出来，方便判断是没识别到、还是权限/时效问题
+    const oneBot = napcatClient.status()
+    const hintLine = oneBot.connected !== true
+      ? 'OneBot 没连上：官方事件拿不到可删的消息 id 时，就靠 OneBot 识别被引用的是哪条。'
+      : '官方接口只认 2 分钟内的消息，且机器人必须是群管理员；另一个办法是让 OneBot 在线（官方不给 id 时靠它识别）。'
+    return `撤回失败。尝试记录：\n${steps.map((line) => `· ${line}`).join('\n')}\n${hintLine}`
   }
 
   async function handleGroupCommand(data) {
