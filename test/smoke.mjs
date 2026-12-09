@@ -193,6 +193,8 @@ globalThis.fetch = async (url, init = {}) => {
       width: 1000,
       height: 1400,
       score: 7,
+      // 穿着 tag 必须有（模块会过滤掉没穿衣服的图）
+      tags: `${tag} 1girl solo dress school_uniform rating:safe`,
     }]
     return new Response(JSON.stringify(posts), { status: 200, headers: { 'content-type': 'application/json' } })
   }
