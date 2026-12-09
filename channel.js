@@ -19,6 +19,12 @@ const MAX_CHUNKS = 4
 
 function stripMentions(text) {
   return String(text ?? '')
+    // 官方 QQ 群消息里 @ 的写法：<qqbot-at-user id="..." />、<qqbot-at-everyone />
+    .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+    .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+    // 引用（回复）标记：<reply id="..."/>，当指令解析时要清掉，不然「撤回」匹配不上
+    .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
+    // 兼容旧写法 <@123> / <@!123>
     .replace(/<@!?[^>]+>/g, '')
     .replace(/<@[^>]+>/g, '')
     .replace(/\s+/g, ' ')
@@ -45,9 +51,10 @@ function chunkText(text, size = 1400) {
  * 正文每个换行改成空行（QQ Markdown 靠空行分段，单个换行不会换行）。
  * @param {string} text 纯文本正文（日志、降级发送都用原文）
  * @param {string} avatar 头像直链
+ * @param {{alt?: string, width?: number, height?: number}} [options] 显示尺寸：默认头像方形 100×100，签到配图按原图比例给更大的框
  * @returns {string} markdown 内容
  */
-export function avatarMarkdown(text, avatar) {
+export function avatarMarkdown(text, avatar, options = {}) {
   const body = String(text ?? '')
     .trim()
     .split('\n')
@@ -56,7 +63,15 @@ export function avatarMarkdown(text, avatar) {
     // 方括号会让昵称被当成 Markdown 链接，这里换成全角，避免出现「[点我](http://…)」这种假链接
     .map((line) => line.replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］')))
     .join('\n\n')
-  return `![头像 #100px #100px](${avatar})\n\n${body}`
+  // QQ Markdown 的图片尺寸写在 alt 里（![说明 #宽px #高px](url)），不带尺寸手机端不渲染
+  const alt = String(options.alt ?? '头像').replace(/[[\]#()]/g, '').trim() || '头像'
+  const box = (value, fallback) => {
+    const number = Math.round(Number(value) || 0)
+    return number >= 20 && number <= 2000 ? number : fallback
+  }
+  const width = box(options.width, 100)
+  const height = box(options.height, 100)
+  return `![${alt} #${width}px #${height}px](${avatar})\n\n${body}`
 }
 
 /**
@@ -84,9 +99,13 @@ export function createChatChannel(deps) {
   const onMemberActivity = deps.onMemberActivity
   const onGroupAllBlocked = deps.onGroupAllBlocked
   const onGroupFeatureBlocked = deps.onGroupFeatureBlocked
+  // 私聊闲聊总开关（默认开启，可在面板/主网页关闭）
+  const onPrivateChatEnabled = deps.onPrivateChatEnabled
   const onInfoCommand = deps.onInfoCommand
   const onFortune = deps.onFortune
   const onCheckIn = deps.onCheckIn
+  // 赞助回应：群聊 @机器人「赞助」/ 私聊「赞助」，永远生效、没有开关
+  const onSponsor = deps.onSponsor
   const onVerifyCode = deps.onVerifyCode
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
@@ -378,21 +397,32 @@ export function createChatChannel(deps) {
     const value = String(text ?? '').trim()
     // 签到不看群功能开关（历史行为：签到始终可用）
     if (/^(签到|打卡)/.test(value)) return ''
-    // 群信息默认开启（和「获取信息」一样，不跟功能开关走）
+    // 群信息 / 群管理默认开启（和「获取信息」一样，不跟功能开关走）
     if (/^(群信息|获取群信息)$/.test(value)) return ''
+    if (/^(撤回|撤回消息|删除这条|删掉这条)$/.test(value)) return ''
     if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
     // 同意 / 拒绝 属于「入群申请处理」，不是群管理
     if (/^(同意|通过|拒绝|不同意)/.test(value)) return 'joinRequest'
-    if (/^(添加代管|取消代管)/.test(value)) return 'commands'
-    if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(value)) return 'moderation'
+    // 禁言 / 解禁 / 踢人 / 代管 / 引用撤回都归常开的「群管理」
+    if (/^(添加代管|取消代管)/.test(value)) return ''
+    if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(value)) return ''
     return 'chat'
   }
 
   function isOpenModerationCommand(data) {
-    const text = String(data?.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-    // 禁/解/踢 快捷管理（支持「禁@x」「禁@x60」「禁言 60」「禁@x60分钟」），以及同意/拒绝入群申请，都不需要 @机器人
+    // 先清掉官方 @ 标记和旧格式 @，再判断是不是群管理指令（群管理指令不需要 / 也不需要 @机器人）
+    const text = String(data?.content ?? '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[/／]\s*/, '')
+    // 同意 / 拒绝入群申请：带不带昵称都算
     if (/^(同意|通过|拒绝|不同意)(\s+\S+)?$/.test(text)) return true
+    // 禁 / 解 / 踢 / 飞 等快捷管理：允许后面跟时长、分钟单位，@ 已被上面清掉
     if (!/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(text)) return false
+    // 必须 @ 了一个具体成员（不是机器人自己）才放行
     const mentions = Array.isArray(data?.mentions) ? data.mentions : []
     return mentions.some((mention) => mention && mention.is_you !== true && mention.member_openid)
   }
@@ -473,13 +503,17 @@ export function createChatChannel(deps) {
       } catch { /* ignore */ }
     }
     if (scope === 'group') {
-      // 群功能全部关闭时：有人 @ 机器人就提示加主人；「获取信息」「群信息」是常开功能，照常处理
+      // 群功能全部关闭时：有人 @ 机器人就提示加主人；「获取信息」「群信息」和整套「群管理」
+      //（禁言 / 解禁 / 踢人 / 代管 / 引用撤回）是常开能力，照常处理。
       // 但签到 / 今日运势这类没开启的功能，整群关闭时**完全静默**（不提示、不回复）
       if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
         const plain = stripMentions(data.content).trim()
         if (/^[/／]?(签到|打卡|今日运势|今日运程|抽运势)/.test(plain)) return
-        const allowInfo = /^[/／]?(获取信息|群信息|获取群信息)$/.test(plain)
-          && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
+        const needMention = type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)
+        const allowInfo = (/^[/／]?(获取信息|群信息|获取群信息)$/.test(plain)
+          || /^[/／]?(撤回|撤回消息|撤回这条|删除这条|删掉这条)$/.test(plain)) && !needMention
+          // 群管理指令本来就不要求 @机器人（禁 @某人 30 这种）
+          || /^[/／]?(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出|添加代管|取消代管|代管列表)/.test(plain)
         if (!allowInfo) {
           const blockedMsgId = String(data.id ?? '')
           if (type === 'GROUP_MESSAGE_CREATE' && mentionsBot(data) && blockedMsgId.length > 0) {
@@ -487,7 +521,7 @@ export function createChatChannel(deps) {
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
             if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
               noFeatureNoticeAt.set(openid, Date.now())
-              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请加主人3645411938或1174293395').catch(() => {})
+              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请联系主人3645411938（chen3645411938@qq.com）或1174293395').catch(() => {})
             }
           }
           return
@@ -525,6 +559,32 @@ export function createChatChannel(deps) {
         } catch {
           // ignore
         }
+      }
+    }
+
+    // 赞助：群聊 @机器人 说「赞助」、私聊直接说「赞助」都回谢 + 收款图。
+    // 这条**永远生效**：不受群功能开关、全部屏蔽、私聊闲聊开关影响，也不占每日配额。
+    if (typeof onSponsor === 'function') {
+      let sponsorReply = null
+      try {
+        sponsorReply = await onSponsor({ scope, openid, type, data })
+      } catch (error) {
+        logger.warn(`qq-free channel: 赞助回应失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (sponsorReply !== null && typeof sponsorReply === 'object' && String(sponsorReply.text ?? '').length > 0) {
+        status.messages += 1
+        status.lastEventAt = new Date().toISOString()
+        const sponsorImage = String(sponsorReply.avatar ?? '')
+        await sendReply(scope, openid, id, String(sponsorReply.text), sponsorImage.length > 0
+          ? {
+            avatar: sponsorImage,
+            avatarAlt: '赞助码',
+            avatarWidth: Number(sponsorReply.avatarSize?.width) || 300,
+            avatarHeight: Number(sponsorReply.avatarSize?.height) || 300,
+            ...(String(sponsorReply.avatarFile ?? '').length > 0 ? { avatarFile: String(sponsorReply.avatarFile) } : {}),
+          }
+          : {})
+        return
       }
     }
 
@@ -634,8 +694,31 @@ export function createChatChannel(deps) {
       } catch (error) {
         logger.warn(`qq-free channel: 签到失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      if (typeof checkinReply === 'string' && checkinReply.length > 0) {
-        await sendReply('group', openid, id, checkinReply)
+      // 签到可以返回 { text, avatar }：文字和二次元配图合成同一条消息
+      const checkinText = typeof checkinReply === 'string'
+        ? checkinReply
+        : (checkinReply !== null && typeof checkinReply === 'object' ? String(checkinReply.text ?? '') : '')
+      const checkinAvatar = checkinReply !== null && typeof checkinReply === 'object'
+        ? String(checkinReply.avatar ?? '')
+        : ''
+      // 签到配图的显示尺寸（按原图比例算好，没给就用 320×420 的框）
+      const checkinImageSize = checkinReply !== null && typeof checkinReply === 'object' && checkinReply.avatarSize !== null
+        && typeof checkinReply.avatarSize === 'object'
+        ? { width: Number(checkinReply.avatarSize.width) || 0, height: Number(checkinReply.avatarSize.height) || 0 }
+        : null
+      // 配图拿不到图时的兜底：上传本地文件走富媒体（msg_type=7），一定发得出去
+      const checkinImageFile = checkinReply !== null && typeof checkinReply === 'object'
+        ? String(checkinReply.avatarFile ?? '')
+        : ''
+      if (checkinText.length > 0) {
+        await sendReply('group', openid, id, checkinText, checkinAvatar.length > 0
+          ? {
+            avatar: checkinAvatar,
+            avatarAlt: '签到配图',
+            ...(checkinImageSize !== null ? { avatarWidth: checkinImageSize.width, avatarHeight: checkinImageSize.height } : {}),
+            ...(checkinImageFile.length > 0 ? { avatarFile: checkinImageFile } : {}),
+          }
+          : {})
         return
       }
     }
@@ -659,17 +742,18 @@ export function createChatChannel(deps) {
       && !mentionsBot(data) && !isOpenModerationCommand(data)) return
 
     // 群里管理员用「同意 / 拒绝 <申请号>」处理入群申请：走被动回复，不耗主动消息
-    // 按功能放行：群信息常开；同意/拒绝看「入群申请处理」；禁言/踢人看「群管理」
+    // 群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回都是常开的「群管理」；同意 / 拒绝看「入群申请处理」
     const commandText = stripMentions(data.content).trim().replace(/^[/／]\s*/, '')
     const wantsGroupInfo = /^(群信息|获取群信息)$/.test(commandText)
     const wantsJoinApproval = /^(同意|通过|拒绝|不同意)(\s|$)/.test(commandText)
     const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(commandText)
+    const wantsQuoteRecall = /^(撤回|撤回消息|撤回这条|撤回本条|删除这条|删掉这条|删这条)$/.test(commandText)
+    const wantsManagerConfig = /^(添加代管|取消代管|代管列表)$/.test(commandText)
     const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
-    const allowByFeature = wantsGroupInfo
+    // 「群管理」现在常开：这里按功能放行，别再被旧的 commands 开关挡住
+    const allowByFeature = wantsGroupInfo || wantsModeration || wantsQuoteRecall || wantsManagerConfig
       || (wantsJoinApproval && !featureBlocked('joinRequest'))
-      || (wantsModeration && !featureBlocked('moderation'))
-    if (scope === 'group' && typeof onGroupCommand === 'function'
-      && (allowByFeature || !featureBlocked('commands'))) {
+    if (scope === 'group' && typeof onGroupCommand === 'function' && allowByFeature) {
       let commandReply = null
       try {
         commandReply = await onGroupCommand(data)
@@ -690,6 +774,25 @@ export function createChatChannel(deps) {
     // 群全量消息事件只有 @ 机器人的那条才处理，避免对每条群消息都插嘴
     if (scope === 'group' && typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, 'chat')) return
     if (type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)) return
+    // 私聊：只走「闲聊」，且必须开着私聊闲聊才回复（不处理签到/运势/禁言等任何指令）
+    if (scope === 'c2c') {
+      if (typeof onPrivateChatEnabled === 'function' && onPrivateChatEnabled() !== true) return
+      const privateQuestion = stripMentions(data.content)
+      if (privateQuestion.length === 0) return
+      status.messages += 1
+      status.lastEventAt = new Date().toISOString()
+      const privateKey = `c2c:${openid}`
+      const privatePrev = queues.get(privateKey) ?? Promise.resolve()
+      const privateNext = privatePrev
+        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName, mentioned: true }))
+        .catch((error) => {
+          const message = error instanceof Error ? error.message : String(error)
+          setStatus({ lastError: message })
+          logger.warn(`qq-free channel: 私聊处理失败: ${message}`)
+        })
+      queues.set(privateKey, privateNext)
+      return
+    }
     const question = stripMentions(data.content)
 
     status.messages += 1
@@ -697,7 +800,7 @@ export function createChatChannel(deps) {
     const key = `${scope}:${openid}`
     const previous = queues.get(key) ?? Promise.resolve()
     const next = previous
-      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName }))
+      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName, mentioned: scope === 'group' ? mentionsBot(data) : true }))
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
         setStatus({ lastError: message })
@@ -715,15 +818,21 @@ export function createChatChannel(deps) {
     // msg_seq 必须逐条递增（同一条 msg_id 最多 5 条被动回复），失败重试也占序号
     let seqNo = 0
     const nextSeq = () => { seqNo += 1; return seqNo }
-    // 头像只挂在第一条上：文字和头像必须在同一条消息里（平台不接受就用引用）
-    const avatar = scope === 'group' ? String(options.avatar ?? '').trim() : ''
+    // 头像/配图只挂在第一条上：文字和图片必须在同一条消息里（平台不接受就用引用）
+    // 单聊也支持自定义 Markdown，所以 c2c 一样走图文合并
+    const avatar = String(options.avatar ?? '').trim()
+    const avatarImage = {
+      alt: String(options.avatarAlt ?? '头像'),
+      width: Number(options.avatarWidth) || 100,
+      height: Number(options.avatarHeight) || 100,
+    }
     let sent = 0
     for (let index = 0; index < chunks.length; index += 1) {
       const mention = index === 0 && scope === 'group' && typeof options.mention === 'string' && options.mention.length > 0
         ? options.mention
         : ''
       if (index === 0 && avatar.length > 0) {
-        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq)
+        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq, avatarImage, String(options.avatarFile ?? ''))
         if (delivered) {
           sent += 1
           continue
@@ -762,13 +871,13 @@ export function createChatChannel(deps) {
    * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
    * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
    */
-  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq) {
+  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq, image = {}, imageFile = '') {
     try {
       await apiRequest(token, 'POST', path, {
         msg_id: msgId,
         msg_seq: nextSeq(),
         msg_type: 2,
-        markdown: { content: avatarMarkdown(text, avatar), force_verify_image_resource: true },
+        markdown: { content: avatarMarkdown(text, avatar, image), force_verify_image_resource: true },
       })
       return true
     } catch (error) {
@@ -783,9 +892,10 @@ export function createChatChannel(deps) {
       return false
     }
     if (typeof uploadMedia !== 'function') return true
+    // Markdown 里的图被平台拒了：有本地文件就直接上传富媒体（最稳），否则退回按链接上传
     let fileInfo = ''
     try {
-      fileInfo = String(await uploadMedia(openid, avatar) ?? '')
+      fileInfo = String(await uploadMedia(openid, imageFile.length > 0 ? { path: imageFile } : avatar) ?? '')
     } catch (error) {
       logger.warn(`qq-free channel: 头像上传失败，只发文字: ${error instanceof Error ? error.message : String(error)}`)
       return true
@@ -805,7 +915,7 @@ export function createChatChannel(deps) {
     return true
   }
 
-  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName }) {
+  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false }) {
     const cfg = getConfig()
     const history = histories.get(key) ?? []
     let answer = ''
@@ -817,7 +927,8 @@ export function createChatChannel(deps) {
       // 不管分类结果先查问答库：避免「本来是个问题」被误判成闲聊而答偏
       try {
         const isQuestion = typeof classifyQuestion === 'function' ? await classifyQuestion(question) : true
-        const match = cfg.chatUseQa !== false ? searchQa(question) : null
+        // 把「这条消息是否 @ 了机器人」传给问答库，由触发方式决定要不要查、怎么查
+        const match = searchQa(question, { mentioned: mentioned === true }) ?? null
         if (match !== null) {
           answer = String(match.entry.answer ?? '').trim()
           source = 'library'
