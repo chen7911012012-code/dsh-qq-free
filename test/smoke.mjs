@@ -1190,12 +1190,14 @@ if (ws) {
   })
   check('保存定时群公告', result.status === 200 && Array.isArray(result.body.state.announcements) && result.body.state.announcements.length === 1)
   const annId = result.body.state.announcements[0].id
-  // 定时公告属于「群管理命令」能力：没开启该功能的群应跳过（白名单模型，默认全关）
-  const beforeAnnBlocked = sent.length
-  const blockedAnn = await call('/qq-free/announcements', 'POST', { action: 'run', id: annId })
+  // 群管理改成常开能力后，定时公告不再需要任何功能开关（只有「全部屏蔽」才不发）
+  const beforeAnnOpen = sent.length
+  const openAnn = await call('/qq-free/announcements', 'POST', { action: 'run', id: annId })
   await sleep(120)
-  check('未开启群管理命令时定时公告不发送', sent.slice(beforeAnnBlocked).length === 0, JSON.stringify(blockedAnn.body?.results))
-  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['commands', 'chat'] })
+  check('未开启任何功能时定时公告也照发（群管理常开）', sent.slice(beforeAnnOpen).length > 0 && openAnn.status === 200, JSON.stringify(openAnn.body?.results))
+  await call('/qq-free/announcements', 'POST', {
+    action: 'save', id: annId, name: '测试公告', groupOpenids: [GROUP], date: '', time: '09:00', text: '重要通知', enabled: true,
+  })
   const beforeAnn = sent.length
   result = await call('/qq-free/announcements', 'POST', { action: 'run', id: annId })
   const annMessage = sent.slice(beforeAnn).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
