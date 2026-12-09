@@ -4229,11 +4229,7 @@ export async function apply(ctx, config) {
         }
       }
     }
-    if (!recalled && ref.quoteIndex.length > 0) {
-      const ok = await recallGroupMessage(groupOpenid, ref.quoteIndex, '撤回被引用的消息（官方索引）')
-      steps.push(`官方 ref_msg_idx ${ref.quoteIndex.slice(0, 16)}… → ${ok ? '成功' : '失败'}`)
-      if (ok) { recalled = true; via = 'official-index' }
-    }
+    // 官方 `ref_msg_idx` 只是索引，DELETE 它必被拒：只记进失败原因，绝不去删
     appendLog({
       at: new Date().toISOString(),
       scope: 'group',
@@ -4241,7 +4237,8 @@ export async function apply(ctx, config) {
       name: '群管理',
       text: recalled
         ? `引用撤回：已撤回一条消息（${via}）${operatorNote(data)}`
-        : `引用撤回失败：${steps.join('；') || '没有可用的引用信息'}（本指令 msg_idx=${ref.selfIndex || '无'}，不参与删除）`,
+        : `引用撤回失败：${steps.join('；') || '没有可用的引用信息'}`
+          + `（官方 ref_msg_idx=${ref.quoteIndex ? `${ref.quoteIndex.slice(0, 16)}…` : '无'} 只是索引，不能当消息 id 删；本指令 msg_idx=${ref.selfIndex ? `${ref.selfIndex.slice(0, 12)}…` : '无'}）`,
       ok: recalled,
       error: recalled ? '' : (steps.join('；') || '引用信息为空'),
       kind: 'group-admin',
