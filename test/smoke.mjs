@@ -1894,6 +1894,41 @@ if (napcatSocket) {
     && napcatFrames.filter((frame) => frame.action === 'delete_msg').at(-1)?.params?.message_id === 'ONEBOT-QUOTED-1',
     JSON.stringify({ reply: oneBotIdentifyReply?.body?.content, deletes: napcatFrames.filter((frame) => frame.action === 'delete_msg').slice(-2) }))
 
+  // 真实生产形状：官方只给 ref_msg_idx(REFIDX_…) + msg_idx，OneBot 侧有对应的 reply 段
+  // → 必须靠 OneBot 拿真 id 才能删（REFIDX 删不掉，msg_idx 更不能拿来删）
+  const liveSeconds = Math.floor(Date.now() / 1000)
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9600,
+    user_id: 3998645939, time: liveSeconds,
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'admin' },
+    message: [{ type: 'reply', data: { id: '-416288382' } }, { type: 'at', data: { qq: '4011894872' } }, { type: 'text', data: { text: ' 撤回' } }],
+    raw_message: '[CQ:reply,id=-416288382][CQ:at,qq=4011894872] 撤回',
+  })
+  await sleep(120)
+  const beforeLive = sent.length
+  const beforeLiveDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg').length
+  ws.emit({
+    op: 0, s: 99, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-LIVE', content: '<qqbot-at-user id="BOT"/> 撤回',
+      group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      timestamp: new Date(liveSeconds * 1000).toISOString(),
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=REFIDX_SELF_9', 'ref_msg_idx=REFIDX_A6Aq5GYMuAGg+wtI+PfPd6VhE5RsdBcJMiYBM6bELAYLwB4JZedYrk'] },
+      author: { member_openid: 'ADMIN5', member_role: 'admin' },
+    },
+  })
+  await sleep(800)
+  const liveCalls = sent.slice(beforeLive)
+  const liveReply = liveCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-LIVE')
+  const liveDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg')
+  check('生产形状（官方只给 REFIDX + msg_idx）也能撤回真消息',
+    String(liveReply?.body?.content ?? '').includes('已撤回被引用的那条消息')
+    && liveDeletes.length > beforeLiveDeletes
+    && liveDeletes.at(-1)?.params?.message_id === '-416288382', JSON.stringify({ reply: liveReply?.body?.content, deletes: liveDeletes.slice(-2) }))
+  check('生产形状下 REFIDX / msg_idx 都没被当成 id 去删',
+    !liveCalls.some((item) => item.method === 'DELETE' && /REFIDX/.test(String(item.target ?? ''))),
+    JSON.stringify(liveCalls.map((item) => ({ m: item.method, t: item.target }))))
+
   // 防误删：OneBot 里只有「很久以前的撤回指令」时，不能拿它去删（会删掉别人上一条被引用的消息）
   const staleSeconds = Math.floor(Date.now() / 1000) - 3600
   napcatSocket.emit({
