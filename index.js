@@ -6085,6 +6085,19 @@ export async function apply(ctx, config) {
     logger.info(`qq-free: OneBot 退群检测：${record.name || userId}`)
   }
 
+  /** 从 OneBot 消息段里取出「被引用的那条消息」id（reply 段；数组和 CQ 字符串两种都给）。 */
+  function oneBotQuoteId(message, rawMessage = '') {
+    const segments = Array.isArray(message) ? message : []
+    for (const segment of segments) {
+      if (String(segment?.type ?? '') !== 'reply') continue
+      const id = String(segment?.data?.id ?? segment?.data?.message_id ?? '').trim()
+      if (id.length > 0) return id
+    }
+    const text = typeof message === 'string' && message.length > 0 ? message : String(rawMessage ?? '')
+    const match = /\[CQ:reply[^\]]*\bid=([^,\]]+)/i.exec(text)
+    return match !== null ? String(match[1]).trim() : ''
+  }
+
   function handleNapCatEvent(event) {
     try {
       if (event?.post_type === 'message' && event.message_type === 'group') {
@@ -6096,6 +6109,8 @@ export async function apply(ctx, config) {
           nickname: String(event.sender?.card ?? '').trim() || String(event.sender?.nickname ?? event.sender?.nick ?? '').trim(),
           text: oneBotMessageText(event.message, event.raw_message),
           link: isLinkOrCardMessage(event.message, event.raw_message, ''),
+          // 这条消息「引用（回复）了谁」：管理员引用 + @机器人 撤回时，官方事件给不出 id 就靠它
+          replyId: oneBotQuoteId(event.message, event.raw_message),
           time: Number(event.time ?? 0),
           at: Date.now(),
         })
