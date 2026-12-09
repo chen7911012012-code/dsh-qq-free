@@ -736,17 +736,18 @@ export function createChatChannel(deps) {
       && !mentionsBot(data) && !isOpenModerationCommand(data)) return
 
     // 群里管理员用「同意 / 拒绝 <申请号>」处理入群申请：走被动回复，不耗主动消息
-    // 按功能放行：群信息常开；同意/拒绝看「入群申请处理」；禁言/踢人看「群管理」
+    // 群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回都是常开的「群管理」；同意 / 拒绝看「入群申请处理」
     const commandText = stripMentions(data.content).trim().replace(/^[/／]\s*/, '')
     const wantsGroupInfo = /^(群信息|获取群信息)$/.test(commandText)
     const wantsJoinApproval = /^(同意|通过|拒绝|不同意)(\s|$)/.test(commandText)
     const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(commandText)
+    const wantsQuoteRecall = /^(撤回|撤回消息|撤回这条|撤回本条|删除这条|删掉这条|删这条)$/.test(commandText)
+    const wantsManagerConfig = /^(添加代管|取消代管|代管列表)$/.test(commandText)
     const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
-    const allowByFeature = wantsGroupInfo
+    // 「群管理」现在常开：这里按功能放行，别再被旧的 commands 开关挡住
+    const allowByFeature = wantsGroupInfo || wantsModeration || wantsQuoteRecall || wantsManagerConfig
       || (wantsJoinApproval && !featureBlocked('joinRequest'))
-      || (wantsModeration && !featureBlocked('moderation'))
-    if (scope === 'group' && typeof onGroupCommand === 'function'
-      && (allowByFeature || !featureBlocked('commands'))) {
+    if (scope === 'group' && typeof onGroupCommand === 'function' && allowByFeature) {
       let commandReply = null
       try {
         commandReply = await onGroupCommand(data)
