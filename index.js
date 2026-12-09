@@ -14,8 +14,8 @@
  * @module @local/dsh-qq-free
  */
 
-import { createHash, randomInt } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomInt } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,10 +25,7 @@ import { createRemoteServer } from './remote.js'
 import { createCloudSync } from './cloud.js'
 import { createGitHubSync } from './github.js'
 import { createTunnel } from './tunnel.js'
-import { imageDisplaySize, pickCheckinImage } from './checkin-image.js'
-import { deleteMarkdownImage, listMarkdownImages, uploadMarkdownImage } from './media-library.js'
 import { detectTailscaleBaseUrl, ensureTailscaleFunnel, findTailscaleBinary, joinBaseUrl, normalizeBaseUrl } from './public-url.js'
-import { createOneBotLogin } from './onebot-login.js'
 import { renderVerificationImage } from './verification-image.js'
 
 export const name = 'qq-free'
@@ -162,9 +159,6 @@ const DEFAULT_CONFIG = {
   joinNoticeAvatar: true,
   replyLogFile: 'qq-replies.md',
   chatUseQa: true,
-  // 问答库触发方式：keyword=只认关键词（必须整句就是关键词或问题原文，不混在闲聊里）
-  //               at=只认 @机器人 时提问；both=两者都认
-  qaTriggerMode: 'both',
   webEnabled: false,
   webPort: 8788,
   webToken: '',
@@ -213,8 +207,6 @@ const DEFAULT_CONFIG = {
   napcatWsUrl: 'ws://127.0.0.1:3001',
   // 入群检测来源：official=官方机器人事件（默认），onebot=OneBot 事件；只能在主网页/面板里手动切换
   joinDetectSource: 'official',
-  // 私聊（c2c）：默认只开启闲聊；关闭后私信机器人不回复任何内容
-  privateChatEnabled: true,
   // 新发现的群默认关闭全部功能（获取信息恒开）；老版本默认关闭该策略，保持原有行为
   defaultBlockNewGroups: false,
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
@@ -297,8 +289,6 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinNoticeAvatar') {
       out[key] = value === true || value === 'true'
-    } else if (key === 'qaTriggerMode') {
-      out[key] = ['keyword', 'at', 'both'].includes(String(value)) ? String(value) : 'both'
     } else if (key === 'chatUseQa') {
       out[key] = value === true || value === 'true'
     } else if (key === 'webEnabled') {
@@ -313,8 +303,6 @@ function pickConfig(input) {
       out[key] = url.slice(0, 200)
     } else if (key === 'joinDetectSource') {
       out[key] = value === 'onebot' ? 'onebot' : 'official'
-    } else if (key === 'privateChatEnabled') {
-      out[key] = value !== false
     } else if (key === 'webPort') {
       const port = Number(value)
       if (!Number.isFinite(port)) continue
@@ -376,6 +364,8 @@ function pickConfig(input) {
     } else if (key === 'cloudEnabled' || key === 'cloudAuto') {
       out[key] = value === true || value === 'true'
     } else if (key === 'githubEnabled' || key === 'githubAuto') {
+      out[key] = value === true || value === 'true'
+    } else if (key === 'creatorMode') {
       out[key] = value === true || value === 'true'
     } else if (key === 'tunnelEnabled') {
       out[key] = value === true || value === 'true'
@@ -624,17 +614,6 @@ export async function apply(ctx, config) {
     state.migrations.checkinDefaultsOff = true
     persistState()
   }
-  // 「群管理」（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回消息）改成常开能力：
-  // 机器人进任何群都默认可用，不受群功能开关控制，后台也不再显示这一项。
-  // 历史数据里可能还留着 commands，清掉，免得变成「看着能关、其实关不掉」的死开关。
-  if (state.migrations.groupAdminAlwaysOn !== true) {
-    for (const block of state.groupBlocks) {
-      if (Array.isArray(block.features)) block.features = block.features.filter((item) => item !== 'commands')
-      if (Array.isArray(block.enabled)) block.enabled = block.enabled.filter((item) => item !== 'commands')
-    }
-    state.migrations.groupAdminAlwaysOn = true
-    persistState()
-  }
   state.memberJoins = state.memberJoins !== null && typeof state.memberJoins === 'object' ? state.memberJoins : {}
   state.announcements = Array.isArray(state.announcements)
     ? state.announcements.filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string').slice(-100)
@@ -660,20 +639,6 @@ export async function apply(ctx, config) {
     ? state.groupPages.filter((item) => item && typeof item.groupOpenid === 'string' && typeof item.token === 'string').slice(-100)
     : []
   state.fortunes = state.fortunes !== null && typeof state.fortunes === 'object' ? state.fortunes : {}
-  // 签到配图：已经发过的图（滚动保留最近 500 条），保证每次签到都换一张
-  state.checkinImageSeen = Array.isArray(state.checkinImageSeen)
-    ? state.checkinImageSeen.filter((item) => typeof item === 'string').slice(-500)
-    : []
-  // 签到配图对应的平台素材（qqbot-media://）：内容 sha1 -> { url, imageId, at }
-  state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
-  // 素材对应的本地文件：内容 sha1 -> 本地路径（Markdown 图片被拒时走富媒体兜底）
-  state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object'
-    ? state.checkinMediaFallback
-    : {}
-  // 赞助收款图的平台素材引用（只传一次，一直复用）
-  state.sponsorMedia = state.sponsorMedia !== null && typeof state.sponsorMedia === 'object'
-    ? state.sponsorMedia
-    : {}
   // 每个群独立的「入群问答自动通过」：答案一致的入群申请直接同意
   state.joinAnswers = state.joinAnswers !== null && typeof state.joinAnswers === 'object' ? state.joinAnswers : {}
   // 每个群独立的「按 QQ 资料卡等级自动同意入群」：{ enabled, minLevel }
@@ -783,11 +748,6 @@ export async function apply(ctx, config) {
     state.announcements = []
     state.boards = []
     state.checkins = {}
-    state.checkinImageSeen = []
-    // 素材是按旧账号（appId）传的，换账号后引用一律失效
-    state.checkinMedia = {}
-    state.checkinMediaFallback = {}
-    state.sponsorMedia = {}
     state.fortunes = {}
     state.strikes = {}
     state.cleanupSlots = {}
@@ -1243,53 +1203,6 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 严格问答匹配：只用于「关键词触发」模式。
-   *
-   * 只认两种情况，命中不掺水：
-   *   1. 整句（去掉标点空格后）完全等于问题原文
-   *   2. 整句完全等于某个关键词，或多个关键词按顺序拼接（允许中间有空格）
-   * 不做包含匹配、不做相似度匹配——避免闲聊里带到一个词就误触发。
-   */
-  function findQaStrictMatch(question) {
-    const query = normalizeText(question)
-    if (query.length === 0) return null
-    for (const entry of qa) {
-      if (!entry.enabled) continue
-      const target = normalizeText(entry.question)
-      if (target.length > 0 && target === query) return { entry, score: 1 }
-      const keywords = entry.keywords.map(normalizeText).filter((k) => k.length > 0)
-      if (keywords.length === 0) continue
-      // 单个关键词整句命中
-      if (keywords.some((keyword) => keyword === query)) return { entry, score: 1 }
-      // 多个关键词整句拼接命中（顺序拼接，中间可有空格）
-      if (keywords.length > 1 && keywords.join('') === query) return { entry, score: 1 }
-      // 关键词之间用空格分隔时，query 去掉空格后也能对上
-      const joined = keywords.join('')
-      const queryNoSpace = query
-      if (joined.length > 0 && joined === queryNoSpace) return { entry, score: 1 }
-    }
-    return null
-  }
-
-  /**
-   * 按当前触发方式选匹配函数：
-   *   keyword → 只做严格关键词匹配（不认模糊）
-   *   at      → 只有 @机器人 时才走问答库（用宽松匹配）
-   *   both    → @机器人 时宽松匹配；没 @ 时也允许严格关键词匹配
-   * @returns {{entry: object, score: number}|null}
-   */
-  function matchQaForMessage(question, { mentioned = false } = {}) {
-    if (liveConfig.chatUseQa === false) return null
-    const mode = ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
-      ? String(liveConfig.qaTriggerMode)
-      : 'both'
-    if (mode === 'keyword') return findQaStrictMatch(question)
-    if (mode === 'at') return mentioned ? findQaMatch(question) : null
-    // both
-    return mentioned ? findQaMatch(question) : findQaStrictMatch(question)
-  }
-
-  /**
    * 在问答库里找最匹配的一条。
    * 命中规则：原文相同 > 关键词全中 > 互相包含 > 二元组相似度。
    */
@@ -1675,35 +1588,13 @@ export async function apply(ctx, config) {
     return body
   }
 
-  /**
-   * 上传一张图片，只拿 file_info，不单独发消息。
-   * 支持 http(s) 直链（平台代下载）或本地文件路径 / Buffer（base64 直传，≤5MB）。
-   */
-  async function uploadImageFile(target, source) {
+  /** 上传一张网络图片，只拿 file_info，不单独发消息。 */
+  async function uploadImageFile(target, url) {
     const cfg = liveConfig
+    const value = String(url ?? '').trim()
+    if (!/^https?:\/\//i.test(value)) throw new Error('头像地址不是 http(s) 链接')
     if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
     if (!target.openid) throw new Error('缺少目标 openid')
-    let payload
-    if (Buffer.isBuffer(source)) {
-      if (source.length === 0) throw new Error('图片内容为空')
-      if (source.length > 5 * 1024 * 1024) throw new Error('图片超过 5MB，没法直传')
-      payload = { file_type: 1, file_name: 'image.png', file_data: source.toString('base64') }
-    } else if (source !== null && typeof source === 'object' && typeof source.path === 'string') {
-      const absPath = resolve(source.path)
-      let info
-      try {
-        info = statSync(absPath)
-      } catch {
-        throw new Error(`本地图片不存在：${absPath}`)
-      }
-      if (!info.isFile()) throw new Error('本地路径不是文件')
-      if (info.size > 5 * 1024 * 1024) throw new Error('本地图片超过 5MB，没法直传')
-      payload = { file_type: 1, file_name: basename(absPath), file_data: readFileSync(absPath).toString('base64') }
-    } else {
-      const value = String(source ?? '').trim()
-      if (!/^https?:\/\//i.test(value)) throw new Error('图片地址不是 http(s) 链接')
-      payload = { file_type: 1, url: value }
-    }
     const token = await getAccessToken(cfg)
     const base = String(cfg.apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
     const targetPath = target.scope === 'c2c'
@@ -1712,7 +1603,7 @@ export async function apply(ctx, config) {
     const response = await fetch(`${base}${targetPath}/files`, {
       method: 'POST',
       headers: { authorization: `QQBot ${token}`, 'content-type': 'application/json', 'user-agent': 'dsh-qq-free/1.7' },
-      body: JSON.stringify({ ...payload, srv_send_msg: false }),
+      body: JSON.stringify({ file_type: 1, url: value, srv_send_msg: false }),
       signal: AbortSignal.timeout(60_000),
     })
     const raw = await response.text()
@@ -1724,7 +1615,7 @@ export async function apply(ctx, config) {
     }
     if (!response.ok || body === null || typeof body.file_info !== 'string') {
       const message = (body && body.message) || raw.slice(0, 200) || response.statusText
-      throw new Error(`图片上传失败：HTTP ${response.status} ${message}`)
+      throw new Error(`头像上传失败：HTTP ${response.status} ${message}`)
     }
     return body.file_info
   }
@@ -2701,145 +2592,6 @@ export async function apply(ctx, config) {
     return role === 'admin' || role === 'owner' || isOwnerMember(memberOpenid)
   }
 
-  /**
-   * 权限完整性自检：逐项探测当前群「插件需要用到的能力」是否可用。
-   *
-   * 每一项都真实调用一次接口（只读，不改群状态），把失败原因归类成用户能看懂的一句话，
-   * 用于回答「为什么这个功能没反应」。
-   */
-  async function checkGroupPermissions(groupOpenid) {
-    const saved = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid) ?? null
-    const groupName = saved?.name ?? groupOpenid
-    const checks = []
-
-    async function probe(key, label, feature, run) {
-      const started = Date.now()
-      try {
-        const detail = await run()
-        checks.push({
-          key,
-          label,
-          feature,
-          ok: true,
-          ms: Date.now() - started,
-          detail: detail === undefined || detail === null ? '' : String(detail).slice(0, 200),
-        })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        checks.push({
-          key,
-          label,
-          feature,
-          ok: false,
-          ms: Date.now() - started,
-          error: message.slice(0, 300),
-          reason: explainPermissionError(message),
-        })
-      }
-    }
-
-    // 1. 官方群信息（群名、群主、人数）
-    await probe('group-info', '读取群信息', null, async () => {
-      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
-      return String(info?.group_name ?? info?.name ?? 'OK')
-    })
-
-    // 2. 群成员详情（「获取信息」命令依赖）
-    await probe('member-detail', '读取群成员资料', 'commands', async () => {
-      const owner = String(liveConfig.ownerOpenid ?? '').trim()
-      if (owner.length === 0) return '无主人 openid，跳过实测'
-      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(owner)}`)
-      return String(info?.username ?? 'OK')
-    })
-
-    // 3. 群成员列表（NapCat 同步名单依赖）
-    await probe('member-list', '获取群成员列表（OneBot）', 'commands', async () => {
-      if (napcatClient.status().connected !== true) throw new Error('OneBot 未连接')
-      const groups = await napcatGroups()
-      const groupId = await resolveNapcatGroupIdSmart({ scope: 'group', openid: groupOpenid, name: groupName }, groups)
-      if (groupId.length === 0) throw new Error('群名没有对上 OneBot 群（无法同步成员）')
-      const members = await napcatClient.listMembers(groupId)
-      return `${Array.isArray(members) ? members.length : 0} 人`
-    })
-
-    // 4. 禁言/解除禁言（群管理依赖，常开）
-    await probe('restrict', '禁言 / 解除禁言', 'commands', async () => {
-      // 只读：查询当前禁言规则，不修改
-      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`)
-      return '可读取禁言规则'
-    })
-
-    // 5. 主动消息（入群欢迎、定时公告依赖）
-    await probe('proactive', '发送主动消息（欢迎/公告）', 'welcome', async () => {
-      // 不真发消息，只确认凭据可用；主动消息权限只能靠实际发送体现，这里标注为需实测
-      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
-      return info ? '凭据可用（主动消息额度需实际发送才能确认）' : '未知'
-    })
-
-    // 6. 入群申请处理
-    await probe('join-request', '处理入群申请', 'joinRequest', async () => {
-      const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/join_requests`)
-      const list = Array.isArray(data?.requests) ? data.requests : (Array.isArray(data) ? data : [])
-      return `待处理 ${list.length} 条`
-    })
-
-    // 7. OneBot 连接（撤回复述、QQ号/等级补全依赖）
-    await probe('onebot', 'OneBot 连接（QQ号/等级/复述）', 'recall', async () => {
-      const st = napcatClient.status()
-      if (st.connected !== true) throw new Error('OneBot 未连接（请检查 LLBot 是否在线）')
-      return `已登录 ${st.loginNickname || ''} ${st.loginUser || ''}`.trim()
-    })
-
-    // 8. 撤回消息（违规内容自动撤回依赖）
-    await probe('recall-api', '撤回群消息', 'moderation', async () => {
-      if (napcatClient.status().connected === true) return 'OneBot 可用作兜底'
-      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
-      return '仅官方接口可用'
-    })
-
-    // 汇总：把失败的项按功能归组，给出「哪项能力没开」
-    const failed = checks.filter((item) => item.ok !== true)
-    const missing = [...new Set(failed.map((item) => item.reason).filter(Boolean))]
-    const enabledFeatures = GROUP_FEATURES.filter((feature) => featureEnabled(groupOpenid, feature))
-    const lines = [
-      `🔧 权限完整性自检：${groupName}`,
-      `已开启功能：${enabledFeatures.length > 0 ? enabledFeatures.join('、') : '（全部关闭）'}`,
-      '常开能力：获取信息、群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回）',
-      '',
-    ]
-    for (const item of checks) {
-      lines.push(`${item.ok ? '✅' : '❌'} ${item.label}${item.detail ? ` — ${item.detail}` : ''}${item.ok ? '' : ` — ${item.reason}`}`)
-    }
-    if (missing.length > 0) {
-      lines.push('', '需要处理：')
-      for (const item of missing) lines.push(`· ${item}`)
-    } else {
-      lines.push('', '结论：本群该用到的权限都正常。')
-    }
-    return {
-      groupOpenid,
-      groupName,
-      checks,
-      missing,
-      enabledFeatures,
-      text: lines.join('\n'),
-      ok: missing.length === 0,
-    }
-  }
-
-  /** 把接口报错翻译成「缺什么权限」。 */
-  function explainPermissionError(message) {
-    const text = String(message ?? '')
-    if (/11253|没有.*权限|permission|forbidden|403/i.test(text)) return '缺少该接口权限（QQ 开放平台未开通）'
-    if (/40034105|主动消息/.test(text)) return '缺少「主动消息」权限/额度（QQ 开放平台）'
-    if (/40054002|禁言/.test(text)) return '机器人在本群被禁言'
-    if (/未连接|OneBot/.test(text)) return 'OneBot 未连接'
-    if (/群名没有对上/.test(text)) return '群名与 OneBot 群不匹配'
-    if (/超时|timeout/i.test(text)) return '接口超时（网络或平台限流）'
-    if (/401|token/i.test(text)) return '机器人凭据失效（appId/appSecret）'
-    return '接口调用失败'
-  }
-
   async function groupInfoReply(groupOpenid) {
     const saved = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid) ?? null
     let official = null
@@ -3159,14 +2911,14 @@ export async function apply(ctx, config) {
     }
   }
 
-  async function recallGroupMessage(groupOpenid, messageId, label = '撤回未验证成员消息') {
+  async function recallGroupMessage(groupOpenid, messageId) {
     const id = String(messageId ?? '')
     if (id.length === 0) return false
     try {
       await groupApi('DELETE', `/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(id)}`)
       return true
     } catch (error) {
-      logger.warn(`qq-free: ${label}失败 ${error instanceof Error ? error.message : String(error)}`)
+      logger.warn(`qq-free: 撤回未验证成员消息失败 ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
   }
@@ -3383,8 +3135,8 @@ export async function apply(ctx, config) {
     if (cleanupBusy) return { skipped: true }
     if (!force && liveConfig.inactiveCleanupEnabled !== true) return { skipped: true }
     const enabledGroups = (Array.isArray(liveConfig.inactiveCleanupGroups) ? liveConfig.inactiveCleanupGroups : [])
-      // 沉默清理属于「群管理」能力：常开，只排除「全部屏蔽」的群
-      .filter((groupOpenid) => !isGroupAllBlocked(groupOpenid))
+      // 沉默清理属于「群管理命令」能力：该群没开启就跳过
+      .filter((groupOpenid) => featureEnabled(groupOpenid, 'commands'))
     if (enabledGroups.length === 0) return { skipped: true }
     cleanupBusy = true
     const now = new Date()
@@ -3550,24 +3302,13 @@ export async function apply(ctx, config) {
     return `累计 ${Number(record.points) || 0} 积分 · 已签到 ${Number(record.days) || 0} 次`
   }
 
-  /** 「这张图出自哪」：角色 + 作品，两个都没有就返回空串。 */
-  function checkinCaption(record) {
-    const character = String(record?.character ?? '').trim()
-    const work = String(record?.work ?? '').trim()
-    if (character.length > 0 && work.length > 0) return `🎴 出自《${work}》· ${character}`
-    if (character.length > 0) return `🎴 ${character}`
-    if (work.length > 0) return `🎴 出自《${work}》`
-    return ''
-  }
-
   /** 「签到」/「@机器人 签到」：每天一次，随机 +1~5 积分；被全部屏蔽的群不响应。 */
   async function handleCheckIn(data) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const memberOpenid = String(data.author?.member_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
     const text = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at[^>]*>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, '')
       .trim()
@@ -3580,18 +3321,7 @@ export async function apply(ctx, config) {
     const name = String(data.author?.member_nickname ?? data.author?.username ?? '').trim()
       || memberDisplayName('', memberOpenid)
     if (record.lastDate === dateKeyValue) {
-      // 当天重复签到：图**沿用**那天已经发过的那张，不再找新图
-      const againImage = await checkinImageForRecord(record)
-      const againCaption = checkinCaption(record)
-      const againText = [
-        '今天已经签到过了，明天再来～',
-        `（${checkinSummary(record)}）`,
-        ...(againCaption.length > 0 ? [againCaption] : []),
-        `今日祝语：${checkinBlessing(dateKeyValue)}`,
-      ].join('\n')
-      state.checkins[key] = record
-      persistState()
-      return { text: againText, ...againImage }
+      return `今天已经签到过了，明天再来～（${checkinSummary(record)}）\n今日祝语：${checkinBlessing(dateKeyValue)}`
     }
     const gain = randomInt(1, 6)
     record.points = (Number(record.points) || 0) + gain
@@ -3601,13 +3331,7 @@ export async function apply(ctx, config) {
     record.lastAt = new Date().toISOString()
     record.groupOpenid = groupOpenid
     record.memberOpenid = memberOpenid
-    // 每次签到换一张没用过的二次元图；本次的图记在记录里，当天重复签到直接用同一张
-    record.imageUrl = ''
-    record.imageSize = null
-    record.character = ''
-    record.work = ''
     state.checkins[key] = record
-    const picture = await checkinImageForRecord(record)
     persistState()
     appendLog({
       at: new Date().toISOString(),
@@ -3618,354 +3342,7 @@ export async function apply(ctx, config) {
       ok: true,
       kind: 'checkin',
     })
-    const caption = checkinCaption(record)
-    const successText = [
-      `✅ 签到成功，今日 +${gain} 积分`,
-      checkinSummary(record),
-      ...(caption.length > 0 ? [caption] : []),
-      `今日祝语：${checkinBlessing(dateKeyValue)}`,
-    ].join('\n')
-    // 配图必须和文字在同一条消息里（由 sendReply 合成 Markdown），拿不到图就只发文字
-    return { text: successText, ...picture }
-  }
-
-  /**
-   * 赞助：群里 @机器人「赞助」、私聊直接发「赞助」都触发。
-   * 回一句「谢谢赞助」+ 收款码，图和文字合成**同一条** Markdown 消息。
-   * 这是内置行为，没有开关、不受任何群功能屏蔽影响。
-   */
-  async function handleSponsor(input) {
-    // channel 递过来的是 { scope, openid, type, data }，这里兼容直接传事件体的写法
-    const envelope = input !== null && typeof input === 'object' && input.data !== null && typeof input.data === 'object'
-      ? input
-      : null
-    const data = envelope === null ? input : envelope.data
-    if (data === null || typeof data !== 'object') return null
-    // 群里只认 @了机器人的「赞助」，别人闲聊提到这两个字不抢话
-    if (String(data.group_openid ?? data.group_id ?? '').length > 0) {
-      const mentions = Array.isArray(data.mentions) ? data.mentions : []
-      const atMe = mentions.some((mention) => mention && (mention.is_you === true || mention.bot === true))
-        || /<qqbot-at-user\b/i.test(String(data.content ?? ''))
-      const type = String(envelope?.type ?? '')
-      if (!atMe && type !== 'GROUP_AT_MESSAGE_CREATE') return null
-    }
-    const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
-    const scope = groupOpenid.length > 0 ? 'group' : 'c2c'
-    const openid = scope === 'group' ? groupOpenid : String(data.author?.user_openid ?? data.author?.id ?? '')
-    if (openid.length === 0) return null
-    const plain = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, '')
-      .trim()
-      // 群聊里没 @ 机器人就不抢话
-      .replace(/^[/／]/, '')
-    if (!/^(赞助|打赏|赞赏|捐款|投喂|请喝奶茶|赞助一下)[!！。.，,~～?？]*$/.test(plain)) return null
-    const image = await sponsorImage()
-    return {
-      text: '谢谢你！谢谢赞助——主人会拿去给机器人续命的 ( ˘ω˘ )',
-      ...image,
-    }
-  }
-
-  /** 赞助收款图：本地 assets/sponsor.webp，上传成平台素材后引用，图一定显示得出来。 */
-  async function sponsorImage() {
-    const file = join(PLUGIN_DIR, 'assets', 'sponsor.webp')
-    const size = { width: 300, height: 300 }
-    if (!existsSync(file)) return { avatar: '', avatarSize: size, avatarFile: '' }
-    const cached = state.sponsorMedia
-    if (cached !== null && typeof cached === 'object' && typeof cached.url === 'string' && cached.url.length > 0) {
-      return { avatar: cached.url, avatarSize: size, avatarFile: file }
-    }
-    try {
-      const data = readFileSync(file)
-      const uploaded = await uploadMarkdownImage({
-        apiBase: String(liveConfig.apiBase || 'https://api.sgroup.qq.com'),
-        token: await getAccessToken(liveConfig),
-        data,
-        fileName: 'sponsor.webp',
-        contentType: 'image/webp',
-      })
-      state.sponsorMedia = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
-      persistState()
-      logger.info(`qq-free: 赞助图已上传平台素材 ${uploaded.imageId}`)
-      return { avatar: uploaded.url, avatarSize: size, avatarFile: file }
-    } catch (error) {
-      logger.warn(`qq-free: 赞助图上传平台失败，改用本机地址 ${error instanceof Error ? error.message : String(error)}`)
-    }
-    // 上传失败就用本机公网地址（文件已经能通过 /checkin/ 之外的静态路由取到）
-    const base = String(siteBaseUrl() || '').trim().replace(/\/+$/, '')
-    if (/^https:\/\//i.test(base)) {
-      return { avatar: `${base}/assets/sponsor.webp`, avatarSize: size, avatarFile: file }
-    }
-    return { avatar: '', avatarSize: size, avatarFile: file }
-  }
-
-  /** 已经用过的签到配图（全局不重复：别人的签到用过的也不再发）。 */
-  function usedCheckinImages() {
-    const used = new Set()
-    for (const item of Object.values(state.checkins)) {
-      const url = String(item?.imageUrl ?? '').trim()
-      if (url.length > 0) used.add(url)
-    }
-    for (const url of state.checkinImageSeen) {
-      if (typeof url === 'string' && url.length > 0) used.add(url)
-    }
-    return used
-  }
-
-  /** 记住用过的图（滚动保留最近 500 条，避免 state 无限长大）。 */
-  function rememberCheckinImage(url) {
-    if (url.length === 0) return
-    state.checkinImageSeen = [...state.checkinImageSeen.filter((item) => item !== url), url].slice(-500)
-  }
-
-  /** 配图显示尺寸：优先用下载时量到的真实宽高。 */
-  function checkinAvatarSize(size) {
-    const width = Number(size?.width) || 0
-    const height = Number(size?.height) || 0
-    if (width <= 0 || height <= 0) return { width: 320, height: 420 }
-    return imageDisplaySize(width, height)
-  }
-
-  /** 已经发过的签到图地址（qqbot-media:// 素材引用 或 公网直链）。 */
-  function isUsableImageUrl(value) {
-    return /^(https?:|qqbot-media:)\/\//i.test(String(value ?? '').trim())
-  }
-
-  /**
-   * 给一条签到记录配图：
-   * - 记录里已经有图（当天重复签到）→ 直接用那一张，不再找新图；
-   * - 没有图（第一次签到，或升级前的旧记录）→ 找一张**没用过**的，写进记录。
-   * 找不到图就返回空 avatar，签到文字照常发。
-   * @returns {Promise<{avatar: string, avatarSize: {width: number, height: number}}>}
-   */
-  async function checkinImageForRecord(record) {
-    const existing = String(record.imageUrl ?? '').trim()
-    if (isUsableImageUrl(existing)) {
-      // 老记录里存的可能是公网直链（平台转存经常失败，图上不去）：有本地文件就补传成平台素材
-      if (!/^qqbot-media:\/\//i.test(existing)) {
-        const upgraded = await upgradeCheckinImage(record)
-        if (upgraded.length > 0) {
-          return { avatar: upgraded, avatarSize: checkinAvatarSize(record.imageSize), avatarFile: checkinImageFileFor(upgraded) }
-        }
-      }
-      return {
-        avatar: existing,
-        avatarSize: checkinAvatarSize(record.imageSize),
-        avatarFile: checkinImageFileFor(existing),
-      }
-    }
-    let picked = null
-    try {
-      picked = await pickCheckinImage({ used: usedCheckinImages(), logger })
-    } catch (error) {
-      logger.warn(`qq-free: 签到配图获取失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (picked === null) return { avatar: '', avatarSize: { width: 320, height: 420 } }
-    // 优先传成平台素材（qqbot-media://），平台不用再去公网转存，图一定显示得出来
-    record.imageUrl = await publishCheckinImage(picked)
-    record.imageFile = checkinImageFileFor(record.imageUrl)
-    record.imageSize = { width: picked.width, height: picked.height }
-    record.character = String(picked.character ?? '').slice(0, 40)
-    record.work = String(picked.work ?? '').slice(0, 60)
-    rememberCheckinImage(picked.url)
-    if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
-    logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}${record.character ? ` · ${record.character}` : ''}`)
-    return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked), avatarFile: record.imageFile }
-  }
-
-  /**
-   * 旧记录（存的还是公网直链）补做一次素材上传：能拿到本地文件就传平台，
-   * 成功后把记录里的地址换成 qqbot-media://，以后重复签到也用新地址。
-   * @returns {Promise<string>} 新的素材引用；补不了返回空串
-   */
-  async function upgradeCheckinImage(record) {
-    const file = checkinImageFileFor(record.imageUrl)
-    if (file.length === 0) return ''
-    try {
-      const data = readFileSync(file)
-      const lower = file.toLowerCase()
-      const contentType = lower.endsWith('.png') ? 'image/png'
-        : lower.endsWith('.webp') ? 'image/webp'
-          : lower.endsWith('.gif') ? 'image/gif' : 'image/jpeg'
-      const uploaded = await uploadMarkdownImage({
-        apiBase: String(liveConfig.apiBase || 'https://api.sgroup.qq.com'),
-        token: await getAccessToken(liveConfig),
-        data,
-        fileName: `checkin-${Date.now().toString(36)}.${lower.split('.').pop()}`,
-        contentType,
-      })
-      const sha1 = createHash('sha1').update(data).digest('hex')
-      state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
-      state.checkinMedia[sha1] = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
-      state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object' ? state.checkinMediaFallback : {}
-      state.checkinMediaFallback[sha1] = file
-      record.imageUrl = uploaded.url
-      record.imageFile = file
-      logger.info(`qq-free: 旧签到配图已补传平台素材 ${uploaded.imageId}`)
-      return uploaded.url
-    } catch (error) {
-      logger.warn(`qq-free: 旧签到配图补传失败 ${error instanceof Error ? error.message : String(error)}`)
-      return ''
-    }
-  }
-
-  /** 已发布图片对应的本地文件（平台素材引用或本机链接都能反查到，用来走富媒体兜底）。 */
-  function checkinImageFileFor(url) {
-    const value = String(url ?? '').trim()
-    if (value.length === 0) return ''
-    const sha1 = Object.keys(state.checkinMedia ?? {}).find((key) => state.checkinMedia[key]?.url === value)
-    const file = sha1 !== undefined ? String(state.checkinMediaFallback?.[sha1] ?? '') : ''
-    if (file.length > 0) {
-      try {
-        if (statSync(file).isFile()) return file
-      } catch {
-        return ''
-      }
-    }
-    const match = /\/checkin\/([a-f0-9]{8,40}\.(?:jpg|jpeg|png|webp|gif))$/i.exec(value)
-    if (match === null) return ''
-    const local = join(DATA_DIR, 'checkin', match[1])
-    try {
-      return statSync(local).isFile() ? local : ''
-    } catch {
-      return ''
-    }
-  }
-
-  /** `/assets/<文件名>`：插件自带图片（赞助收款图），只放行 assets 目录里存在的文件。 */
-  function resolveAssetFile(name) {
-    const raw = String(name ?? '').trim()
-    if (!/^[a-zA-Z0-9._-]{1,60}\.(png|jpe?g|webp|gif|svg)$/i.test(raw) || raw.includes('..')) return null
-    const file = join(PLUGIN_DIR, 'assets', raw)
-    try {
-      return statSync(file).isFile() ? file : null
-    } catch {
-      return null
-    }
-  }
-
-  /** `/checkin/<文件名>` 的本地文件解析：只认 checkin 目录里的图片，挡掉 `..` 之类的路径。 */
-  function resolveCheckinImageFile(name) {
-    const raw = String(name ?? '').trim()
-    if (!/^[a-f0-9]{8,40}\.(jpg|jpeg|png|webp|gif)$/i.test(raw)) return null
-    const file = join(DATA_DIR, 'checkin', raw)
-    try {
-      return statSync(file).isFile() ? file : null
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * 把挑好的签到配图存到本地 `checkin/` 目录（内容哈希命名），再**上传到平台素材库**。
-   *
-   * 为什么必须上传：自定义 Markdown 里的公网图片要平台自己下载转存，实测除了官方文档
-   * 示例的 COS 地址，其它图床一律 `40034141 图片转存失败`，消息里只剩文字。
-   * 换成 `qqbot-media://` 引用就没有转存这一步，稳定能显示。
-   *
-   * @param {{data: Buffer, url: string, contentType: string}} picked
-   * @returns {Promise<string>} 可直接写进 Markdown 的图片地址；上传失败时退回自己的公网地址
-   */
-  async function publishCheckinImage(picked) {
-    const stored = storeCheckinImage(picked)
-    const localUrl = stored.url
-    if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return localUrl
-    const sha1 = createHash('sha1').update(picked.data).digest('hex')
-    const cached = state.checkinMedia?.[sha1]
-    if (cached && typeof cached.url === 'string' && cached.url.length > 0) {
-      state.checkinMedia[sha1] = { ...cached, at: new Date().toISOString() }
-      state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object' ? state.checkinMediaFallback : {}
-      state.checkinMediaFallback[sha1] = stored.file
-      return cached.url
-    }
-    try {
-      const cfg = liveConfig
-      const token = await getAccessToken(cfg)
-      const ext = picked.contentType.includes('png') ? 'png'
-        : picked.contentType.includes('webp') ? 'webp'
-          : picked.contentType.includes('gif') ? 'gif' : 'jpg'
-      const uploaded = await uploadMarkdownImage({
-        apiBase: String(cfg.apiBase || 'https://api.sgroup.qq.com'),
-        token,
-        data: picked.data,
-        fileName: `checkin-${Date.now().toString(36)}.${ext}`,
-        contentType: picked.contentType,
-      })
-      state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
-      state.checkinMedia[sha1] = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
-      // 素材库只留最近 60 条记录，避免 state 无限长大
-      const entries = Object.entries(state.checkinMedia).sort((left, right) => String(right[1]?.at ?? '').localeCompare(String(left[1]?.at ?? '')))
-      for (const [key] of entries.slice(60)) delete state.checkinMedia[key]
-      logger.info(`qq-free: 签到配图已上传平台素材 ${uploaded.imageId}`)
-      void pruneCheckinMedia(token, String(cfg.apiBase || 'https://api.sgroup.qq.com'))
-      return uploaded.url
-    } catch (error) {
-      logger.warn(`qq-free: 签到配图上传平台失败，改用本机地址 ${error instanceof Error ? error.message : String(error)}`)
-      return localUrl
-    }
-  }
-
-  /** 素材库单机器人上限 100 张：只保留最新的 60 张签到图，超出的删掉释放配额。 */
-  async function pruneCheckinMedia(token, apiBase) {
-    try {
-      const images = await listMarkdownImages({ apiBase, token })
-      const ours = images
-        .filter((item) => item.imageId.length > 0 && /^checkin-/i.test(item.fileName))
-        .sort((left, right) => right.createdAt - left.createdAt)
-      for (const item of ours.slice(60)) {
-        await deleteMarkdownImage({ apiBase, token, imageId: item.imageId })
-      }
-    } catch (error) {
-      logger.warn(`qq-free: 清理签到素材失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-  /**
-   * 把图片落到本地 `checkin/` 目录（内容哈希命名），并给出自己的公网直链。
-   * 这只是**兜底**：平台素材上传失败时才用它（公网图在 QQ 那边经常转存失败）。
-   * @returns {{url: string, file: string}} 本机可访问的直链 + 本地文件路径
-   */
-  function storeCheckinImage(picked) {
-    const failed = { url: picked?.url ?? '', file: '' }
-    try {
-      if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return failed
-      const ext = picked.contentType.includes('png') ? 'png'
-        : picked.contentType.includes('webp') ? 'webp'
-          : picked.contentType.includes('gif') ? 'gif' : 'jpg'
-      const dir = join(DATA_DIR, 'checkin')
-      mkdirSync(dir, { recursive: true })
-      const digest = createHash('sha1').update(picked.data).digest('hex').slice(0, 20)
-      const file = join(dir, `${digest}.${ext}`)
-      if (!existsSync(file)) writeFileSync(file, picked.data)
-      // 只保留最近 300 张，避免无限占用磁盘
-      try {
-        const kept = readdirSync(dir)
-          .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
-          .sort((left, right) => right.at - left.at)
-        for (const item of kept.slice(300)) {
-          try { unlinkSync(join(dir, item.name)) } catch { /* ignore */ }
-        }
-      } catch {
-        // 清理失败不影响发送
-      }
-      const base = String(siteBaseUrl() || '').trim().replace(/\/+$/, '')
-      // 只有公网地址才当图床用：https 一律可以；http 只在不是内网/本机时用
-      const host = (() => {
-        try { return new URL(base).hostname } catch { return '' }
-      })()
-      const isPrivate = host.length === 0 || host === 'localhost'
-        || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
-        || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
-      if (/^https:\/\//i.test(base) || (/^http:\/\//i.test(base) && !isPrivate)) {
-        return { url: `${base}/checkin/${digest}.${ext}`, file }
-      }
-      return { url: picked?.url ?? '', file }
-    } catch (error) {
-      logger.warn(`qq-free: 签到配图落盘失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return failed
+    return `✅ 签到成功，今日 +${gain} 积分\n${checkinSummary(record)}\n今日祝语：${checkinBlessing(dateKeyValue)}`
   }
 
   async function fetchFortuneImage(groupOpenid, memberOpenid, date) {
@@ -3991,14 +3368,8 @@ export async function apply(ctx, config) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const memberOpenid = String(data.author?.member_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
-    const text = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[/／]\s*/, '')
-    if (!/^(今日运势|今日运程|抽运势)$/.test(text)) return null
+    const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    if (!/^[/／]?(今日运势|今日运程|抽运势)$/.test(text)) return null
     // 没开启今日运势（或整群功能关闭）时不要有任何反应；只认群功能开关
     if (!featureEnabled(groupOpenid, 'fortune')) return null
     const today = dayKey()
@@ -4049,144 +3420,6 @@ export async function apply(ctx, config) {
     return `（操作人：${operatorLabel(data)}）`
   }
 
-  /**
-   * 从官方群消息事件里取出「被引用的那条消息」的 id。
-   * 官方不同版本字段名不一样（message_reference / message_scene.ext / 正文里的 <reply/>），
-   * 能取到就用；取不到返回空串，交给 OneBot 只做识别。
-   */
-  function extractQuotedMessageId(data) {
-    const found = []
-    const add = (value) => {
-      const text = String(value ?? '').trim()
-      if (text.length === 0) return
-      if (!/^[A-Za-z0-9_:=+/-]{4,}$/.test(text)) return
-      if (!found.includes(text)) found.push(text)
-    }
-    const fromObject = (value) => {
-      if (value === null || typeof value !== 'object') return
-      for (const key of ['message_id', 'msg_id', 'id', 'message_idx', 'msg_idx', 'ref_msg_idx', 'ref_msg_id']) add(value[key])
-    }
-    for (const key of ['message_reference', 'reference', 'quote', 'quoted_message', 'reply', 'ref_msg', 'reply_msg']) {
-      const value = data?.[key]
-      if (typeof value === 'string') add(value)
-      else fromObject(value)
-    }
-    const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
-    for (const item of ext) {
-      const text = String(item ?? '').trim()
-      // message_scene.ext 形如 ["msg_idx=REFIDX_xxx", "ref_msg_idx=REFIDX_yyy"]：只取被引用的那条
-      if (!/^ref_/i.test(text)) continue
-      const match = /^(?:ref_)?(?:msg_)?(?:idx|id)=(.+)$/i.exec(text)
-      if (match !== null) add(match[1])
-    }
-    const content = String(data?.content ?? '')
-    for (const pattern of [
-      /<qqbot-(?:reply|quote|reference)\b[^>]*\bid="([^"]+)"/i,
-      /<reply\b[^>]*\bid="([^"]+)"/i,
-    ]) {
-      const match = pattern.exec(content)
-      if (match !== null) add(match[1])
-    }
-    return found.length > 0 ? found[0] : ''
-  }
-
-  /** 这条消息像不像「引用/回复了某条消息」（有些事件只给 source=QUOTE，不给 id）。 */
-  function looksLikeQuote(data) {
-    if (extractQuotedMessageId(data).length > 0) return true
-    const source = String(data?.message_scene?.source ?? '').toUpperCase()
-    if (source === 'QUOTE' || source === 'REPLY' || source === 'REFERENCE') return true
-    return /<(?:qqbot-)?reply\b/i.test(String(data?.content ?? ''))
-  }
-
-  /**
-   * OneBot 只做识别：在 NapCat 收到的消息里找到这条「撤回」指令，读它引用的那条消息 id。
-   * NapCat 能看到全部群消息（含别人发的），所以官方事件不给 id 时靠它补齐。
-   */
-  async function findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content }) {
-    if (napcatClient.status().connected !== true) return ''
-    const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-    if (!groupTarget) return ''
-    let groups = []
-    try { groups = await napcatGroups() } catch { groups = [] }
-    const groupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
-    if (groupId.length === 0) return ''
-    const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
-    const qq = String(meta?.qq ?? '').trim()
-    const hint = stripMentionText(String(content ?? ''))
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
-      .replace(/^[/／]\s*/, '')
-      .trim()
-    // 1) 内存缓存：同群 +（知道 QQ 号就按 QQ 号）+ 最近 5 分钟 + 带 reply 段，取最新那条
-    const cached = napcatEventCache.messages
-      .filter((item) => String(item.groupId) === groupId)
-      .filter((item) => String(item.replyId ?? '').length > 0)
-      .filter((item) => qq.length === 0 || String(item.userId) === qq)
-      .filter((item) => Date.now() - Number(item.at ?? 0) <= 5 * 60_000)
-      .sort((a, b) => Number(b.at) - Number(a.at))
-    const hit = cached.find((item) => /撤回|删/.test(String(item.text ?? '')) || (hint.length > 0 && String(item.text ?? '').includes(hint)))
-      ?? (qq.length > 0 ? cached[0] : null)
-    if (hit) return String(hit.replyId)
-    // 2) 缓存没有（插件刚启动 / 消息被裁掉）：用只读接口翻最近的群消息
-    let history = []
-    try { history = await napcatClient.listMessageHistory(groupId, 30) } catch { history = [] }
-    for (const message of (Array.isArray(history) ? history : [])) {
-      const segments = Array.isArray(message?.message) ? message.message : []
-      const replySegment = segments.find((segment) => String(segment?.type ?? '') === 'reply')
-      if (!replySegment) continue
-      if (qq.length > 0 && String(message?.sender?.user_id ?? '') !== qq) continue
-      const text = oneBotMessageText(message.message, message.raw_message)
-      if (!/撤回|删/.test(text) && (hint.length === 0 || !text.includes(hint))) continue
-      const id = String(replySegment?.data?.id ?? replySegment?.data?.message_id ?? '').trim()
-      if (id.length > 0) return id
-    }
-    return ''
-  }
-
-  /**
-   * 群主 / 管理员引用一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
-   * 只撤回、不复述内容（用户要求：不要复述）。官方事件拿不到引用 id 时用 OneBot 识别。
-   */
-  async function handleQuoteRecall({ data, groupOpenid, memberOpenid, memberName, content }) {
-    const quoteHint = looksLikeQuote(data)
-    const officialId = extractQuotedMessageId(data)
-    let recalled = false
-    let via = ''
-    if (officialId.length > 0) {
-      recalled = await recallGroupMessage(groupOpenid, officialId, '撤回被引用的消息')
-      if (recalled) via = 'official'
-    }
-    if (!recalled) {
-      const onebotId = await findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content })
-      if (onebotId.length > 0) {
-        // 官方接口没认这条 id：先让 OneBot 删
-        try {
-          await napcatClient.deleteMessage(onebotId)
-          recalled = true
-          via = 'onebot'
-        } catch (error) {
-          logger.warn(`qq-free: OneBot 撤回被引用消息失败 ${error instanceof Error ? error.message : String(error)}`)
-        }
-        if (!recalled) recalled = await recallGroupMessage(groupOpenid, onebotId, '撤回被引用的消息（OneBot 识别）')
-        if (recalled) via = 'official-after-onebot'
-      }
-    }
-    appendLog({
-      at: new Date().toISOString(),
-      scope: 'group',
-      openid: groupOpenid,
-      name: '群管理',
-      text: recalled ? `引用撤回：已撤回一条消息（${via}）` : `引用撤回：没有撤回成功（引用=${quoteHint ? '有' : '无'}，官方 id=${officialId || '无'}）`,
-      ok: recalled,
-      error: recalled ? '' : '没找到被引用的消息，或撤回接口拒绝（超过 2 分钟 / 机器人不是管理员）',
-      kind: 'group-admin',
-    })
-    if (recalled) return `已撤回被引用的那条消息${operatorNote(data, memberOpenid)}。`
-    if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
-    return '撤回失败：找不到被引用的那条消息，或官方接口拒绝了（机器人要是管理员、消息要在 2 分钟内）。'
-  }
-
   async function handleGroupCommand(data) {
     captureTestGroupOwner(data)
     const role = String(data.author?.member_role ?? '')
@@ -4195,13 +3428,9 @@ export async function apply(ctx, config) {
     const manager = isGroupManager(groupOpenid, memberOpenid, role)
     const raw = String(data.content ?? '')
     const text = raw
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, ' ')
       .trim()
-      .replace(/^[/／]\s*/, '')
 
     const mentions = Array.isArray(data.mentions) ? data.mentions : []
     const targetMention = mentions.find((mention) => mention && mention.is_you !== true && mention.member_openid)
@@ -4239,19 +3468,6 @@ export async function apply(ctx, config) {
     if (text === '群信息' || text === '获取群信息') {
       if (!manager) return '只有群主、管理员或代管可以获取群信息。'
       return `${await groupInfoReply(groupOpenid)}\n${operatorNote(data)}`
-    }
-
-    // 引用（回复）一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
-    // 只撤回、不复述内容；引用 id 官方事件给不出时用 OneBot 只做识别。
-    if (/^(撤回|撤回消息|撤回这条|撤回本条|删除这条|删掉这条|删这条)$/.test(text)) {
-      if (!manager) return '只有群主、管理员或代管可以执行这个操作。'
-      return handleQuoteRecall({
-        data,
-        groupOpenid,
-        memberOpenid,
-        memberName: operatorLabel(data),
-        content: raw,
-      })
     }
 
     if (!manager) {
@@ -4878,9 +4094,8 @@ export async function apply(ctx, config) {
     })
   }
 
-  // 群功能开关：新进群默认全部关闭；「获取信息 / 群管理」是常开能力，不在这个列表里（后台也不显示）。
-  // 群管理 = 群信息、禁言、解禁、踢人、代管、引用撤回消息等，机器人进任何群都默认可用。
-  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'checkin', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
+  // 群功能开关：新进群默认全部关闭；「获取信息」是常开功能，不在这个列表里。
+  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'checkin', 'commands', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
 
   function getGroupBlock(groupOpenid) {
     return state.groupBlocks.find((item) => item.groupOpenid === groupOpenid) ?? null
@@ -4910,9 +4125,7 @@ export async function apply(ctx, config) {
     fortune: 'fortuneGroups',
     moderation: 'moderationGroups',
   }
-  // 常开能力：不在「群功能开关」里显示，也不受任何群开关/全部屏蔽影响。
-  // info = 获取信息；commands = 群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回）。
-  const ALWAYS_ON_FEATURES = new Set(['info', 'commands'])
+  const ALWAYS_ON_FEATURES = new Set(['info'])
   /**
    * 功能是否对某个群生效——**唯一判定入口**。
    *
@@ -4976,8 +4189,8 @@ export async function apply(ctx, config) {
   }
 
   function isGroupFeatureBlocked(groupOpenid, feature) {
-    // 「获取信息」「群管理」是常开能力：新群也默认开启，任何配置都不能关闭，后台也不显示。
-    if (ALWAYS_ON_FEATURES.has(feature)) return false
+    // 「获取信息」单独开关：新群也默认开启，任何配置都不能关闭。
+    if (feature === 'info') return false
     const block = getGroupBlock(groupOpenid)
     if (block !== null) {
       if (block.all === true) return true
@@ -5193,13 +4406,7 @@ export async function apply(ctx, config) {
 
   async function handleMemberInfo(data) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
-    const text = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[/／]\s*/, '')
+    const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
     if (!/^获取信息$/.test(text)) return null
     const role = String(data.author?.member_role ?? '')
     const askerOpenid = String(data.author?.member_openid ?? '')
@@ -5326,7 +4533,11 @@ export async function apply(ctx, config) {
         entry.lastAt = now.toISOString()
         persistState()
         for (const groupOpenid of Array.isArray(entry.groupOpenids) ? entry.groupOpenids : []) {
-          // 群管理是常开能力：定时公告不再需要「群管理命令」开关，只看该群是否被全部屏蔽
+          // 定时公告属于「群管理命令」能力：该群没开启就不发
+          if (!featureEnabled(groupOpenid, 'commands')) {
+            results.push({ groupOpenid, ok: false, error: '该群未开启群管理命令（定时公告）' })
+            continue
+          }
           if (isGroupAllBlocked(groupOpenid)) {
             results.push({ groupOpenid, ok: false, error: '该群屏蔽了所有功能' })
             continue
@@ -5619,8 +4830,7 @@ export async function apply(ctx, config) {
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
     uploadMedia: (openid, url) => uploadImageFile({ scope: 'group', openid, name: '' }, url),
-    // 问答库触发方式在这里统一判定（关键词严格匹配 / 仅 @机器人 / 两者）
-    searchQa: (question, options) => matchQaForMessage(question, options ?? {}),
+    searchQa: (question) => findQaMatch(question),
     recordQaHit: (entry) => {
       entry.hits = (Number(entry.hits) || 0) + 1
       saveQa()
@@ -5665,8 +4875,6 @@ export async function apply(ctx, config) {
     onGroupSeen: (data) => rememberGroupTarget(data),
     onGroupAllBlocked: (groupOpenid) => isGroupAllBlocked(groupOpenid),
     onGroupFeatureBlocked: (groupOpenid, feature) => isGroupFeatureBlocked(groupOpenid, feature),
-    // 私聊默认只开启「闲聊」：默认 true，可在面板/主网页关闭
-    onPrivateChatEnabled: () => liveConfig.privateChatEnabled !== false,
     onFeatureNotice: (info) => {
       const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === info.groupOpenid)?.name || '未知群'
       const block = getGroupBlock(info.groupOpenid)
@@ -5682,7 +4890,6 @@ export async function apply(ctx, config) {
     onInfoCommand: (data) => handleMemberInfo(data),
     onFortune: (data) => handleFortune(data),
     onCheckIn: (data) => handleCheckIn(data),
-    onSponsor: (data) => handleSponsor(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
     getGatewaySession: () => readGatewaySession(),
@@ -6092,19 +5299,6 @@ export async function apply(ctx, config) {
     logger.info(`qq-free: OneBot 退群检测：${record.name || userId}`)
   }
 
-  /** 从 OneBot 消息段里取出「被引用的那条消息」id（reply 段；数组和 CQ 字符串两种都给）。 */
-  function oneBotQuoteId(message, rawMessage = '') {
-    const segments = Array.isArray(message) ? message : []
-    for (const segment of segments) {
-      if (String(segment?.type ?? '') !== 'reply') continue
-      const id = String(segment?.data?.id ?? segment?.data?.message_id ?? '').trim()
-      if (id.length > 0) return id
-    }
-    const text = typeof message === 'string' && message.length > 0 ? message : String(rawMessage ?? '')
-    const match = /\[CQ:reply[^\]]*\bid=([^,\]]+)/i.exec(text)
-    return match !== null ? String(match[1]).trim() : ''
-  }
-
   function handleNapCatEvent(event) {
     try {
       if (event?.post_type === 'message' && event.message_type === 'group') {
@@ -6116,8 +5310,6 @@ export async function apply(ctx, config) {
           nickname: String(event.sender?.card ?? '').trim() || String(event.sender?.nickname ?? event.sender?.nick ?? '').trim(),
           text: oneBotMessageText(event.message, event.raw_message),
           link: isLinkOrCardMessage(event.message, event.raw_message, ''),
-          // 这条消息「引用（回复）了谁」：管理员引用 + @机器人 撤回时，官方事件给不出 id 就靠它
-          replyId: oneBotQuoteId(event.message, event.raw_message),
           time: Number(event.time ?? 0),
           at: Date.now(),
         })
@@ -6966,20 +6158,6 @@ export async function apply(ctx, config) {
       return handlePageAnnouncements(body)
     },
     async qa(body) {      const action = String(body.action ?? 'list')
-      if (action === 'trigger-mode') {
-        const mode = String(body.mode ?? '')
-        if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
-        saveConfigPatch({ qaTriggerMode: mode })
-        appendLog({
-          at: new Date().toISOString(),
-          scope: 'system',
-          name: '问答库',
-          text: `触发方式已改为：${mode === 'keyword' ? '只认关键词' : mode === 'at' ? '只认 @机器人' : '两者都认'}`,
-          ok: true,
-          kind: 'qa-trigger',
-        })
-        return { mode }
-      }
       if (action === 'add') {
         const saved = addQaEntry({
           question: body.question,
@@ -7044,34 +6222,6 @@ export async function apply(ctx, config) {
         kind: 'config',
       })
       return { source: requested }
-    },
-    // ── OneBot 扫码登录 ────────────────────────────────────────────────
-    async onebotLoginStatus() {
-      const status = oneBotLogin.status()
-      if (status.ok !== true) return { status }
-      let state = null
-      let info = null
-      let accounts = null
-      try { state = await oneBotLogin.loginState() } catch (error) { state = { error: error instanceof Error ? error.message : String(error) } }
-      try { info = await oneBotLogin.loginInfo() } catch { info = null }
-      try { accounts = await oneBotLogin.quickLoginList() } catch { accounts = null }
-      return { status, state, info, accounts }
-    },
-    async onebotQrcode(body) {
-      const code = await oneBotLogin.qrcode(body?.refresh === true)
-      return { qrcode: code }
-    },
-    async onebotQuickLogin(body) {
-      const uin = String(body?.uin ?? '').trim()
-      if (!/^\d{5,12}$/.test(uin)) throw new Error('QQ 号格式不正确')
-      return oneBotLogin.quickLogin(uin)
-    },
-    async onebotCancelLogin() {
-      return oneBotLogin.cancelLogin()
-    },
-    async permissionCheck(body) {
-      const groupOpenid = assertGroupOpenid(body.groupOpenid)
-      return { result: await checkGroupPermissions(groupOpenid) }
     },
     async joinResolve(body) {
       const info = await resolveOneBotJoinInfo(String(body.groupOpenid ?? ''), String(body.timestamp ?? ''), String(body.name ?? ''))
@@ -7307,12 +6457,6 @@ export async function apply(ctx, config) {
       error.statusCode = 403
       throw error
     }
-    // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
-    if (!featureEnabled(resolved.page.group.openid, 'auto')) {
-      const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
-      error.statusCode = 403
-      throw error
-    }
     const target = String(mention ?? '').trim()
     if (target.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(target)) throw new Error('@成员 openid 不合法')
     const results = await sendTargets(`group:${resolved.page.group.openid}`, text, target.length > 0
@@ -7399,10 +6543,6 @@ export async function apply(ctx, config) {
         everyDays: Number(liveConfig.inactiveCleanupEveryDays) || 7,
         monthDay: Number(liveConfig.inactiveCleanupMonthDay) || 1,
       },
-      // 问答库触发方式（分群网页也能看/改）
-      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
-        ? String(liveConfig.qaTriggerMode)
-        : 'both',
       fortune: {
         enabled: liveConfig.fortuneEnabled === true
           && ((Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []).length === 0
@@ -7410,7 +6550,7 @@ export async function apply(ctx, config) {
         records: Object.values(state.fortunes)
           .filter((item) => item && item.groupOpenid === groupOpenid)
           .sort((left, right) => String(right.date ?? '').localeCompare(String(left.date ?? '')))
-          .slice(0, 10),
+          .slice(0, 50),
       },
     }
   }
@@ -7434,12 +6574,6 @@ export async function apply(ctx, config) {
       throw error
     }
     if (action === 'say' || action === 'generate') {
-      // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
-      if (!featureEnabled(groupOpenid, 'auto')) {
-        const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
-        error.statusCode = 403
-        throw error
-      }
       const text = action === 'say' ? String(body.text ?? '') : await composeLine(String(body.topic ?? ''))
       if (text.trim().length === 0) throw new Error('消息不能为空')
       // 分群网页可以 @ 本群成员；openid 只做格式校验，名字由发送逻辑自己查
@@ -7451,12 +6585,6 @@ export async function apply(ctx, config) {
       return { results }
     }
     if (action === 'media') {
-      // 发图片/文件也属于「自主发言」，同样受群功能开关限制
-      if (!featureEnabled(groupOpenid, 'auto')) {
-        const error = new Error('该群未开启「自主发言」，分群网页不能发图片/文件（请在后台开启该群自主发言）')
-        error.statusCode = 403
-        throw error
-      }
       const caption = typeof body.caption === 'string' ? body.caption : ''
       const mention = String(body.mention ?? '').trim()
       if (mention.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(mention)) throw new Error('@成员 openid 不合法')
@@ -7478,12 +6606,6 @@ export async function apply(ctx, config) {
       })
     }
     if (action === 'mute' || action === 'unmute' || action === 'kick') {
-      // 禁言/踢人属于「群管理」，群没开启时不允许分群网页操作
-      if (!featureEnabled(groupOpenid, 'moderation')) {
-        const error = new Error('该群未开启「群管理」，分群网页不能禁言/踢人（请在后台开启该群群管理）')
-        error.statusCode = 403
-        throw error
-      }
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
       const groupPath = `/v2/groups/${encodeURIComponent(groupOpenid)}`
       if (action === 'kick') {
@@ -7691,13 +6813,6 @@ export async function apply(ctx, config) {
     if (action === 'fortune-save') {
       return requestOrApplyToggle(groupOpenid, 'fortune', body.enabled === true)
     }
-    if (action === 'qa-trigger-mode') {
-      // 分群网页也能改问答库触发方式：这是设置项，直接生效
-      const mode = String(body.mode ?? '')
-      if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
-      saveConfigPatch({ qaTriggerMode: mode })
-      return { ok: true, mode }
-    }
     if (action === 'cleanup-save') {
       const payload = {
         enabled: body.enabled === true,
@@ -7740,9 +6855,9 @@ export async function apply(ctx, config) {
   const GROUP_FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势', checkin: '签到',
-    moderation: '违禁词', linkFilter: '自动撤回链接',
+    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
     abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述',
-    info: '获取信息', commands: '群管理',
+    info: '获取信息',
   }
 
   /** 申请内容摘要：具体申请开了什么、带什么参数，写进申请记录里方便回查。 */
@@ -7939,12 +7054,6 @@ export async function apply(ctx, config) {
     sendMediaTargets: (input, options, caption, mention) => sendMediaTargets(input, options, caption, mention),
     snapshot: () => snapshot(),
     api: remoteApi,
-    checkinImage: {
-      resolve: (name) => resolveCheckinImageFile(name),
-    },
-    assets: {
-      resolve: (name) => resolveAssetFile(name),
-    },
     groupPage: {
       resolve: (token) => resolveGroupPage(token),
       say: (token, text, mention) => sayGroupPage(token, text, mention),
@@ -8140,8 +7249,6 @@ export async function apply(ctx, config) {
     getConfig: () => liveConfig,
     logger,
   })
-
-  const oneBotLogin = createOneBotLogin({ logger })
 
   const cloud = createCloudSync({
     pluginDir: PLUGIN_DIR,
@@ -8467,10 +7574,6 @@ export async function apply(ctx, config) {
       },
       usage,
       qa: qaStats(),
-      // 问答库触发方式（关键词 / 仅 @机器人 / 两者）
-      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
-        ? String(liveConfig.qaTriggerMode)
-        : 'both',
       chat: {
         enabled: Boolean(liveConfig.chatEnabled),
         persona: liveConfig.chatPersona || '',
@@ -8546,16 +7649,7 @@ export async function apply(ctx, config) {
           .filter((item) => item && typeof item.memberOpenid === 'string')
           .sort((left, right) => (Number(right.points) || 0) - (Number(left.points) || 0))
           .slice(0, 10)
-          .map((item) => ({
-            name: item.name || '',
-            memberOpenid: item.memberOpenid,
-            points: Number(item.points) || 0,
-            days: Number(item.days) || 0,
-            lastDate: item.lastDate || '',
-            imageUrl: String(item.imageUrl ?? ''),
-            character: String(item.character ?? ''),
-            work: String(item.work ?? ''),
-          })),
+          .map((item) => ({ name: item.name || '', memberOpenid: item.memberOpenid, points: Number(item.points) || 0, days: Number(item.days) || 0, lastDate: item.lastDate || '' })),
       },
       joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true })),
       joinAnswers: state.joinAnswers,
@@ -9149,28 +8243,6 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // 权限完整性自检：逐项探测本群需要用到的能力，返回「哪项没开」
-    disposers.push(webServer.register({
-      kind: 'exact',
-      path: '/qq-free/permission-check',
-      handler: route(async (req, res) => {
-        if (!requirePost(req, res)) return
-        const body = await readJsonBody(req)
-        const groupOpenid = assertGroupOpenid(body.groupOpenid)
-        const result = await checkGroupPermissions(groupOpenid)
-        appendLog({
-          at: new Date().toISOString(),
-          scope: 'group',
-          openid: groupOpenid,
-          name: '权限自检',
-          text: result.ok ? '权限自检通过' : `权限自检发现问题：${result.missing.join('；')}`,
-          ok: result.ok,
-          kind: 'permission-check',
-        })
-        sendJson(res, 200, { ok: true, result })
-      }),
-    }))
-
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/announcements',
@@ -9373,13 +8445,6 @@ export async function apply(ctx, config) {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
         const action = String(body.action ?? 'add')
-        if (action === 'trigger-mode') {
-          const mode = String(body.mode ?? '')
-          if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
-          saveConfigPatch({ qaTriggerMode: mode })
-          sendJson(res, 200, { ok: true, mode, qaTriggerMode: mode })
-          return
-        }
         if (action === 'add') {
           const saved = addQaEntry({
             question: body.question,
