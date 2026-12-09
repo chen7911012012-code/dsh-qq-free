@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const STYLE_ID = 'qq-free-panel-styles'
     const MAIN_PANEL_ID = 'qq-free'
     const PACKAGE_NAME = '@local/dsh-qq-free'
-    // 群功能开关：不含获取信息（它始终开启，不可关闭）
+    // 群功能开关：不含获取信息、群管理（两者始终开启，不可关闭，也不在这里显示）
     const QQ_FEATURE_LABELS = {
       chat: 'AI 聊天',
       auto: '自主发言',
@@ -28,7 +28,6 @@ window.__ModuleLoader__.load({
       joinRequest: '入群申请处理',
       joinVerify: '入群人机验证',
       fortune: '今日运势',
-      commands: '群管理命令',
       moderation: '违禁词',
       linkFilter: '自动撤回链接',
       abuseFilter: '自动撤回脏话',
@@ -2167,7 +2166,7 @@ window.__ModuleLoader__.load({
                       joinRequest: '入群申请处理',
                       joinVerify: '入群人机验证',
                       fortune: '今日运势',
-                      commands: '群管理命令',
+                      commands: '群管理',
                       moderation: '违禁词',
                       linkFilter: '自动撤回链接',
                       abuseFilter: '自动撤回脏话',
