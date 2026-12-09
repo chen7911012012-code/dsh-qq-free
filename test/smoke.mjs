@@ -1866,6 +1866,29 @@ if (napcatSocket) {
   check('官方撤回失败时用 NapCat 兜底撤回', sent.slice(beforeNapcatRecall).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-NAPCAT-RECALL'))
     && napcatFrames.some((frame) => frame.action === 'delete_msg'), JSON.stringify(napcatFrames.filter((frame) => frame.action === 'delete_msg')))
 
+  // 官方事件没给引用 id：用 OneBot 只做识别（读这条「撤回」指令的 reply 段）
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9500,
+    user_id: 3998645939, time: Math.floor(Date.now() / 1000),
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'admin' },
+    message: [{ type: 'reply', data: { id: 'ONEBOT-QUOTED-1' } }, { type: 'text', data: { text: ' 撤回' } }],
+    raw_message: '[CQ:reply,id=ONEBOT-QUOTED-1] 撤回',
+  })
+  await sleep(120)
+  const beforeOneBotIdentify = sent.length
+  const beforeOneBotDeleteFrames = napcatFrames.filter((frame) => frame.action === 'delete_msg').length
+  ws.emit({
+    op: 0, s: 97, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-QUOTE-ONEBOT', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN5', member_role: 'admin' } },
+  })
+  await sleep(700)
+  const oneBotIdentifyReply = sent.slice(beforeOneBotIdentify).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-ONEBOT')
+  check('官方不给引用 id 时用 OneBot 识别出被引用的消息并撤回',
+    String(oneBotIdentifyReply?.body?.content ?? '').includes('已撤回被引用的那条消息')
+    && napcatFrames.filter((frame) => frame.action === 'delete_msg').length > beforeOneBotDeleteFrames
+    && napcatFrames.filter((frame) => frame.action === 'delete_msg').at(-1)?.params?.message_id === 'ONEBOT-QUOTED-1',
+    JSON.stringify({ reply: oneBotIdentifyReply?.body?.content, deletes: napcatFrames.filter((frame) => frame.action === 'delete_msg').slice(-2) }))
+
   // 沉默清理的等级用 NapCat 识别：NapCat 本群等级 Lv 3 > 阈值 1，不会被当成「低等级」误踢
   await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupMode: 'daily',
