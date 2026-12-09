@@ -78,12 +78,11 @@
       },
       "versions": [
         {
-          "version": "1.83.0",
-          "publishTimestamp": 1796613530,
+          "version": "1.87.0",
+          "publishTimestamp": 1796842514,
           "source": {
             "type": "git",
-            "url": "https://github.com/chen7911012012-code/dsh-qq-free",
-            "commit": "76b5eff8fa03d4184fcad1ceb93f89004d51a60f"
+            "url": "https://github.com/chen7911012012-code/dsh-qq-free"
           },
           "engines": {}
         }
