@@ -4120,7 +4120,7 @@ export async function apply(ctx, config) {
     // 1) 内存缓存：同群 +（知道 QQ 号就按 QQ 号）+ 最近 5 分钟 + 带 reply 段，取最新那条
     const cached = napcatEventCache.messages
       .filter((item) => String(item.groupId) === groupId)
-      .filter((item) => item.replyId.length > 0)
+      .filter((item) => String(item.replyId ?? '').length > 0)
       .filter((item) => qq.length === 0 || String(item.userId) === qq)
       .filter((item) => Date.now() - Number(item.at ?? 0) <= 5 * 60_000)
       .sort((a, b) => Number(b.at) - Number(a.at))
