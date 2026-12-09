@@ -659,6 +659,10 @@ export async function apply(ctx, config) {
   state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object'
     ? state.checkinMediaFallback
     : {}
+  // 赞助收款图的平台素材引用（只传一次，一直复用）
+  state.sponsorMedia = state.sponsorMedia !== null && typeof state.sponsorMedia === 'object'
+    ? state.sponsorMedia
+    : {}
   // 每个群独立的「入群问答自动通过」：答案一致的入群申请直接同意
   state.joinAnswers = state.joinAnswers !== null && typeof state.joinAnswers === 'object' ? state.joinAnswers : {}
   // 每个群独立的「按 QQ 资料卡等级自动同意入群」：{ enabled, minLevel }
@@ -772,6 +776,7 @@ export async function apply(ctx, config) {
     // 素材是按旧账号（appId）传的，换账号后引用一律失效
     state.checkinMedia = {}
     state.checkinMediaFallback = {}
+    state.sponsorMedia = {}
     state.fortunes = {}
     state.strikes = {}
     state.cleanupSlots = {}
@@ -3533,6 +3538,16 @@ export async function apply(ctx, config) {
     return `累计 ${Number(record.points) || 0} 积分 · 已签到 ${Number(record.days) || 0} 次`
   }
 
+  /** 「这张图出自哪」：角色 + 作品，两个都没有就返回空串。 */
+  function checkinCaption(record) {
+    const character = String(record?.character ?? '').trim()
+    const work = String(record?.work ?? '').trim()
+    if (character.length > 0 && work.length > 0) return `🎴 出自《${work}》· ${character}`
+    if (character.length > 0) return `🎴 ${character}`
+    if (work.length > 0) return `🎴 出自《${work}》`
+    return ''
+  }
+
   /** 「签到」/「@机器人 签到」：每天一次，随机 +1~5 积分；被全部屏蔽的群不响应。 */
   async function handleCheckIn(data) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
@@ -3554,8 +3569,14 @@ export async function apply(ctx, config) {
       || memberDisplayName('', memberOpenid)
     if (record.lastDate === dateKeyValue) {
       // 当天重复签到：图**沿用**那天已经发过的那张，不再找新图
-      const againText = `今天已经签到过了，明天再来～（${checkinSummary(record)}）\n今日祝语：${checkinBlessing(dateKeyValue)}`
       const againImage = await checkinImageForRecord(record)
+      const againCaption = checkinCaption(record)
+      const againText = [
+        '今天已经签到过了，明天再来～',
+        `（${checkinSummary(record)}）`,
+        ...(againCaption.length > 0 ? [againCaption] : []),
+        `今日祝语：${checkinBlessing(dateKeyValue)}`,
+      ].join('\n')
       state.checkins[key] = record
       persistState()
       return { text: againText, ...againImage }
@@ -3571,6 +3592,8 @@ export async function apply(ctx, config) {
     // 每次签到换一张没用过的二次元图；本次的图记在记录里，当天重复签到直接用同一张
     record.imageUrl = ''
     record.imageSize = null
+    record.character = ''
+    record.work = ''
     state.checkins[key] = record
     const picture = await checkinImageForRecord(record)
     persistState()
@@ -3583,9 +3606,74 @@ export async function apply(ctx, config) {
       ok: true,
       kind: 'checkin',
     })
-    const successText = `✅ 签到成功，今日 +${gain} 积分\n${checkinSummary(record)}\n今日祝语：${checkinBlessing(dateKeyValue)}`
+    const caption = checkinCaption(record)
+    const successText = [
+      `✅ 签到成功，今日 +${gain} 积分`,
+      checkinSummary(record),
+      ...(caption.length > 0 ? [caption] : []),
+      `今日祝语：${checkinBlessing(dateKeyValue)}`,
+    ].join('\n')
     // 配图必须和文字在同一条消息里（由 sendReply 合成 Markdown），拿不到图就只发文字
     return { text: successText, ...picture }
+  }
+
+  /**
+   * 赞助：群里 @机器人「赞助」、私聊直接发「赞助」都触发。
+   * 回一句「谢谢赞助」+ 收款码，图和文字合成**同一条** Markdown 消息。
+   * 这是内置行为，没有开关、不受任何群功能屏蔽影响。
+   */
+  async function handleSponsor(data) {
+    const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
+    const scope = groupOpenid.length > 0 ? 'group' : 'c2c'
+    const openid = scope === 'group' ? groupOpenid : String(data.author?.user_openid ?? data.author?.id ?? '')
+    if (openid.length === 0) return null
+    const plain = String(data.content ?? '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, '')
+      .trim()
+      // 群聊里没 @ 机器人就不抢话
+      .replace(/^[/／]/, '')
+    if (!/^(赞助|打赏|赞赏|捐款|投喂|请喝奶茶|赞助一下)[!！。.，,~～?？]*$/.test(plain)) return null
+    const image = await sponsorImage()
+    return {
+      text: '谢谢你！谢谢赞助——主人会拿去给机器人续命的 ( ˘ω˘ )',
+      ...image,
+    }
+  }
+
+  /** 赞助收款图：本地 assets/sponsor.webp，上传成平台素材后引用，图一定显示得出来。 */
+  async function sponsorImage() {
+    const file = join(PLUGIN_DIR, 'assets', 'sponsor.webp')
+    const size = { width: 300, height: 300 }
+    if (!existsSync(file)) return { avatar: '', avatarSize: size, avatarFile: '' }
+    const cached = state.sponsorMedia
+    if (cached !== null && typeof cached === 'object' && typeof cached.url === 'string' && cached.url.length > 0) {
+      return { avatar: cached.url, avatarSize: size, avatarFile: file }
+    }
+    try {
+      const data = readFileSync(file)
+      const uploaded = await uploadMarkdownImage({
+        apiBase: String(liveConfig.apiBase || 'https://api.sgroup.qq.com'),
+        token: await getAccessToken(liveConfig),
+        data,
+        fileName: 'sponsor.webp',
+        contentType: 'image/webp',
+      })
+      state.sponsorMedia = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
+      persistState()
+      logger.info(`qq-free: 赞助图已上传平台素材 ${uploaded.imageId}`)
+      return { avatar: uploaded.url, avatarSize: size, avatarFile: file }
+    } catch (error) {
+      logger.warn(`qq-free: 赞助图上传平台失败，改用本机地址 ${error instanceof Error ? error.message : String(error)}`)
+    }
+    // 上传失败就用本机公网地址（文件已经能通过 /checkin/ 之外的静态路由取到）
+    const base = String(siteBaseUrl() || '').trim().replace(/\/+$/, '')
+    if (/^https:\/\//i.test(base)) {
+      return { avatar: `${base}/assets/sponsor.webp`, avatarSize: size, avatarFile: file }
+    }
+    return { avatar: '', avatarSize: size, avatarFile: file }
   }
 
   /** 已经用过的签到配图（全局不重复：别人的签到用过的也不再发）。 */
@@ -3654,9 +3742,11 @@ export async function apply(ctx, config) {
     record.imageUrl = await publishCheckinImage(picked)
     record.imageFile = checkinImageFileFor(record.imageUrl)
     record.imageSize = { width: picked.width, height: picked.height }
+    record.character = String(picked.character ?? '').slice(0, 40)
+    record.work = String(picked.work ?? '').slice(0, 60)
     rememberCheckinImage(picked.url)
     if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
-    logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}`)
+    logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}${record.character ? ` · ${record.character}` : ''}`)
     return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked), avatarFile: record.imageFile }
   }
 
@@ -3716,6 +3806,18 @@ export async function apply(ctx, config) {
       return statSync(local).isFile() ? local : ''
     } catch {
       return ''
+    }
+  }
+
+  /** `/assets/<文件名>`：插件自带图片（赞助收款图），只放行 assets 目录里存在的文件。 */
+  function resolveAssetFile(name) {
+    const raw = String(name ?? '').trim()
+    if (!/^[a-zA-Z0-9._-]{1,60}\.(png|jpe?g|webp|gif|svg)$/i.test(raw) || raw.includes('..')) return null
+    const file = join(PLUGIN_DIR, 'assets', raw)
+    try {
+      return statSync(file).isFile() ? file : null
+    } catch {
+      return null
     }
   }
 
@@ -5403,6 +5505,7 @@ export async function apply(ctx, config) {
     onInfoCommand: (data) => handleMemberInfo(data),
     onFortune: (data) => handleFortune(data),
     onCheckIn: (data) => handleCheckIn(data),
+    onSponsor: (data) => handleSponsor(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
     getGatewaySession: () => readGatewaySession(),
@@ -7647,6 +7750,9 @@ export async function apply(ctx, config) {
     checkinImage: {
       resolve: (name) => resolveCheckinImageFile(name),
     },
+    assets: {
+      resolve: (name) => resolveAssetFile(name),
+    },
     groupPage: {
       resolve: (token) => resolveGroupPage(token),
       say: (token, text, mention) => sayGroupPage(token, text, mention),
@@ -8255,6 +8361,8 @@ export async function apply(ctx, config) {
             days: Number(item.days) || 0,
             lastDate: item.lastDate || '',
             imageUrl: String(item.imageUrl ?? ''),
+            character: String(item.character ?? ''),
+            work: String(item.work ?? ''),
           })),
       },
       joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true })),
