@@ -5788,6 +5788,9 @@ export async function apply(ctx, config) {
   const napcatEventCache = { messages: [], requests: [] }
   // 撤回事件去重：同一个 message_id 只复述一次（保留 10 分钟）
   const recallHandled = new Map()
+  // 引用撤回已用过的「被引用消息 id」：防止连续两条「撤回」重复删同一条消息
+  // （NapCat 缓存里那条引用还在，不去重就会第二次也命中它）
+  const quoteRecallUsed = new Map()
   // 复述前的违规词检测：明显违反法律法规 / QQ 平台规定的词（和用户自己配的违禁词一起用）
   const RECALL_PROHIBITED_WORDS = [
     '代开', '外挂', '辅助脚本', '刷钻', '刷点券', '代充', '私服', '赌博', '博彩', '时时彩',
