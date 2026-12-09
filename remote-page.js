@@ -1145,7 +1145,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       title.textContent = item.groupName || item.groupOpenid
       var names = (item.enabled || []).map(function (key) { return FEATURE_LABELS[key] || key })
       var desc = document.createElement('div'); desc.className = 'muted'
-      desc.textContent = names.length > 0 ? '已开启：' + names.join('、') : '全部功能关闭（获取信息可用）'
+      desc.textContent = names.length > 0 ? '已开启：' + names.join('、') : '全部功能关闭（获取信息 / 群管理可用）'
       main.appendChild(title); main.appendChild(desc)
       if (item.pageUrl) {
         var link = document.createElement('div'); link.className = 'mono'; link.textContent = item.pageUrl
