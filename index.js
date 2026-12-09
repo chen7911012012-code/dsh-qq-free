@@ -4054,18 +4054,19 @@ export async function apply(ctx, config) {
    *   - 真正能删除的**消息 id**：`message_reference.message_id`、正文 `<reply id="…"/>`
    *   - 平台的**消息索引**：`message_scene.ext` 里的 `ref_msg_idx=REFIDX_…`
    *     （REFIDX 只是「第几条」的索引，不能直接 DELETE，删它必被拒）
-   * 所以这里把索引单独返回，让调用方先试官方 id，索引只拿来跟 OneBot 交叉验证。
+   * 特别注意 ext 里同时有 `msg_idx`（这条指令自己）和 `ref_msg_idx`（被引用的那条），
+   * 两者绝不能混用：拿 msg_idx 去删会把「撤回」指令本身删掉。
    */
   function extractQuoteRef(data) {
     const messageIds = []
-    const indices = []
+    const refIndex = ''   // ref_msg_idx：被引用那条的索引
+    let selfIndex = ''    // msg_idx：这条指令自己的索引，只用于日志，绝不拿来删
     const addTo = (list, value) => {
       const text = String(value ?? '').trim()
       if (text.length === 0) return
       if (text.length > 512) return
       if (!list.includes(text)) list.push(text)
     }
-    // 纯数字 / 短数字开头的 id：OneBot 和官方都能删
     const fromObject = (value) => {
       if (value === null || typeof value !== 'object') return
       for (const key of ['message_id', 'msg_id']) addTo(messageIds, value[key])
@@ -4083,14 +4084,20 @@ export async function apply(ctx, config) {
       if (match !== null) addTo(messageIds, match[1])
     }
     const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
+    let refIdx = ''
     for (const item of ext) {
       const text = String(item ?? '').trim()
       const ref = /^ref_msg_idx=(.+)$/i.exec(text)
-      if (ref !== null) { addTo(indices, ref[1]); continue }
+      if (ref !== null) { refIdx = ref[1].trim(); continue }
       const self = /^msg_idx=(.+)$/i.exec(text)
-      if (self !== null) { addTo(indices, self[1]); continue }
+      if (self !== null && selfIndex.length === 0) selfIndex = self[1].trim()
     }
-    return { messageIds, indices, quoteIndex: indices.length > 0 ? indices[0] : '' }
+    return {
+      messageIds,
+      indices: refIdx.length > 0 ? [refIdx] : [],
+      quoteIndex: refIdx,
+      selfIndex,
+    }
   }
 
   /** 兼容旧调用：只要官方给得出可删除的消息 id 就返回它。 */
