@@ -4108,49 +4108,76 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * OneBot 只做识别：在 NapCat 收到的消息里找到这条「撤回」指令，读它引用的那条消息 id。
-   * NapCat 能看到全部群消息（含别人发的），所以官方事件不给 id 时靠它补齐。
+   * OneBot 只做识别：在 NapCat 收到的消息里找到这条「撤回」指令，读它 `reply` 段里
+   * 被引用那条消息的**真实 message_id**（NapCat 的 id 是能直接 delete_msg 的整数）。
+   *
+   * 不依赖「QQ号匹配」——群名片/昵称经常和 openid 对不上，硬按 QQ 过滤会一条都找不到。
+   * 匹配顺序：同群 + 带 reply 段 + 文本像「撤回」→ 时间最近的。
+   * @returns {{id: string, reason: string}} id 为空时 reason 说明卡在哪一步
    */
-  async function findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content }) {
-    if (napcatClient.status().connected !== true) return ''
+  async function findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content, at }) {
+    if (napcatClient.status().connected !== true) return { id: '', reason: 'OneBot 未连接' }
     const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-    if (!groupTarget) return ''
+    if (!groupTarget) return { id: '', reason: '本地没有这个群的目标记录' }
     let groups = []
     try { groups = await napcatGroups() } catch { groups = [] }
     const groupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
-    if (groupId.length === 0) return ''
-    const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
-    const qq = String(meta?.qq ?? '').trim()
+    if (groupId.length === 0) return { id: '', reason: `群名「${groupTarget.name}」没对上 OneBot 群号` }
     const hint = stripMentionText(String(content ?? ''))
       .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
       .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
       .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
       .replace(/^[/／]\s*/, '')
+      .replace(/\s+/g, '')
       .trim()
-    // 1) 内存缓存：同群 +（知道 QQ 号就按 QQ 号）+ 最近 5 分钟 + 带 reply 段，取最新那条
+    const isRecallText = (text) => /撤回|撤回消息|删除这条|删掉这条|删这条/.test(String(text ?? '').replace(/\s+/g, ''))
+    const eventAt = Date.parse(String(at ?? ''))
+    // 1) 内存缓存（NapCat 事件刚刚收过）：同群 + 有 reply 段 + 最近 10 分钟
     const cached = napcatEventCache.messages
       .filter((item) => String(item.groupId) === groupId)
       .filter((item) => String(item.replyId ?? '').length > 0)
-      .filter((item) => qq.length === 0 || String(item.userId) === qq)
-      .filter((item) => Date.now() - Number(item.at ?? 0) <= 5 * 60_000)
+      .filter((item) => Date.now() - Number(item.at ?? 0) <= 10 * 60_000)
       .sort((a, b) => Number(b.at) - Number(a.at))
-    const hit = cached.find((item) => /撤回|删/.test(String(item.text ?? '')) || (hint.length > 0 && String(item.text ?? '').includes(hint)))
-      ?? (qq.length > 0 ? cached[0] : null)
-    if (hit) return String(hit.replyId)
+    if (cached.length > 0) {
+      const hit = cached.find((item) => isRecallText(item.text))
+        ?? cached.find((item) => hint.length > 0 && String(item.text ?? '').replace(/\s+/g, '').includes(hint))
+      if (hit) return { id: String(hit.replyId), reason: `缓存命中（群消息 ${hit.messageId}）` }
+    }
     // 2) 缓存没有（插件刚启动 / 消息被裁掉）：用只读接口翻最近的群消息
     let history = []
-    try { history = await napcatClient.listMessageHistory(groupId, 30) } catch { history = [] }
-    for (const message of (Array.isArray(history) ? history : [])) {
-      const segments = Array.isArray(message?.message) ? message.message : []
-      const replySegment = segments.find((segment) => String(segment?.type ?? '') === 'reply')
-      if (!replySegment) continue
-      if (qq.length > 0 && String(message?.sender?.user_id ?? '') !== qq) continue
-      const text = oneBotMessageText(message.message, message.raw_message)
-      if (!/撤回|删/.test(text) && (hint.length === 0 || !text.includes(hint))) continue
-      const id = String(replySegment?.data?.id ?? replySegment?.data?.message_id ?? '').trim()
-      if (id.length > 0) return id
+    try {
+      history = await napcatClient.listMessageHistory(groupId, 40)
+    } catch (error) {
+      return { id: '', reason: `读取群消息历史失败：${error instanceof Error ? error.message : String(error)}` }
     }
-    return ''
+    const rows = (Array.isArray(history) ? history : []).filter((message) => Array.isArray(message?.message))
+    const withReply = rows.filter((message) => message.message.some((segment) => String(segment?.type ?? '') === 'reply'))
+    if (withReply.length === 0) return { id: '', reason: `OneBot 历史里没有带引用标记的消息（共 ${rows.length} 条）` }
+    // 优先「文本像撤回 + 时间最接近这条指令」的；其次同群最近一条带引用的
+    const decorated = withReply.map((message) => ({
+      message,
+      text: oneBotMessageText(message.message, message.raw_message),
+      seconds: Number(message?.time) || 0,
+      replyId: String(message.message.find((segment) => String(segment?.type ?? '') === 'reply')?.data?.id ?? '').trim(),
+    })).filter((item) => item.replyId.length > 0)
+    if (decorated.length === 0) return { id: '', reason: 'OneBot 的 reply 段里没有 id' }
+    decorated.sort((a, b) => {
+      const score = (item) => {
+        let value = 0
+        if (isRecallText(item.text)) value += 4
+        if (hint.length > 0 && item.text.replace(/\s+/g, '').includes(hint)) value += 2
+        if (Number.isFinite(eventAt) && eventAt > 0) {
+          const delta = Math.abs(item.seconds * 1000 - eventAt)
+          if (delta <= 30_000) value += 3
+          else if (delta <= 120_000) value += 1
+        }
+        if (memberName.length > 0 && String(item.message?.sender?.card ?? '').trim() === memberName) value += 1
+        return value
+      }
+      return score(b) - score(a)
+    })
+    const best = decorated[0]
+    return { id: best.replyId, reason: `历史命中（群消息 ${best.message.message_id}，文本「${best.text.slice(0, 20)}」）` }
   }
 
   /**
