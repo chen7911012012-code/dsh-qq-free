@@ -1465,7 +1465,29 @@ if (ws) {
   const silentReplies = sent.slice(beforeSilent).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
   check('未开启签到/运势的群发这些指令完全没反应', silentReplies.length === 0,
     JSON.stringify(silentReplies.map((item) => item.body?.content)).slice(0, 300))
+  // 赞助：整群功能全关也照常回「谢谢赞助」+ 收款图，和文字同在一条 Markdown
+  const beforeSponsor = sent.length
+  ws.emit({ op: 0, s: 55, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR', content: '<@BOT> 赞助', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
+  await sleep(400)
+  const sponsorReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-SPONSOR')
+  const sponsorMarkdown = String(sponsorReply?.body?.markdown?.content ?? '')
+  check('群里 @机器人 说「赞助」会回谢并带收款图', Boolean(sponsorReply) && sponsorMarkdown.includes('谢谢赞助')
+    && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorMarkdown), sponsorMarkdown.slice(0, 200))
+  check('赞助回应不受群功能开关影响', sponsorReply?.body?.msg_type === 2)
+  const beforeSponsorPlain = sent.length
+  ws.emit({ op: 0, s: 56, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-PLAIN', content: '赞助', group_openid: GROUP, mentions: [], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
+  await sleep(300)
+  check('群里没 @ 机器人时「赞助」不抢话', !sent.slice(beforeSponsorPlain).some((item) => item.body?.msg_id === 'EV-SPONSOR-PLAIN'))
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+  // 私聊也说「赞助」，且私聊闲聊关掉也要回
+  await call('/qq-free/config', 'POST', { privateChatEnabled: false })
+  const beforePrivateSponsor = sent.length
+  ws.emit({ op: 0, s: 57, t: 'C2C_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-C2C', content: '赞助', author: { user_openid: 'PRIVATEUSER1' } } })
+  await sleep(400)
+  const privateSponsor = sent.slice(beforePrivateSponsor).find((item) => item.target.endsWith('/v2/users/PRIVATEUSER1/messages') && item.body?.msg_id === 'EV-SPONSOR-C2C')
+  check('私聊说「赞助」也回谢并带图（闲聊关了也照常）', Boolean(privateSponsor)
+    && String(privateSponsor.body?.markdown?.content ?? '').includes('谢谢赞助'), String(privateSponsor?.body?.markdown?.content ?? '').slice(0, 160))
+  await call('/qq-free/config', 'POST', { privateChatEnabled: true })
 
   // 回归：群开关是唯一真相——开启功能后立刻生效，不改全局设置也不会被误判成关闭
   for (const [feature, flagKey, listKey] of [
