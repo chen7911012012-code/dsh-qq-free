@@ -173,10 +173,11 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ results }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (target.startsWith('https://img.example.com/checkin/')) {
-    // 每张图字节都不同（宽高不同），这样内容哈希不同、平台素材引用也不同
-    const size = /checkin\/(\d+)-(\d+)\.png$/.exec(target)
-    const width = 800 + Number(size?.[2] ?? 0)
-    return new Response(fakePng(width, 1200 + Number(size?.[2] ?? 0)), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
+    // 每张图字节都不一样（把批次号也编进宽高），这样内容哈希不同、平台素材引用也不同
+    const hit = /checkin\/(\d+)-(\d+)\.png$/.exec(target)
+    const batch = Number(hit?.[1] ?? 1)
+    const index = Number(hit?.[2] ?? 0)
+    return new Response(fakePng(400 + batch * 10 + index, 600 + batch * 10 + index), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
   }
   if (target.includes('getAppAccessToken')) {
     return new Response(JSON.stringify({ access_token: 'TOKEN', expires_in: 7200 }), { status: 200, headers: { 'content-type': 'application/json' } })
