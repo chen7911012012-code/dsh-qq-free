@@ -4812,8 +4812,8 @@ export async function apply(ctx, config) {
   }
 
   function isGroupFeatureBlocked(groupOpenid, feature) {
-    // 「获取信息」单独开关：新群也默认开启，任何配置都不能关闭。
-    if (feature === 'info') return false
+    // 「获取信息」「群管理」是常开能力：新群也默认开启，任何配置都不能关闭，后台也不显示。
+    if (ALWAYS_ON_FEATURES.has(feature)) return false
     const block = getGroupBlock(groupOpenid)
     if (block !== null) {
       if (block.all === true) return true
