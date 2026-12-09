@@ -653,6 +653,12 @@ export async function apply(ctx, config) {
   state.checkinImageSeen = Array.isArray(state.checkinImageSeen)
     ? state.checkinImageSeen.filter((item) => typeof item === 'string').slice(-500)
     : []
+  // 签到配图对应的平台素材（qqbot-media://）：内容 sha1 -> { url, imageId, at }
+  state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
+  // 素材对应的本地文件：内容 sha1 -> 本地路径（Markdown 图片被拒时走富媒体兜底）
+  state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object'
+    ? state.checkinMediaFallback
+    : {}
   // 每个群独立的「入群问答自动通过」：答案一致的入群申请直接同意
   state.joinAnswers = state.joinAnswers !== null && typeof state.joinAnswers === 'object' ? state.joinAnswers : {}
   // 每个群独立的「按 QQ 资料卡等级自动同意入群」：{ enabled, minLevel }
@@ -763,6 +769,9 @@ export async function apply(ctx, config) {
     state.boards = []
     state.checkins = {}
     state.checkinImageSeen = []
+    // 素材是按旧账号（appId）传的，换账号后引用一律失效
+    state.checkinMedia = {}
+    state.checkinMediaFallback = {}
     state.fortunes = {}
     state.strikes = {}
     state.cleanupSlots = {}
@@ -3621,6 +3630,13 @@ export async function apply(ctx, config) {
   async function checkinImageForRecord(record) {
     const existing = String(record.imageUrl ?? '').trim()
     if (isUsableImageUrl(existing)) {
+      // 老记录里存的可能是公网直链（平台转存经常失败，图上不去）：有本地文件就补传成平台素材
+      if (!/^qqbot-media:\/\//i.test(existing)) {
+        const upgraded = await upgradeCheckinImage(record)
+        if (upgraded.length > 0) {
+          return { avatar: upgraded, avatarSize: checkinAvatarSize(record.imageSize), avatarFile: checkinImageFileFor(upgraded) }
+        }
+      }
       return {
         avatar: existing,
         avatarSize: checkinAvatarSize(record.imageSize),
@@ -3642,6 +3658,42 @@ export async function apply(ctx, config) {
     if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
     logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}`)
     return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked), avatarFile: record.imageFile }
+  }
+
+  /**
+   * 旧记录（存的还是公网直链）补做一次素材上传：能拿到本地文件就传平台，
+   * 成功后把记录里的地址换成 qqbot-media://，以后重复签到也用新地址。
+   * @returns {Promise<string>} 新的素材引用；补不了返回空串
+   */
+  async function upgradeCheckinImage(record) {
+    const file = checkinImageFileFor(record.imageUrl)
+    if (file.length === 0) return ''
+    try {
+      const data = readFileSync(file)
+      const lower = file.toLowerCase()
+      const contentType = lower.endsWith('.png') ? 'image/png'
+        : lower.endsWith('.webp') ? 'image/webp'
+          : lower.endsWith('.gif') ? 'image/gif' : 'image/jpeg'
+      const uploaded = await uploadMarkdownImage({
+        apiBase: String(liveConfig.apiBase || 'https://api.sgroup.qq.com'),
+        token: await getAccessToken(liveConfig),
+        data,
+        fileName: `checkin-${Date.now().toString(36)}.${lower.split('.').pop()}`,
+        contentType,
+      })
+      const sha1 = createHash('sha1').update(data).digest('hex')
+      state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
+      state.checkinMedia[sha1] = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
+      state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object' ? state.checkinMediaFallback : {}
+      state.checkinMediaFallback[sha1] = file
+      record.imageUrl = uploaded.url
+      record.imageFile = file
+      logger.info(`qq-free: 旧签到配图已补传平台素材 ${uploaded.imageId}`)
+      return uploaded.url
+    } catch (error) {
+      logger.warn(`qq-free: 旧签到配图补传失败 ${error instanceof Error ? error.message : String(error)}`)
+      return ''
+    }
   }
 
   /** 已发布图片对应的本地文件（平台素材引用或本机链接都能反查到，用来走富媒体兜底）。 */
