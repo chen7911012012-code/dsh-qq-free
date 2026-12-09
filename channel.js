@@ -563,7 +563,6 @@ export function createChatChannel(deps) {
       } catch (error) {
         logger.warn(`qq-free channel: 赞助回应失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      logger.info(`qq-free channel: 赞助检查 ${scope} ${JSON.stringify(stripMentions(data.content))} -> ${sponsorReply === null ? 'null' : 'hit'}`)
       if (sponsorReply !== null && typeof sponsorReply === 'object' && String(sponsorReply.text ?? '').length > 0) {
         status.messages += 1
         status.lastEventAt = new Date().toISOString()
