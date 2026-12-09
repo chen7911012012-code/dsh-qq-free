@@ -624,6 +624,17 @@ export async function apply(ctx, config) {
     state.migrations.checkinDefaultsOff = true
     persistState()
   }
+  // 「群管理」（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回消息）改成常开能力：
+  // 机器人进任何群都默认可用，不受群功能开关控制，后台也不再显示这一项。
+  // 历史数据里可能还留着 commands，清掉，免得变成「看着能关、其实关不掉」的死开关。
+  if (state.migrations.groupAdminAlwaysOn !== true) {
+    for (const block of state.groupBlocks) {
+      if (Array.isArray(block.features)) block.features = block.features.filter((item) => item !== 'commands')
+      if (Array.isArray(block.enabled)) block.enabled = block.enabled.filter((item) => item !== 'commands')
+    }
+    state.migrations.groupAdminAlwaysOn = true
+    persistState()
+  }
   state.memberJoins = state.memberJoins !== null && typeof state.memberJoins === 'object' ? state.memberJoins : {}
   state.announcements = Array.isArray(state.announcements)
     ? state.announcements.filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string').slice(-100)
@@ -3147,14 +3158,14 @@ export async function apply(ctx, config) {
     }
   }
 
-  async function recallGroupMessage(groupOpenid, messageId) {
+  async function recallGroupMessage(groupOpenid, messageId, label = '撤回未验证成员消息') {
     const id = String(messageId ?? '')
     if (id.length === 0) return false
     try {
       await groupApi('DELETE', `/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(id)}`)
       return true
     } catch (error) {
-      logger.warn(`qq-free: 撤回未验证成员消息失败 ${error instanceof Error ? error.message : String(error)}`)
+      logger.warn(`qq-free: ${label}失败 ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
   }
