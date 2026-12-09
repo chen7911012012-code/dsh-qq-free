@@ -927,7 +927,33 @@ if (ws) {
   check('普通成员不能引用撤回', !sent.slice(beforeQuoteDenied).some((item) => item.method === 'DELETE')
     && String(quoteDeniedReply?.body?.content ?? '').includes('只有群主、管理员或代管'), JSON.stringify(quoteDeniedReply?.body))
 
-  // 没引用就发「撤回」：提示先引用
+  // 官方不同版本给引用 id 的字段不一样：message_scene.ext 里的 ref_msg_idx 也要认
+  const beforeQuoteExt = sent.length
+  ws.emit({
+    op: 0, s: 18, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-EXT', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=MSGIDX-SELF', 'ref_msg_idx=REFIDX-TARGET'] },
+      author: { member_openid: 'ADMIN4', member_role: 'owner' },
+    },
+  })
+  await sleep(200)
+  check('引用 id 走 message_scene.ext 也能撤回', sent.slice(beforeQuoteExt).some((item) => item.method === 'DELETE' && item.target.includes('/messages/REFIDX-TARGET'))
+    && !sent.slice(beforeQuoteExt).some((item) => item.target.includes('/messages/MSGIDX-SELF')), JSON.stringify(sent.slice(beforeQuoteExt).map((item) => item.target)))
+
+  // 正文里带 <reply id="..."> 的写法也要认
+  const beforeQuoteTag = sent.length
+  ws.emit({
+    op: 0, s: 19, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-TAG', content: '<reply id="REPLY-TAG-TARGET"/><qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      author: { member_openid: 'ADMIN4', member_role: 'admin' },
+    },
+  })
+  await sleep(200)
+  check('正文 <reply id> 里的引用 id 也能撤回', sent.slice(beforeQuoteTag).some((item) => item.method === 'DELETE' && item.target.includes('/messages/REPLY-TAG-TARGET')),
+    JSON.stringify(sent.slice(beforeQuoteTag).map((item) => item.target)))
+
   const beforeQuoteMissing = sent.length
   ws.emit({
     op: 0, s: 17, t: 'GROUP_MESSAGE_CREATE',
