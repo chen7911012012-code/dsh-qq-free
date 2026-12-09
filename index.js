@@ -2762,8 +2762,8 @@ export async function apply(ctx, config) {
       return `${Array.isArray(members) ? members.length : 0} 人`
     })
 
-    // 4. 禁言/解除禁言（群管理命令依赖）
-    await probe('restrict', '禁言 / 解除禁言', 'moderation', async () => {
+    // 4. 禁言/解除禁言（群管理依赖，常开）
+    await probe('restrict', '禁言 / 解除禁言', 'commands', async () => {
       // 只读：查询当前禁言规则，不修改
       await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`)
       return '可读取禁言规则'
@@ -2804,6 +2804,7 @@ export async function apply(ctx, config) {
     const lines = [
       `🔧 权限完整性自检：${groupName}`,
       `已开启功能：${enabledFeatures.length > 0 ? enabledFeatures.join('、') : '（全部关闭）'}`,
+      '常开能力：获取信息、群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回）',
       '',
     ]
     for (const item of checks) {
