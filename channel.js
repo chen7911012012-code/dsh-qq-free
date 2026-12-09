@@ -395,13 +395,15 @@ export function createChatChannel(deps) {
     const value = String(text ?? '').trim()
     // 签到不看群功能开关（历史行为：签到始终可用）
     if (/^(签到|打卡)/.test(value)) return ''
-    // 群信息默认开启（和「获取信息」一样，不跟功能开关走）
+    // 群信息 / 群管理默认开启（和「获取信息」一样，不跟功能开关走）
     if (/^(群信息|获取群信息)$/.test(value)) return ''
+    if (/^(撤回|撤回消息|删除这条|删掉这条)$/.test(value)) return ''
     if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
     // 同意 / 拒绝 属于「入群申请处理」，不是群管理
     if (/^(同意|通过|拒绝|不同意)/.test(value)) return 'joinRequest'
-    if (/^(添加代管|取消代管)/.test(value)) return 'commands'
-    if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(value)) return 'moderation'
+    // 禁言 / 解禁 / 踢人 / 代管 / 引用撤回都归常开的「群管理」
+    if (/^(添加代管|取消代管)/.test(value)) return ''
+    if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(value)) return ''
     return 'chat'
   }
 
