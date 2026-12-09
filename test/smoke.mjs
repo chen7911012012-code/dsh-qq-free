@@ -148,6 +148,8 @@ const ctx = {
 
 const sent = []
 /** 签到配图的假图源：每次请求返回一批不同的直链，图片是能被 readImageSize 解析的假 PNG 头 */
+/** 模拟平台素材库上传失败（配额满 / 网络问题），验证本机托管兜底 */
+let mediaUploadBroken = false
 let imageSeq = 0
 let uploadSeq = 0
 function fakePng(width, height) {
@@ -182,6 +184,9 @@ globalThis.fetch = async (url, init = {}) => {
   // 平台素材库（Markdown 图片必须先传上去，拿 qqbot-media:// 引用）
   if (target.endsWith('/v2/media-images/prepare')) {
     sent.push({ target, method: 'POST', body: JSON.parse(init.body), authorization: init.headers.authorization })
+    if (mediaUploadBroken) {
+      return new Response(JSON.stringify({ code: 40035007, err_code: 40035007, message: '图片数量超过上限' }), { status: 400, headers: { 'content-type': 'application/json' } })
+    }
     return new Response(JSON.stringify({ upload_id: 'UPLOAD1', presigned_url: 'https://cos.example.com/put/UPLOAD1', expires_in: 3600 }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (target.startsWith('https://cos.example.com/put/')) {
@@ -1487,18 +1492,20 @@ result = await call('/qq-free/remote', 'POST', {
 check('固定公网地址按 http(s) 保存并去掉末尾斜杠', result.status === 200 && result.body.state.remote.publicUrl === fixedBase, result.body.error)
 const fixedLink = result.body.state.remote.publicUrls?.[0] ?? ''
 check('主网页链接用固定地址', fixedLink === `${fixedBase}/?token=test12`, fixedLink)
-// 签到配图存到本机，用自己的公网地址发：远程图床经常防盗链，QQ 平台拉不到图会渲染成空白
+// 平台素材上传失败的兜底：图落到本机，用插件自己的公网地址发（远程图床常常转存失败）
+mediaUploadBroken = true
 const beforeHostedCheckin = sent.length
 ws.emit({ op: 0, s: 200, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-HOSTED', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN5', member_nickname: '本机图', member_role: 'member' } } })
 await sleep(400)
 const hostedReply = sent.slice(beforeHostedCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-HOSTED')
 const hostedUrl = (/!\[[^\]]*\]\((https?:\/\/[^)]+)\)/.exec(String(hostedReply?.body?.markdown?.content ?? '')) || [])[1] ?? ''
-check('签到配图用本机公网地址托管', hostedUrl.startsWith(`${fixedBase}/checkin/`), hostedUrl)
+check('素材上传失败时退回本机公网地址托管', hostedUrl.startsWith(`${fixedBase}/checkin/`), hostedUrl)
 const hostedImage = await httpCall(`http://127.0.0.1:${remotePort}${hostedUrl.slice(fixedBase.length)}`)
 check('本机 /checkin/ 能取到图片字节', hostedImage.status === 200
   && String(hostedImage.headers['content-type'] ?? '').startsWith('image/'), JSON.stringify({ status: hostedImage.status, type: hostedImage.headers['content-type'] }))
 check('/checkin/ 挡掉目录穿越与非法文件名', (await httpCall(`http://127.0.0.1:${remotePort}/checkin/..%2Fconfig.json`)).status === 404
   && (await httpCall(`http://127.0.0.1:${remotePort}/checkin/notahash.png`)).status === 404)
+mediaUploadBroken = false
 const badBase = await call('/qq-free/remote', 'POST', { enabled: true, port: remotePort, token: 'test12', publicBaseUrl: 'not-a-url' })
 check('非法公网地址被拒绝', badBase.status !== 200, JSON.stringify(badBase.body))
 result = await call('/qq-free/remote', 'POST', { enabled: true, port: remotePort, token: 'test12', tunnelEnabled: true })
