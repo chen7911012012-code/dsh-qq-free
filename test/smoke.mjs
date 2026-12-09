@@ -1894,6 +1894,28 @@ if (napcatSocket) {
     && napcatFrames.filter((frame) => frame.action === 'delete_msg').at(-1)?.params?.message_id === 'ONEBOT-QUOTED-1',
     JSON.stringify({ reply: oneBotIdentifyReply?.body?.content, deletes: napcatFrames.filter((frame) => frame.action === 'delete_msg').slice(-2) }))
 
+  // 防误删：OneBot 里只有「很久以前的撤回指令」时，不能拿它去删（会删掉别人上一条被引用的消息）
+  const staleSeconds = Math.floor(Date.now() / 1000) - 3600
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9400,
+    user_id: 3998645939, time: staleSeconds,
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'admin' },
+    message: [{ type: 'reply', data: { id: 'STALE-QUOTED-1' } }, { type: 'text', data: { text: ' 撤回' } }],
+    raw_message: '[CQ:reply,id=STALE-QUOTED-1] 撤回',
+  })
+  await sleep(120)
+  const beforeStale = sent.length
+  const beforeStaleDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg').length
+  ws.emit({
+    op: 0, s: 98, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-QUOTE-STALE', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN5', member_role: 'admin' } },
+  })
+  await sleep(700)
+  const staleReply = sent.slice(beforeStale).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-STALE')
+  check('OneBot 里只有过期的引用消息时不会误删', !sent.slice(beforeStale).some((item) => item.method === 'DELETE' && item.target.includes('/messages/STALE-QUOTED-1'))
+    && napcatFrames.filter((frame) => frame.action === 'delete_msg').length === beforeStaleDeletes
+    && String(staleReply?.body?.content ?? '').includes('撤回失败'), JSON.stringify(staleReply?.body))
+
   // 沉默清理的等级用 NapCat 识别：NapCat 本群等级 Lv 3 > 阈值 1，不会被当成「低等级」误踢
   await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupMode: 'daily',
