@@ -4217,7 +4217,7 @@ export async function apply(ctx, config) {
    * 撤回顺序（每一步都记原因，失败时把原因写进日志和回复）：
    *   1. 官方 `message_reference.message_id`（只有这种才是可删的消息 id）
    *   2. OneBot 只做识别：从这条「撤回」指令的 reply 段拿真实 message_id，用 delete_msg 删
-   *   3. 拿官方 `REFIDX_…` 索引再试一次官方接口（个别版本认）
+   *   3. 官方 `ref_msg_idx=REFIDX_…` 只是索引，不拿来删
    */
   async function handleQuoteRecall({ data, groupOpenid, memberOpenid, memberName, content }) {
     const ref = extractQuoteRef(data)
@@ -4225,11 +4225,12 @@ export async function apply(ctx, config) {
     const steps = []
     let recalled = false
     let via = ''
+    let removedId = ''
     const officialIds = ref.messageIds.filter((id) => !/^REFIDX_/i.test(id))
     for (const id of officialIds) {
       const ok = await recallGroupMessage(groupOpenid, id, '撤回被引用的消息')
       steps.push(`官方 ${id.slice(0, 24)} → ${ok ? '成功' : '失败'}`)
-      if (ok) { recalled = true; via = 'official'; break }
+      if (ok) { recalled = true; via = 'official'; removedId = id; break }
     }
     if (!recalled) {
       const onebot = await findQuotedIdViaOneBot({
@@ -4250,6 +4251,18 @@ export async function apply(ctx, config) {
           steps.push(`官方用 OneBot 的 id → ${ok ? '成功' : '失败'}`)
           if (ok) { recalled = true; via = 'official-after-onebot' }
         }
+        if (recalled) removedId = onebot.id
+      }
+    }
+    // 记录用过的引用 id：同一条引用不能被下一条「撤回」再删一次
+    if (removedId.length > 0) {
+      const groupId = await resolveNapcatGroupIdSmart(
+        state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid),
+        await napcatGroups().catch(() => []),
+      ).catch(() => '')
+      quoteRecallUsed.set(`${groupId || groupOpenid}:${removedId}`, Date.now())
+      for (const [key, at] of quoteRecallUsed) {
+        if (Date.now() - at > 10 * 60_000) quoteRecallUsed.delete(key)
       }
     }
     // 官方 `ref_msg_idx` 只是索引，DELETE 它必被拒：只记进失败原因，绝不去删
