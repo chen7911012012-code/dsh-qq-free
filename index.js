@@ -3382,8 +3382,8 @@ export async function apply(ctx, config) {
     if (cleanupBusy) return { skipped: true }
     if (!force && liveConfig.inactiveCleanupEnabled !== true) return { skipped: true }
     const enabledGroups = (Array.isArray(liveConfig.inactiveCleanupGroups) ? liveConfig.inactiveCleanupGroups : [])
-      // 沉默清理属于「群管理命令」能力：该群没开启就跳过
-      .filter((groupOpenid) => featureEnabled(groupOpenid, 'commands'))
+      // 沉默清理属于「群管理」能力：常开，只排除「全部屏蔽」的群
+      .filter((groupOpenid) => !isGroupAllBlocked(groupOpenid))
     if (enabledGroups.length === 0) return { skipped: true }
     cleanupBusy = true
     const now = new Date()
@@ -7718,9 +7718,9 @@ export async function apply(ctx, config) {
   const GROUP_FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势', checkin: '签到',
-    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
+    moderation: '违禁词', linkFilter: '自动撤回链接',
     abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述',
-    info: '获取信息',
+    info: '获取信息', commands: '群管理',
   }
 
   /** 申请内容摘要：具体申请开了什么、带什么参数，写进申请记录里方便回查。 */
