@@ -935,7 +935,7 @@ window.__ModuleLoader__.load({
           enabled,
         }))
         if (result !== null) {
-          if (enabled.length === 0) flash('ok', '已关闭该群所有功能（获取信息仍然可用）。')
+          if (enabled.length === 0) flash('ok', '已关闭该群所有功能（获取信息 / 群管理仍然可用）。')
           else flash('ok', `已开启：${enabled.map((key) => QQ_FEATURE_LABELS[key] || key).join('、')}`)
         }
       }
