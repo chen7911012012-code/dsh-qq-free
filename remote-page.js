@@ -460,11 +460,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (label.length > 0 && label !== id) return label
     return id.length >= 6 ? '成员' + id.slice(-6) : '成员'
   }
-  // 群功能开关：不含获取信息（始终开启，不可关闭）
+  // 群功能开关：不含获取信息、群管理（两者始终开启，不可关闭，也不在这里显示）
   var FEATURE_LABELS = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接', abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
+    moderation: '违禁词', linkFilter: '自动撤回链接', abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
   }
   function headers() { return { 'authorization': 'Bearer ' + token, 'content-type': 'application/json' } }
   function notice(el, text, kind) { el.className = 'notice' + (kind ? ' ' + kind : ''); el.textContent = text; el.classList.remove('hidden') }
@@ -738,7 +738,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     var featureNames = {
       chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
       joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-      commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
+      commands: '群管理', moderation: '违禁词', linkFilter: '自动撤回链接',
       abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到', info: '获取信息',
     }
     ;(state.groupChangeRequests || []).forEach(function (req) {
