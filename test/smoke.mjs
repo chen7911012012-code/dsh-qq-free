@@ -1908,7 +1908,11 @@ if (napcatSocket) {
   const beforeStaleDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg').length
   ws.emit({
     op: 0, s: 98, t: 'GROUP_MESSAGE_CREATE',
-    d: { id: 'EV-QUOTE-STALE', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN5', member_role: 'admin' } },
+    d: {
+      id: 'EV-QUOTE-STALE', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=STALE-SELF', 'ref_msg_idx=REFIDX_STALE'] },
+      author: { member_openid: 'ADMIN5', member_role: 'admin' },
+    },
   })
   await sleep(700)
   const staleReply = sent.slice(beforeStale).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-STALE')
