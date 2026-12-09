@@ -4112,7 +4112,11 @@ export async function apply(ctx, config) {
     if (groupId.length === 0) return ''
     const meta = await napcatMemberMeta(groupOpenid, memberOpenid, memberName).catch(() => null)
     const qq = String(meta?.qq ?? '').trim()
-    const hint = stripMentionText(String(content ?? '')).replace(/^[/／]\s*/, '').trim()
+    const hint = stripMentionText(String(content ?? ''))
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/^[/／]\s*/, '')
+      .trim()
     // 1) 内存缓存：同群 +（知道 QQ 号就按 QQ 号）+ 最近 5 分钟 + 带 reply 段，取最新那条
     const cached = napcatEventCache.messages
       .filter((item) => String(item.groupId) === groupId)
