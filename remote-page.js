@@ -7,7 +7,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>QQ 自由发言控制台</title>
+<title>QQ机器人控制台</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -54,7 +54,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 <body>
 <div class="wrap">
   <div>
-    <h1>QQ 自由发言控制台</h1>
+    <h1>QQ机器人控制台</h1>
     <p class="sub">发送 · 自动发言 · 问答 · 管理 · 设置（手机可用）</p>
   </div>
 
@@ -149,6 +149,19 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     </div>
 
     <div class="pane hidden" id="pane-qa">
+      <div class="card">
+        <strong style="font-size:14px">问答库触发方式</strong>
+        <div class="muted">决定群里的消息什么时候会用问答库回答。</div>
+        <div class="row">
+          <select id="qaTriggerMode" class="grow">
+            <option value="keyword">只认关键词（必须整句命中问题或关键词）</option>
+            <option value="at">只认 @机器人 时的提问</option>
+            <option value="both">两者都认（@机器人宽松匹配，未 @ 只认关键词）</option>
+          </select>
+          <button id="qaTriggerSave">保存</button>
+        </div>
+        <div class="notice hidden" id="qaTriggerNotice"></div>
+      </div>
       <div class="card">
         <strong style="font-size:14px">问答库</strong>
         <div class="list" id="qaList"></div>
@@ -325,6 +338,29 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
+        <strong style="font-size:14px">OneBot 扫码登录</strong>
+        <div class="muted" id="onebotLoginStatus">状态：加载中…</div>
+        <div id="onebotQrBox" style="margin:8px 0;display:none">
+          <img id="onebotQrImg" alt="登录二维码" style="width:200px;height:200px;background:#fff;border-radius:8px">
+          <div class="muted" id="onebotQrHint"></div>
+        </div>
+        <div class="row">
+          <button id="onebotQrBtn">获取登录二维码</button>
+          <button class="ghost" id="onebotRefreshBtn">刷新二维码</button>
+        </div>
+        <div class="muted" id="onebotQuickList" style="margin-top:8px"></div>
+        <div class="notice hidden" id="onebotLoginNotice"></div>
+      </div>
+
+      <div class="card">
+        <strong style="font-size:14px">权限完整性自检</strong>
+        <div class="muted">自动测试本群需要的能力（读群信息、成员资料、成员列表、禁言、入群申请、OneBot 连接）是否可用，并告诉你缺什么权限。</div>
+        <button id="permCheckBtn">测试本群权限</button>
+        <pre id="permCheckResult" class="muted" style="white-space:pre-wrap;margin:8px 0 0"></pre>
+        <div class="notice hidden" id="permCheckNotice"></div>
+      </div>
+
+      <div class="card">
         <strong style="font-size:14px">沉默低等级成员清理</strong>
         <div class="muted">清理长时间未发言、且 QQ 群等级 ≤ 阈值的成员；等级优先用 NapCat 同步到的真实等级。分群网页修改需要提交申请。</div>
         <label class="row"><input type="checkbox" id="clEnabled" style="flex:0 0 auto"> <span>启用清理</span></label>
@@ -424,11 +460,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (label.length > 0 && label !== id) return label
     return id.length >= 6 ? '成员' + id.slice(-6) : '成员'
   }
-  // 群功能开关：不含获取信息（始终开启，不可关闭）
+  // 群功能开关：不含获取信息、群管理（两者始终开启，不可关闭，也不在这里显示）
   var FEATURE_LABELS = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接', abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
+    moderation: '违禁词', linkFilter: '自动撤回链接', abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
   }
   function headers() { return { 'authorization': 'Bearer ' + token, 'content-type': 'application/json' } }
   function notice(el, text, kind) { el.className = 'notice' + (kind ? ' ' + kind : ''); el.textContent = text; el.classList.remove('hidden') }
@@ -519,6 +555,10 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     })
 
     var qaList = $('qaList'); qaList.innerHTML = ''
+    // 问答库触发方式回显
+    if ($('qaTriggerMode') && state.qaTriggerMode) {
+      if (document.activeElement !== $('qaTriggerMode')) $('qaTriggerMode').value = state.qaTriggerMode
+    }
     ;(Array.isArray(state.qa) ? state.qa : []).slice(0, 50).forEach(function (item) {
       var div = document.createElement('div'); div.className = 'item'
       var main = document.createElement('div'); main.className = 'item-main'
@@ -698,7 +738,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     var featureNames = {
       chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
       joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-      commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
+      commands: '群管理', moderation: '违禁词', linkFilter: '自动撤回链接',
       abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到', info: '获取信息',
     }
     ;(state.groupChangeRequests || []).forEach(function (req) {
@@ -1105,7 +1145,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       title.textContent = item.groupName || item.groupOpenid
       var names = (item.enabled || []).map(function (key) { return FEATURE_LABELS[key] || key })
       var desc = document.createElement('div'); desc.className = 'muted'
-      desc.textContent = names.length > 0 ? '已开启：' + names.join('、') : '全部功能关闭（获取信息可用）'
+      desc.textContent = names.length > 0 ? '已开启：' + names.join('、') : '全部功能关闭（获取信息 / 群管理可用）'
       main.appendChild(title); main.appendChild(desc)
       if (item.pageUrl) {
         var link = document.createElement('div'); link.className = 'mono'; link.textContent = item.pageUrl
@@ -1371,8 +1411,91 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
       .catch(function (e) { notice($('clNotice'), e.message, 'err') })
   }
-  $('joinDetectSave').onclick = function () {
-    post('/api/joinDetect', { source: $('joinDetectSource').value })
+  $('onebotQrBtn').onclick = function () { loadOnebotQr(false) }
+  $('onebotRefreshBtn').onclick = function () { loadOnebotQr(true) }
+
+  // ── OneBot 扫码登录 ──────────────────────────────────────────────────
+  function renderOnebotLoginStatus(info) {
+    var box = $('onebotLoginStatus')
+    if (!box) return
+    var status = (info && info.status) || {}
+    if (status.ok !== true) {
+      box.textContent = '状态：无法连接 LLBot（' + (status.error || '未知') + '）'
+      return
+    }
+    var state = info.state || {}
+    var detail = info.info || {}
+    var parts = []
+    parts.push(state.online === true ? '已登录' : ('未登录（' + (state.phase || 'unknown') + '）'))
+    if (detail.nick || detail.uin) parts.push((detail.nick || '') + ' ' + (detail.uin || ''))
+    if (status.port) parts.push('网关 ' + status.host + ':' + status.port + '/' + status.instance)
+    box.textContent = '状态：' + parts.join(' · ')
+    // 快捷登录账号
+    var listBox = $('onebotQuickList')
+    if (listBox) {
+      var accounts = (info.accounts && info.accounts.accounts) || []
+      if (accounts.length === 0) {
+        listBox.textContent = ''
+      } else {
+        listBox.innerHTML = '可快捷登录：' + accounts.map(function (a) {
+          return '<button class="sm ghost" data-quick-uin="' + a.uin + '">' + (a.nickName || a.uin) + '</button>'
+        }).join(' ')
+      }
+    }
+  }
+
+  function loadOnebotLogin() {
+    post('/api/onebotLoginStatus', {}).then(renderOnebotLoginStatus).catch(function (e) {
+      var box = $('onebotLoginStatus'); if (box) box.textContent = '状态：读取失败（' + e.message + '）'
+    })
+  }
+
+  function loadOnebotQr(refresh) {
+    $('onebotQrBtn').disabled = true
+    $('onebotRefreshBtn').disabled = true
+    post('/api/onebotQrcode', { refresh: refresh === true })
+      .then(function (result) {
+        var qr = result && result.qrcode
+        if (!qr || !qr.dataUrl) throw new Error('没有拿到二维码')
+        $('onebotQrBox').style.display = 'block'
+        $('onebotQrImg').src = qr.dataUrl
+        $('onebotQrHint').textContent = '请用手机 QQ 扫码，' + (qr.expireSeconds || 120) + ' 秒内有效'
+        notice($('onebotLoginNotice'), '二维码已生成', 'ok')
+        loadOnebotLogin()
+      })
+      .catch(function (e) { notice($('onebotLoginNotice'), e.message, 'err') })
+      .finally(function () { $('onebotQrBtn').disabled = false; $('onebotRefreshBtn').disabled = false })
+  }
+
+  if ($('onebotQuickList')) {
+    $('onebotQuickList').onclick = function (event) {
+      var btn = event.target.closest('[data-quick-uin]')
+      if (!btn) return
+      post('/api/onebotQuickLogin', { uin: btn.getAttribute('data-quick-uin') })
+        .then(function () { notice($('onebotLoginNotice'), '已发起快捷登录，稍等几秒刷新状态', 'ok'); setTimeout(loadOnebotLogin, 3000) })
+        .catch(function (e) { notice($('onebotLoginNotice'), e.message, 'err') })
+    }
+  }
+
+  loadOnebotLogin()
+
+  $('permCheckBtn').onclick = function () {
+    var target = (state.targets || []).filter(function (t) { return t.scope === 'group' })[0]
+    if (!target) { notice($('permCheckNotice'), '先添加一个群聊目标', 'err'); return }
+    var groupOpenid = ($('featureGroup') && $('featureGroup').value) || target.openid
+    $('permCheckBtn').disabled = true
+    $('permCheckResult').textContent = '检测中…'
+    post('/api/permissionCheck', { groupOpenid: groupOpenid })
+      .then(function (result) {
+        var info = (result && (result.result || result)) || {}
+        $('permCheckResult').textContent = info.text || '（没有返回内容）'
+        notice($('permCheckNotice'), info.ok ? '权限正常' : '发现问题，见下方清单', info.ok ? 'ok' : 'err')
+      })
+      .catch(function (e) { notice($('permCheckNotice'), e.message, 'err'); $('permCheckResult').textContent = '' })
+      .finally(function () { $('permCheckBtn').disabled = false })
+  }
+
+  $('joinDetectSave').onclick = function () {    post('/api/joinDetect', { source: $('joinDetectSource').value })
       .then(function (result) {
         notice($('joinDetectNotice'), '已保存：' + (result && result.source === 'onebot' ? 'OneBot 事件' : '官方机器人事件'), 'ok')
         loadState(true)
@@ -1410,6 +1533,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       .catch(function (e) { notice($('qaNotice'), e.message, 'err') })
   }
   $('qaRefresh').onclick = function () { loadState(true) }
+  $('qaTriggerSave').onclick = function () {
+    post('/api/qa', { action: 'trigger-mode', mode: $('qaTriggerMode').value })
+      .then(function (result) {
+        notice($('qaTriggerNotice'), '已保存：' + ({ keyword: '只认关键词', at: '只认 @机器人', both: '两者都认' }[$('qaTriggerMode').value] || ''), 'ok')
+        loadState(true)
+      })
+      .catch(function (e) { notice($('qaTriggerNotice'), e.message, 'err') })
+  }
   $('joinsRefresh').onclick = function () {
     post('/api/group-admin', { action: 'list', groupOpenid: (state.targets.filter(function (t) { return t.scope === 'group' })[0] || {}).openid || '' })
       .then(function () { notice($('modNotice'), '已刷新', 'ok') }).catch(function (e) { notice($('modNotice'), e.message, 'err') })
