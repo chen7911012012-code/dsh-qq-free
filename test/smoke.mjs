@@ -878,6 +878,65 @@ if (ws) {
   await sleep(120)
   check('「飞@成员」也能踢人', sent.slice(kickAliasBefore).some((item) => item.target.includes('/batch_remove_members') && item.body?.member_openids?.includes('TARGET123456')))
 
+  // 群管理常开：群主/管理员引用一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息，不复述
+  const beforeQuoteRecall = sent.length
+  ws.emit({
+    op: 0, s: 14, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-RECALL',
+      content: '<qqbot-at-user id="BOT"/> 撤回',
+      group_openid: GROUP,
+      mentions: [{ bot: true, is_you: true }],
+      message_reference: { message_id: 'QUOTED-MSG-1' },
+      author: { member_openid: 'ADMIN4', member_role: 'admin', member_nickname: '引用管理' },
+    },
+  })
+  await sleep(200)
+  const quoteRecallCalls = sent.slice(beforeQuoteRecall)
+  const quoteRecallDelete = quoteRecallCalls.find((item) => item.method === 'DELETE' && item.target.includes('/messages/QUOTED-MSG-1'))
+  const quoteRecallReply = quoteRecallCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-RECALL')
+  check('引用消息 + @机器人 撤回：撤回被引用的那条', Boolean(quoteRecallDelete)
+    && String(quoteRecallReply?.body?.content ?? '').includes('已撤回被引用的那条消息'), JSON.stringify(quoteRecallReply?.body))
+  check('引用撤回不复述被撤回的内容', !quoteRecallCalls.some((item) => String(item.body?.content ?? '').includes('对方已撤回')))
+
+  // 群主引用但没 @机器人：不算指令
+  const beforeQuoteNoMention = sent.length
+  ws.emit({
+    op: 0, s: 15, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-NOMENTION', content: '撤回', group_openid: GROUP, mentions: [],
+      message_reference: { message_id: 'QUOTED-MSG-2' },
+      author: { member_openid: 'ADMIN4', member_role: 'admin' },
+    },
+  })
+  await sleep(150)
+  check('引用后没 @机器人 不触发撤回', !sent.slice(beforeQuoteNoMention).some((item) => item.method === 'DELETE'))
+
+  // 普通成员引用 + @机器人 撤回：没有权限
+  const beforeQuoteDenied = sent.length
+  ws.emit({
+    op: 0, s: 16, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-DENIED', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_reference: { message_id: 'QUOTED-MSG-3' },
+      author: { member_openid: 'NORMALUSER3', member_role: 'member' },
+    },
+  })
+  await sleep(150)
+  const quoteDeniedReply = sent.slice(beforeQuoteDenied).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-DENIED')
+  check('普通成员不能引用撤回', !sent.slice(beforeQuoteDenied).some((item) => item.method === 'DELETE')
+    && String(quoteDeniedReply?.body?.content ?? '').includes('只有群主、管理员或代管'), JSON.stringify(quoteDeniedReply?.body))
+
+  // 没引用就发「撤回」：提示先引用
+  const beforeQuoteMissing = sent.length
+  ws.emit({
+    op: 0, s: 17, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-QUOTE-MISSING', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN4', member_role: 'admin' } },
+  })
+  await sleep(150)
+  const quoteMissingReply = sent.slice(beforeQuoteMissing).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-MISSING')
+  check('没引用时提示先引用要撤回的消息', String(quoteMissingReply?.body?.content ?? '').includes('请先引用'), JSON.stringify(quoteMissingReply?.body))
+
   ws.emit({
     op: 0, s: 12, t: 'GROUP_JOIN_REQUEST',
     d: { group_openid: GROUP, member_openid: 'MEMBERREQ2', join_request_id: 'JOINREQ654321', username: '另一位' },
@@ -1195,9 +1254,6 @@ if (ws) {
   const openAnn = await call('/qq-free/announcements', 'POST', { action: 'run', id: annId })
   await sleep(120)
   check('未开启任何功能时定时公告也照发（群管理常开）', sent.slice(beforeAnnOpen).length > 0 && openAnn.status === 200, JSON.stringify(openAnn.body?.results))
-  await call('/qq-free/announcements', 'POST', {
-    action: 'save', id: annId, name: '测试公告', groupOpenids: [GROUP], date: '', time: '09:00', text: '重要通知', enabled: true,
-  })
   const beforeAnn = sent.length
   result = await call('/qq-free/announcements', 'POST', { action: 'run', id: annId })
   const annMessage = sent.slice(beforeAnn).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
