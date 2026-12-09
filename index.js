@@ -1650,13 +1650,35 @@ export async function apply(ctx, config) {
     return body
   }
 
-  /** 上传一张网络图片，只拿 file_info，不单独发消息。 */
-  async function uploadImageFile(target, url) {
+  /**
+   * 上传一张图片，只拿 file_info，不单独发消息。
+   * 支持 http(s) 直链（平台代下载）或本地文件路径 / Buffer（base64 直传，≤5MB）。
+   */
+  async function uploadImageFile(target, source) {
     const cfg = liveConfig
-    const value = String(url ?? '').trim()
-    if (!/^https?:\/\//i.test(value)) throw new Error('头像地址不是 http(s) 链接')
     if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
     if (!target.openid) throw new Error('缺少目标 openid')
+    let payload
+    if (Buffer.isBuffer(source)) {
+      if (source.length === 0) throw new Error('图片内容为空')
+      if (source.length > 5 * 1024 * 1024) throw new Error('图片超过 5MB，没法直传')
+      payload = { file_type: 1, file_name: 'image.png', file_data: source.toString('base64') }
+    } else if (source !== null && typeof source === 'object' && typeof source.path === 'string') {
+      const absPath = resolve(source.path)
+      let info
+      try {
+        info = statSync(absPath)
+      } catch {
+        throw new Error(`本地图片不存在：${absPath}`)
+      }
+      if (!info.isFile()) throw new Error('本地路径不是文件')
+      if (info.size > 5 * 1024 * 1024) throw new Error('本地图片超过 5MB，没法直传')
+      payload = { file_type: 1, file_name: basename(absPath), file_data: readFileSync(absPath).toString('base64') }
+    } else {
+      const value = String(source ?? '').trim()
+      if (!/^https?:\/\//i.test(value)) throw new Error('图片地址不是 http(s) 链接')
+      payload = { file_type: 1, url: value }
+    }
     const token = await getAccessToken(cfg)
     const base = String(cfg.apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
     const targetPath = target.scope === 'c2c'
@@ -1665,7 +1687,7 @@ export async function apply(ctx, config) {
     const response = await fetch(`${base}${targetPath}/files`, {
       method: 'POST',
       headers: { authorization: `QQBot ${token}`, 'content-type': 'application/json', 'user-agent': 'dsh-qq-free/1.7' },
-      body: JSON.stringify({ file_type: 1, url: value, srv_send_msg: false }),
+      body: JSON.stringify({ ...payload, srv_send_msg: false }),
       signal: AbortSignal.timeout(60_000),
     })
     const raw = await response.text()
@@ -1677,7 +1699,7 @@ export async function apply(ctx, config) {
     }
     if (!response.ok || body === null || typeof body.file_info !== 'string') {
       const message = (body && body.message) || raw.slice(0, 200) || response.statusText
-      throw new Error(`头像上传失败：HTTP ${response.status} ${message}`)
+      throw new Error(`图片上传失败：HTTP ${response.status} ${message}`)
     }
     return body.file_info
   }
@@ -3584,6 +3606,11 @@ export async function apply(ctx, config) {
     return imageDisplaySize(width, height)
   }
 
+  /** 已经发过的签到图地址（qqbot-media:// 素材引用 或 公网直链）。 */
+  function isUsableImageUrl(value) {
+    return /^(https?:|qqbot-media:)\/\//i.test(String(value ?? '').trim())
+  }
+
   /**
    * 给一条签到记录配图：
    * - 记录里已经有图（当天重复签到）→ 直接用那一张，不再找新图；
@@ -3593,8 +3620,12 @@ export async function apply(ctx, config) {
    */
   async function checkinImageForRecord(record) {
     const existing = String(record.imageUrl ?? '').trim()
-    if (/^https?:\/\//i.test(existing)) {
-      return { avatar: existing, avatarSize: checkinAvatarSize(record.imageSize) }
+    if (isUsableImageUrl(existing)) {
+      return {
+        avatar: existing,
+        avatarSize: checkinAvatarSize(record.imageSize),
+        avatarFile: checkinImageFileFor(existing),
+      }
     }
     let picked = null
     try {
@@ -3603,12 +3634,37 @@ export async function apply(ctx, config) {
       logger.warn(`qq-free: 签到配图获取失败 ${error instanceof Error ? error.message : String(error)}`)
     }
     if (picked === null) return { avatar: '', avatarSize: { width: 320, height: 420 } }
-    record.imageUrl = storeCheckinImage(picked)
+    // 优先传成平台素材（qqbot-media://），平台不用再去公网转存，图一定显示得出来
+    record.imageUrl = await publishCheckinImage(picked)
+    record.imageFile = checkinImageFileFor(record.imageUrl)
     record.imageSize = { width: picked.width, height: picked.height }
     rememberCheckinImage(picked.url)
     if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
     logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}`)
-    return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked) }
+    return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked), avatarFile: record.imageFile }
+  }
+
+  /** 已发布图片对应的本地文件（平台素材引用或本机链接都能反查到，用来走富媒体兜底）。 */
+  function checkinImageFileFor(url) {
+    const value = String(url ?? '').trim()
+    if (value.length === 0) return ''
+    const sha1 = Object.keys(state.checkinMedia ?? {}).find((key) => state.checkinMedia[key]?.url === value)
+    const file = sha1 !== undefined ? String(state.checkinMediaFallback?.[sha1] ?? '') : ''
+    if (file.length > 0) {
+      try {
+        if (statSync(file).isFile()) return file
+      } catch {
+        return ''
+      }
+    }
+    const match = /\/checkin\/([a-f0-9]{8,40}\.(?:jpg|jpeg|png|webp|gif))$/i.exec(value)
+    if (match === null) return ''
+    const local = join(DATA_DIR, 'checkin', match[1])
+    try {
+      return statSync(local).isFile() ? local : ''
+    } catch {
+      return ''
+    }
   }
 
   /** `/checkin/<文件名>` 的本地文件解析：只认 checkin 目录里的图片，挡掉 `..` 之类的路径。 */
@@ -3624,13 +3680,77 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 把挑好的签到配图存到本地 `checkin/` 目录，再给一个**自己域名**的直链。
-   * 远程图床经常防盗链，QQ 平台拉不到图就渲染成空白，本机服务最稳。
-   * @returns {string} 可用的直链（本机公网地址优先，退化回原图）
+   * 把挑好的签到配图存到本地 `checkin/` 目录（内容哈希命名），再**上传到平台素材库**。
+   *
+   * 为什么必须上传：自定义 Markdown 里的公网图片要平台自己下载转存，实测除了官方文档
+   * 示例的 COS 地址，其它图床一律 `40034141 图片转存失败`，消息里只剩文字。
+   * 换成 `qqbot-media://` 引用就没有转存这一步，稳定能显示。
+   *
+   * @param {{data: Buffer, url: string, contentType: string}} picked
+   * @returns {Promise<string>} 可直接写进 Markdown 的图片地址；上传失败时退回自己的公网地址
+   */
+  async function publishCheckinImage(picked) {
+    const stored = storeCheckinImage(picked)
+    const localUrl = stored.url
+    if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return localUrl
+    const sha1 = createHash('sha1').update(picked.data).digest('hex')
+    const cached = state.checkinMedia?.[sha1]
+    if (cached && typeof cached.url === 'string' && cached.url.length > 0) {
+      state.checkinMedia[sha1] = { ...cached, at: new Date().toISOString() }
+      state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object' ? state.checkinMediaFallback : {}
+      state.checkinMediaFallback[sha1] = stored.file
+      return cached.url
+    }
+    try {
+      const cfg = liveConfig
+      const token = await getAccessToken(cfg)
+      const ext = picked.contentType.includes('png') ? 'png'
+        : picked.contentType.includes('webp') ? 'webp'
+          : picked.contentType.includes('gif') ? 'gif' : 'jpg'
+      const uploaded = await uploadMarkdownImage({
+        apiBase: String(cfg.apiBase || 'https://api.sgroup.qq.com'),
+        token,
+        data: picked.data,
+        fileName: `checkin-${Date.now().toString(36)}.${ext}`,
+        contentType: picked.contentType,
+      })
+      state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
+      state.checkinMedia[sha1] = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
+      // 素材库只留最近 60 条记录，避免 state 无限长大
+      const entries = Object.entries(state.checkinMedia).sort((left, right) => String(right[1]?.at ?? '').localeCompare(String(left[1]?.at ?? '')))
+      for (const [key] of entries.slice(60)) delete state.checkinMedia[key]
+      logger.info(`qq-free: 签到配图已上传平台素材 ${uploaded.imageId}`)
+      void pruneCheckinMedia(token, String(cfg.apiBase || 'https://api.sgroup.qq.com'))
+      return uploaded.url
+    } catch (error) {
+      logger.warn(`qq-free: 签到配图上传平台失败，改用本机地址 ${error instanceof Error ? error.message : String(error)}`)
+      return localUrl
+    }
+  }
+
+  /** 素材库单机器人上限 100 张：只保留最新的 60 张签到图，超出的删掉释放配额。 */
+  async function pruneCheckinMedia(token, apiBase) {
+    try {
+      const images = await listMarkdownImages({ apiBase, token })
+      const ours = images
+        .filter((item) => item.imageId.length > 0 && /^checkin-/i.test(item.fileName))
+        .sort((left, right) => right.createdAt - left.createdAt)
+      for (const item of ours.slice(60)) {
+        await deleteMarkdownImage({ apiBase, token, imageId: item.imageId })
+      }
+    } catch (error) {
+      logger.warn(`qq-free: 清理签到素材失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  /**
+   * 把图片落到本地 `checkin/` 目录（内容哈希命名），并给出自己的公网直链。
+   * 这只是**兜底**：平台素材上传失败时才用它（公网图在 QQ 那边经常转存失败）。
+   * @returns {{url: string, file: string}} 本机可访问的直链 + 本地文件路径
    */
   function storeCheckinImage(picked) {
+    const failed = { url: picked?.url ?? '', file: '' }
     try {
-      if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return picked?.url ?? ''
+      if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return failed
       const ext = picked.contentType.includes('png') ? 'png'
         : picked.contentType.includes('webp') ? 'webp'
           : picked.contentType.includes('gif') ? 'gif' : 'jpg'
@@ -3659,12 +3779,13 @@ export async function apply(ctx, config) {
         || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
         || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
       if (/^https:\/\//i.test(base) || (/^http:\/\//i.test(base) && !isPrivate)) {
-        return `${base}/checkin/${digest}.${ext}`
+        return { url: `${base}/checkin/${digest}.${ext}`, file }
       }
+      return { url: picked?.url ?? '', file }
     } catch (error) {
       logger.warn(`qq-free: 签到配图落盘失败 ${error instanceof Error ? error.message : String(error)}`)
     }
-    return picked?.url ?? ''
+    return failed
   }
 
   async function fetchFortuneImage(groupOpenid, memberOpenid, date) {
