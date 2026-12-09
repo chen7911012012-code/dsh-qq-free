@@ -501,13 +501,17 @@ export function createChatChannel(deps) {
       } catch { /* ignore */ }
     }
     if (scope === 'group') {
-      // 群功能全部关闭时：有人 @ 机器人就提示加主人；「获取信息」「群信息」是常开功能，照常处理
+      // 群功能全部关闭时：有人 @ 机器人就提示加主人；「获取信息」「群信息」和整套「群管理」
+      //（禁言 / 解禁 / 踢人 / 代管 / 引用撤回）是常开能力，照常处理。
       // 但签到 / 今日运势这类没开启的功能，整群关闭时**完全静默**（不提示、不回复）
       if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
         const plain = stripMentions(data.content).trim()
         if (/^[/／]?(签到|打卡|今日运势|今日运程|抽运势)/.test(plain)) return
-        const allowInfo = /^[/／]?(获取信息|群信息|获取群信息)$/.test(plain)
-          && (type !== 'GROUP_MESSAGE_CREATE' || mentionsBot(data))
+        const needMention = type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)
+        const allowInfo = (/^[/／]?(获取信息|群信息|获取群信息)$/.test(plain)
+          || /^[/／]?(撤回|撤回消息|撤回这条|删除这条|删掉这条)$/.test(plain)) && !needMention
+          // 群管理指令本来就不要求 @机器人（禁 @某人 30 这种）
+          || /^[/／]?(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出|添加代管|取消代管|代管列表)/.test(plain)
         if (!allowInfo) {
           const blockedMsgId = String(data.id ?? '')
           if (type === 'GROUP_MESSAGE_CREATE' && mentionsBot(data) && blockedMsgId.length > 0) {
