@@ -102,6 +102,8 @@ export function createChatChannel(deps) {
   const onInfoCommand = deps.onInfoCommand
   const onFortune = deps.onFortune
   const onCheckIn = deps.onCheckIn
+  // 赞助回应：群聊 @机器人「赞助」/ 私聊「赞助」，永远生效、没有开关
+  const onSponsor = deps.onSponsor
   const onVerifyCode = deps.onVerifyCode
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
@@ -549,6 +551,32 @@ export function createChatChannel(deps) {
         } catch {
           // ignore
         }
+      }
+    }
+
+    // 赞助：群聊 @机器人 说「赞助」、私聊直接说「赞助」都回谢 + 收款图。
+    // 这条**永远生效**：不受群功能开关、全部屏蔽、私聊闲聊开关影响，也不占每日配额。
+    if (typeof onSponsor === 'function') {
+      let sponsorReply = null
+      try {
+        sponsorReply = await onSponsor({ scope, openid, type, data })
+      } catch (error) {
+        logger.warn(`qq-free channel: 赞助回应失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (sponsorReply !== null && typeof sponsorReply === 'object' && String(sponsorReply.text ?? '').length > 0) {
+        status.messages += 1
+        status.lastEventAt = new Date().toISOString()
+        const sponsorImage = String(sponsorReply.avatar ?? '')
+        await sendReply(scope, openid, id, String(sponsorReply.text), sponsorImage.length > 0
+          ? {
+            avatar: sponsorImage,
+            avatarAlt: '赞助码',
+            avatarWidth: Number(sponsorReply.avatarSize?.width) || 300,
+            avatarHeight: Number(sponsorReply.avatarSize?.height) || 300,
+            ...(String(sponsorReply.avatarFile ?? '').length > 0 ? { avatarFile: String(sponsorReply.avatarFile) } : {}),
+          }
+          : {})
+        return
       }
     }
 
