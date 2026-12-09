@@ -4230,8 +4230,8 @@ export async function apply(ctx, config) {
       }
     }
     if (!recalled && ref.quoteIndex.length > 0) {
-      const ok = await recallGroupMessage(groupOpenid, ref.quoteIndex, '撤回被引用的消息（索引）')
-      steps.push(`官方索引 ${ref.quoteIndex.slice(0, 16)}… → ${ok ? '成功' : '失败'}`)
+      const ok = await recallGroupMessage(groupOpenid, ref.quoteIndex, '撤回被引用的消息（官方索引）')
+      steps.push(`官方 ref_msg_idx ${ref.quoteIndex.slice(0, 16)}… → ${ok ? '成功' : '失败'}`)
       if (ok) { recalled = true; via = 'official-index' }
     }
     appendLog({
@@ -4241,7 +4241,7 @@ export async function apply(ctx, config) {
       name: '群管理',
       text: recalled
         ? `引用撤回：已撤回一条消息（${via}）${operatorNote(data)}`
-        : `引用撤回失败：${steps.join('；') || '没有可用的引用信息'}`,
+        : `引用撤回失败：${steps.join('；') || '没有可用的引用信息'}（本指令 msg_idx=${ref.selfIndex || '无'}，不参与删除）`,
       ok: recalled,
       error: recalled ? '' : (steps.join('；') || '引用信息为空'),
       kind: 'group-admin',
