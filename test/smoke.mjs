@@ -171,7 +171,10 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ results }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (target.startsWith('https://img.example.com/checkin/')) {
-    return new Response(fakePng(800, 1200), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
+    // 每张图字节都不同（宽高不同），这样内容哈希不同、平台素材引用也不同
+    const size = /checkin\/(\d+)-(\d+)\.png$/.exec(target)
+    const width = 800 + Number(size?.[2] ?? 0)
+    return new Response(fakePng(width, 1200 + Number(size?.[2] ?? 0)), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
   }
   if (target.includes('getAppAccessToken')) {
     return new Response(JSON.stringify({ access_token: 'TOKEN', expires_in: 7200 }), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -1369,7 +1372,7 @@ if (ws) {
     && Number(checkinSize[1]) <= 320 && Number(checkinSize[2]) <= 420 && Number(checkinSize[2]) > Number(checkinSize[1]), String(checkinSize?.[0]))
   const checkinUpload = sent.find((item) => item.target.endsWith('/v2/media-images/complete'))
   check('签到配图先传成平台素材（不用公网图转存）', Boolean(checkinUpload)
-    && ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(String(checkinUpload.body?.md5 ?? '').length === 32 ? 'png' : 'png'), JSON.stringify(checkinUpload?.body))
+    && /^[a-f0-9]{32}$/.test(String(checkinUpload.body?.md5 ?? '')), JSON.stringify(checkinUpload?.body))
   const prepareCall = sent.find((item) => item.target.endsWith('/v2/media-images/prepare'))
   check('素材申请带文件名/大小/类型/md5/sha1', Boolean(prepareCall)
     && /^checkin-/.test(String(prepareCall.body?.file_name ?? ''))
