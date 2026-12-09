@@ -3,6 +3,7 @@
  * 运行：node test/smoke.mjs
  */
 
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -148,6 +149,7 @@ const ctx = {
 const sent = []
 /** 签到配图的假图源：每次请求返回一批不同的直链，图片是能被 readImageSize 解析的假 PNG 头 */
 let imageSeq = 0
+let uploadSeq = 0
 function fakePng(width, height) {
   const buffer = Buffer.alloc(33)
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buffer, 0)
@@ -173,6 +175,29 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (target.includes('getAppAccessToken')) {
     return new Response(JSON.stringify({ access_token: 'TOKEN', expires_in: 7200 }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  // 平台素材库（Markdown 图片必须先传上去，拿 qqbot-media:// 引用）
+  if (target.endsWith('/v2/media-images/prepare')) {
+    sent.push({ target, method: 'POST', body: JSON.parse(init.body), authorization: init.headers.authorization })
+    return new Response(JSON.stringify({ upload_id: 'UPLOAD1', presigned_url: 'https://cos.example.com/put/UPLOAD1', expires_in: 3600 }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  if (target.startsWith('https://cos.example.com/put/')) {
+    sent.push({ target, method: 'PUT', body: undefined, authorization: '' })
+    const md5 = createHash('md5').update(init.body).digest('hex')
+    return new Response('', { status: 200, headers: { etag: `"${md5}"` } })
+  }
+  if (target.endsWith('/v2/media-images/complete')) {
+    sent.push({ target, method: 'POST', body: JSON.parse(init.body), authorization: init.headers.authorization })
+    uploadSeq += 1
+    return new Response(JSON.stringify({
+      image_id: `1906597479_media${uploadSeq}`,
+      url: `qqbot-media://image/v1/TOKEN${uploadSeq}`,
+      ttl: 7776000,
+      preview_url: 'https://cos.example.com/preview',
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  if (target.endsWith('/v2/media-images')) {
+    return new Response(JSON.stringify({ total: '0', images: [], next_cursor: '' }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (target.endsWith('/gateway')) {
     return new Response(JSON.stringify({ url: 'ws://mock-gateway' }), { status: 200, headers: { 'content-type': 'application/json' } })
