@@ -4714,8 +4714,9 @@ export async function apply(ctx, config) {
     })
   }
 
-  // 群功能开关：新进群默认全部关闭；「获取信息」是常开功能，不在这个列表里。
-  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'checkin', 'commands', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
+  // 群功能开关：新进群默认全部关闭；「获取信息 / 群管理」是常开能力，不在这个列表里（后台也不显示）。
+  // 群管理 = 群信息、禁言、解禁、踢人、代管、引用撤回消息等，机器人进任何群都默认可用。
+  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'checkin', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
 
   function getGroupBlock(groupOpenid) {
     return state.groupBlocks.find((item) => item.groupOpenid === groupOpenid) ?? null
@@ -4745,7 +4746,9 @@ export async function apply(ctx, config) {
     fortune: 'fortuneGroups',
     moderation: 'moderationGroups',
   }
-  const ALWAYS_ON_FEATURES = new Set(['info'])
+  // 常开能力：不在「群功能开关」里显示，也不受任何群开关/全部屏蔽影响。
+  // info = 获取信息；commands = 群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回）。
+  const ALWAYS_ON_FEATURES = new Set(['info', 'commands'])
   /**
    * 功能是否对某个群生效——**唯一判定入口**。
    *
