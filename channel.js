@@ -809,8 +809,9 @@ export function createChatChannel(deps) {
     // msg_seq 必须逐条递增（同一条 msg_id 最多 5 条被动回复），失败重试也占序号
     let seqNo = 0
     const nextSeq = () => { seqNo += 1; return seqNo }
-    // 头像只挂在第一条上：文字和头像必须在同一条消息里（平台不接受就用引用）
-    const avatar = scope === 'group' ? String(options.avatar ?? '').trim() : ''
+    // 头像/配图只挂在第一条上：文字和图片必须在同一条消息里（平台不接受就用引用）
+    // 单聊也支持自定义 Markdown，所以 c2c 一样走图文合并
+    const avatar = String(options.avatar ?? '').trim()
     const avatarImage = {
       alt: String(options.avatarAlt ?? '头像'),
       width: Number(options.avatarWidth) || 100,
