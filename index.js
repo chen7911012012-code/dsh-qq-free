@@ -4182,7 +4182,7 @@ export async function apply(ctx, config) {
       error: recalled ? '' : '没找到被引用的消息，或撤回接口拒绝（超过 2 分钟 / 机器人不是管理员）',
       kind: 'group-admin',
     })
-    if (recalled) return `已撤回被引用的那条消息${operatorNote(data, memberOpenid)}。`
+    if (recalled) return `已撤回被引用的那条消息${operatorNote(data)}。`
     if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
     return '撤回失败：找不到被引用的那条消息，或官方接口拒绝了（机器人要是管理员、消息要在 2 分钟内）。'
   }
