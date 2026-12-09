@@ -4138,12 +4138,22 @@ export async function apply(ctx, config) {
       .replace(/\s+/g, '')
       .trim()
     const isRecallText = (text) => /撤回|撤回消息|删除这条|删掉这条|删这条/.test(String(text ?? '').replace(/\s+/g, ''))
-    const eventAt = Date.parse(String(at ?? ''))
-    // 1) 内存缓存（NapCat 事件刚刚收过）：同群 + 有 reply 段 + 最近 10 分钟
+    const parsedAt = Date.parse(String(at ?? ''))
+    const eventMs = Number.isFinite(parsedAt) && parsedAt > 0 ? parsedAt : Date.now()
+    // 防误删：只认「跟这条指令时间对得上」的引用消息。
+    // 官方事件先到、NapCat 事件还没到时，历史里只能看到更早的「撤回」指令，
+    // 那种情况绝不能拿去删（会删掉别人上一条被引用的消息）。
+    const WINDOW_MS = 120_000
+    const fresh = (seconds) => {
+      const ms = Number(seconds) * 1000
+      if (!Number.isFinite(ms) || ms <= 0) return false
+      return Math.abs(ms - eventMs) <= WINDOW_MS
+    }
+    // 1) 内存缓存（NapCat 事件刚刚收过）：同群 + 有 reply 段 + 时间对得上
     const cached = napcatEventCache.messages
       .filter((item) => String(item.groupId) === groupId)
       .filter((item) => String(item.replyId ?? '').length > 0)
-      .filter((item) => Date.now() - Number(item.at ?? 0) <= 10 * 60_000)
+      .filter((item) => Math.abs(Number(item.at ?? 0) - eventMs) <= WINDOW_MS)
       .sort((a, b) => Number(b.at) - Number(a.at))
     if (cached.length > 0) {
       const hit = cached.find((item) => isRecallText(item.text))
@@ -4160,7 +4170,6 @@ export async function apply(ctx, config) {
     const rows = (Array.isArray(history) ? history : []).filter((message) => Array.isArray(message?.message))
     const withReply = rows.filter((message) => message.message.some((segment) => String(segment?.type ?? '') === 'reply'))
     if (withReply.length === 0) return { id: '', reason: `OneBot 历史里没有带引用标记的消息（共 ${rows.length} 条）` }
-    // 优先「文本像撤回 + 时间最接近这条指令」的；其次同群最近一条带引用的
     const decorated = withReply.map((message) => ({
       message,
       text: oneBotMessageText(message.message, message.raw_message),
@@ -4168,22 +4177,30 @@ export async function apply(ctx, config) {
       replyId: String(message.message.find((segment) => String(segment?.type ?? '') === 'reply')?.data?.id ?? '').trim(),
     })).filter((item) => item.replyId.length > 0)
     if (decorated.length === 0) return { id: '', reason: 'OneBot 的 reply 段里没有 id' }
-    decorated.sort((a, b) => {
+    // 时间对不上的引用消息一律排除（防止 NapCat 晚到时删错上一条）
+    const inWindow = decorated.filter((item) => fresh(item.seconds))
+    if (inWindow.length === 0) {
+      const newest = decorated.slice().sort((a, b) => b.seconds - a.seconds)[0]
+      const agoSeconds = Math.round(Math.abs(newest.seconds * 1000 - eventMs) / 1000)
+      return {
+        id: '',
+        reason: `OneBot 里最近的引用消息跟这条指令差了 ${agoSeconds} 秒（超过 ${Math.round(WINDOW_MS / 1000)} 秒就不删，免得删错）`,
+      }
+    }
+    inWindow.sort((a, b) => {
       const score = (item) => {
         let value = 0
         if (isRecallText(item.text)) value += 4
         if (hint.length > 0 && item.text.replace(/\s+/g, '').includes(hint)) value += 2
-        if (Number.isFinite(eventAt) && eventAt > 0) {
-          const delta = Math.abs(item.seconds * 1000 - eventAt)
-          if (delta <= 30_000) value += 3
-          else if (delta <= 120_000) value += 1
-        }
+        const delta = Math.abs(item.seconds * 1000 - eventMs)
+        if (delta <= 30_000) value += 3
+        else if (delta <= 60_000) value += 1
         if (memberName.length > 0 && String(item.message?.sender?.card ?? '').trim() === memberName) value += 1
         return value
       }
       return score(b) - score(a)
     })
-    const best = decorated[0]
+    const best = inWindow[0]
     return { id: best.replyId, reason: `历史命中（群消息 ${best.message.message_id}，文本「${best.text.slice(0, 20)}」）` }
   }
 
