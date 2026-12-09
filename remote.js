@@ -89,7 +89,7 @@ function html(req, res, status, body, cacheable = true) {
 import { REMOTE_PAGE } from './remote-page.js'
 import { renderGroupPage } from './group-page.js'
 
-export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, groupPage, checkinImage, logger }) {
+export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, groupPage, checkinImage, assets, logger }) {
   let server = null
   let boundPort = null
   let lastError = ''
@@ -127,6 +127,33 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
         }
       }
       html(req, res, 200, REMOTE_PAGE)
+      return
+    }
+    if (url.pathname.startsWith('/assets/')) {
+      // 插件自带素材（赞助收款图等）：QQ 平台会来拉，不带 token，只放行白名单文件名
+      const name = decodeURIComponent(url.pathname.slice('/assets/'.length))
+      const file = typeof assets?.resolve === 'function' ? assets.resolve(name) : null
+      if (file === null) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('not found')
+        return
+      }
+      try {
+        const buffer = readFileSync(file)
+        const type = file.toLowerCase().endsWith('.png') ? 'image/png'
+          : file.toLowerCase().endsWith('.svg') ? 'image/svg+xml'
+            : file.toLowerCase().endsWith('.webp') ? 'image/webp'
+              : file.toLowerCase().endsWith('.gif') ? 'image/gif' : 'image/jpeg'
+        res.writeHead(200, {
+          'content-type': type,
+          'content-length': buffer.length,
+          'cache-control': 'public, max-age=86400',
+        })
+        res.end(buffer)
+      } catch {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('not found')
+      }
       return
     }
     if (url.pathname.startsWith('/checkin/')) {
