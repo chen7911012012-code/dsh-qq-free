@@ -4182,45 +4182,67 @@ export async function apply(ctx, config) {
 
   /**
    * 群主 / 管理员引用一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
-   * 只撤回、不复述内容（用户要求：不要复述）。官方事件拿不到引用 id 时用 OneBot 识别。
+   * 只撤回、不复述内容（用户要求：不要复述）。
+   *
+   * 撤回顺序（每一步都记原因，失败时把原因写进日志和回复）：
+   *   1. 官方 `message_reference.message_id`（只有这种才是可删的消息 id）
+   *   2. OneBot 只做识别：从这条「撤回」指令的 reply 段拿真实 message_id，用 delete_msg 删
+   *   3. 拿官方 `REFIDX_…` 索引再试一次官方接口（个别版本认）
    */
   async function handleQuoteRecall({ data, groupOpenid, memberOpenid, memberName, content }) {
+    const ref = extractQuoteRef(data)
     const quoteHint = looksLikeQuote(data)
-    const officialId = extractQuotedMessageId(data)
+    const steps = []
     let recalled = false
     let via = ''
-    if (officialId.length > 0) {
-      recalled = await recallGroupMessage(groupOpenid, officialId, '撤回被引用的消息')
-      if (recalled) via = 'official'
+    const officialIds = ref.messageIds.filter((id) => !/^REFIDX_/i.test(id))
+    for (const id of officialIds) {
+      const ok = await recallGroupMessage(groupOpenid, id, '撤回被引用的消息')
+      steps.push(`官方 ${id.slice(0, 24)} → ${ok ? '成功' : '失败'}`)
+      if (ok) { recalled = true; via = 'official'; break }
     }
     if (!recalled) {
-      const onebotId = await findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content })
-      if (onebotId.length > 0) {
-        // 官方接口没认这条 id：先让 OneBot 删
+      const onebot = await findQuotedIdViaOneBot({
+        groupOpenid, memberOpenid, memberName, content, at: data?.timestamp ?? data?.time,
+      })
+      steps.push(`OneBot 识别 → ${onebot.id ? `拿到 id ${onebot.id}` : onebot.reason}`)
+      if (onebot.id.length > 0) {
         try {
-          await napcatClient.deleteMessage(onebotId)
+          await napcatClient.deleteMessage(onebot.id)
           recalled = true
           via = 'onebot'
+          steps.push('OneBot delete_msg → 成功')
         } catch (error) {
-          logger.warn(`qq-free: OneBot 撤回被引用消息失败 ${error instanceof Error ? error.message : String(error)}`)
+          steps.push(`OneBot delete_msg → 失败：${error instanceof Error ? error.message : String(error)}`)
         }
-        if (!recalled) recalled = await recallGroupMessage(groupOpenid, onebotId, '撤回被引用的消息（OneBot 识别）')
-        if (recalled) via = 'official-after-onebot'
+        if (!recalled) {
+          const ok = await recallGroupMessage(groupOpenid, onebot.id, '撤回被引用的消息（OneBot 识别）')
+          steps.push(`官方用 OneBot 的 id → ${ok ? '成功' : '失败'}`)
+          if (ok) { recalled = true; via = 'official-after-onebot' }
+        }
       }
+    }
+    if (!recalled && ref.quoteIndex.length > 0) {
+      const ok = await recallGroupMessage(groupOpenid, ref.quoteIndex, '撤回被引用的消息（索引）')
+      steps.push(`官方索引 ${ref.quoteIndex.slice(0, 16)}… → ${ok ? '成功' : '失败'}`)
+      if (ok) { recalled = true; via = 'official-index' }
     }
     appendLog({
       at: new Date().toISOString(),
       scope: 'group',
       openid: groupOpenid,
       name: '群管理',
-      text: recalled ? `引用撤回：已撤回一条消息（${via}）` : `引用撤回：没有撤回成功（引用=${quoteHint ? '有' : '无'}，官方 id=${officialId || '无'}）`,
+      text: recalled
+        ? `引用撤回：已撤回一条消息（${via}）${operatorNote(data)}`
+        : `引用撤回失败：${steps.join('；') || '没有可用的引用信息'}`,
       ok: recalled,
-      error: recalled ? '' : '没找到被引用的消息，或撤回接口拒绝（超过 2 分钟 / 机器人不是管理员）',
+      error: recalled ? '' : (steps.join('；') || '引用信息为空'),
       kind: 'group-admin',
     })
     if (recalled) return `已撤回被引用的那条消息${operatorNote(data)}。`
     if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
-    return '撤回失败：找不到被引用的那条消息，或官方接口拒绝了（机器人要是管理员、消息要在 2 分钟内）。'
+    // 失败时把卡在哪一步直接说出来，方便判断是没识别到还是权限/时效问题
+    return `撤回失败。尝试记录：\n${steps.map((line) => `· ${line}`).join('\n')}\n（机器人要是群管理员，官方接口只认 2 分钟内的消息；超过就删不掉）`
   }
 
   async function handleGroupCommand(data) {
