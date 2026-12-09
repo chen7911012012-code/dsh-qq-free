@@ -4115,6 +4115,7 @@ export async function apply(ctx, config) {
     const hint = stripMentionText(String(content ?? ''))
       .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
       .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
       .replace(/^[/／]\s*/, '')
       .trim()
     // 1) 内存缓存：同群 +（知道 QQ 号就按 QQ 号）+ 最近 5 分钟 + 带 reply 段，取最新那条
