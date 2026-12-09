@@ -18,8 +18,8 @@
 const PLUGIN_UA = 'dsh-qq-free/1.0 (+https://github.com/chen7911012012-code/dsh-qq-free)'
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
-/** 平台转存图片有大小限制，太大的图手机端也卡：超过这个就不要。 */
-const MAX_BYTES = 4_000_000
+/** 平台素材库单张上限 10MB；太大的图手机端也卡，超过这个就不要。 */
+const MAX_BYTES = 9_000_000
 /** 太小的图（表情包、缩略图）不要。 */
 const MIN_EDGE = 200
 /** Markdown 里的显示尺寸上限（等比缩放后不超过这个框）。 */
