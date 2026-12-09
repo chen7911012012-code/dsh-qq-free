@@ -3622,7 +3622,21 @@ export async function apply(ctx, config) {
    * 回一句「谢谢赞助」+ 收款码，图和文字合成**同一条** Markdown 消息。
    * 这是内置行为，没有开关、不受任何群功能屏蔽影响。
    */
-  async function handleSponsor(data) {
+  async function handleSponsor(input) {
+    // channel 递过来的是 { scope, openid, type, data }，这里兼容直接传事件体的写法
+    const envelope = input !== null && typeof input === 'object' && input.data !== null && typeof input.data === 'object'
+      ? input
+      : null
+    const data = envelope === null ? input : envelope.data
+    if (data === null || typeof data !== 'object') return null
+    // 群里只认 @了机器人的「赞助」，别人闲聊提到这两个字不抢话
+    if (String(data.group_openid ?? data.group_id ?? '').length > 0) {
+      const mentions = Array.isArray(data.mentions) ? data.mentions : []
+      const atMe = mentions.some((mention) => mention && (mention.is_you === true || mention.bot === true))
+        || /<qqbot-at-user\b/i.test(String(data.content ?? ''))
+      const type = String(envelope?.type ?? '')
+      if (!atMe && type !== 'GROUP_AT_MESSAGE_CREATE') return null
+    }
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const scope = groupOpenid.length > 0 ? 'group' : 'c2c'
     const openid = scope === 'group' ? groupOpenid : String(data.author?.user_openid ?? data.author?.id ?? '')
