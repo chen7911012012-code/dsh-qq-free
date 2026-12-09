@@ -1,13 +1,12 @@
 /**
- * 签到配图：每次签到挑一张**不一样**的二次元图片。
+ * 签到配图：每次挑一张**好看**的二次元图片，并带上「出自哪个游戏 / 角色叫什么」。
  *
- * 多图源依次尝试（顺序每次打乱）：
- *   1. nekos.best   —— 现成 API，直接给直链 + 尺寸
- *   2. safebooru    —— 图站 API，rating:safe 单人插画
- *   3. nekos.life   —— 备用 API
- *   4. Bing 图片搜索 —— 自己搜「二次元/插画」抓直链
+ * 主图源是 safebooru 的**角色检索**：按角色 tag 拉评分高的单人插画，
+ * 顺便就拿到了角色名与作品名（不用再猜图里是谁）。
+ * 备用图源（nekos.best / nekos.life / Bing）只在本命角色都拉不到时兜底，
+ * 这种情况下不给角色信息。
  *
- * 每个候选都会**真的下载校验**（是图片、不超过 2.5MB、能读出宽高），
+ * 每个候选都会**真的下载校验**（是图片、够大、不超过 10MB、能读出宽高），
  * 校验通过的才拿去拼 Markdown —— 平台对拉不到的图会直接渲染失败。
  *
  * 只依赖 node 内置模块。
@@ -22,6 +21,8 @@ const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const MAX_BYTES = 9_000_000
 /** 太小的图（表情包、缩略图）不要。 */
 const MIN_EDGE = 200
+/** 角色图要求更严：短边太小说明是缩略图/截图，看着不精致。 */
+const MIN_EDGE_CHARACTER = 700
 /** Markdown 里的显示尺寸上限（等比缩放后不超过这个框）。 */
 const DISPLAY_MAX_WIDTH = 320
 const DISPLAY_MAX_HEIGHT = 420
@@ -32,12 +33,64 @@ const STOCK_HOSTS = [
   'stock.adobe', '123rf', 'depositphotos', 'freepik', 'gettyimages', 'pixabay',
 ]
 
+/** 不想发到群里的画面：泳装/内衣/擦边、纯线稿、带大段文字。 */
+const EXCLUDE_TAGS = [
+  '-bikini', '-swimsuit', '-swimwear', '-underwear', '-panties', '-lingerie', '-bra',
+  '-nude', '-topless', '-nipples', '-cleavage', '-wet', '-see_through',
+  '-monochrome', '-greyscale', '-sketch', '-comic', '-text', '-watermark', '-censored',
+]
+
 const BING_QUERIES = [
   '二次元 插画 高清',
   'anime girl illustration wallpaper',
   'pixiv 二次元 少女',
   'anime wallpaper 4k',
-  '二次元 动漫 壁纸',
+]
+
+/**
+ * 角色表：safebooru 的 tag + 中文角色名 + 作品名。
+ * `min` 是该角色评分门槛（人多的大角色可以要求更高分，冷门角色放宽一点）。
+ */
+const CHARACTERS = [
+  // 原神
+  { tag: 'ganyu_(genshin_impact)', name: '甘雨', work: '原神', min: 5 },
+  { tag: 'mona_(genshin_impact)', name: '莫娜', work: '原神', min: 5 },
+  { tag: 'hu_tao_(genshin_impact)', name: '胡桃', work: '原神', min: 5 },
+  { tag: 'raiden_shogun', name: '雷电将军', work: '原神', min: 5 },
+  { tag: 'fischl_(genshin_impact)', name: '菲谢尔', work: '原神', min: 5 },
+  { tag: 'kamisato_ayaka', name: '神里绫华', work: '原神', min: 3 },
+  { tag: 'yae_miko', name: '八重神子', work: '原神', min: 3 },
+  { tag: 'furina_(genshin_impact)', name: '芙宁娜', work: '原神', min: 1 },
+  { tag: 'kokomi_(genshin_impact)', name: '珊瑚宫心海', work: '原神', min: 1 },
+  // 崩坏：星穹铁道 / 崩坏3
+  { tag: 'bronya_zaychik', name: '布洛妮娅', work: '崩坏：星穹铁道', min: 1 },
+  { tag: 'kiana_kaslana', name: '琪亚娜', work: '崩坏3', min: 3 },
+  { tag: 'raiden_mei', name: '雷电芽衣', work: '崩坏3', min: 3 },
+  // 蔚蓝档案
+  { tag: 'shiroko_(blue_archive)', name: '砂狼白子', work: '蔚蓝档案', min: 3 },
+  { tag: 'yuuka_(blue_archive)', name: '早濑优香', work: '蔚蓝档案', min: 3 },
+  { tag: 'asuna_(blue_archive)', name: '一之濑明日奈', work: '蔚蓝档案', min: 2 },
+  { tag: 'hina_(blue_archive)', name: '空崎日奈', work: '蔚蓝档案', min: 2 },
+  { tag: 'hoshino_(blue_archive)', name: '小鸟游星野', work: '蔚蓝档案', min: 1 },
+  { tag: 'azusa_(blue_archive)', name: '白洲梓', work: '蔚蓝档案', min: 1 },
+  { tag: 'mika_(blue_archive)', name: '圣园未花', work: '蔚蓝档案', min: 1 },
+  // 明日方舟
+  { tag: 'amiya_(arknights)', name: '阿米娅', work: '明日方舟', min: 2 },
+  { tag: 'surtr_(arknights)', name: '史尔特尔', work: '明日方舟', min: 2 },
+  // 碧蓝航线
+  { tag: 'belfast_(azur_lane)', name: '贝尔法斯特', work: '碧蓝航线', min: 5 },
+  { tag: 'sirius_(azur_lane)', name: '天狼星', work: '碧蓝航线', min: 3 },
+  { tag: 'enterprise_(azur_lane)', name: '企业', work: '碧蓝航线', min: 2 },
+  // 其他常见二次元角色
+  { tag: 'hatsune_miku', name: '初音未来', work: 'VOCALOID', min: 8 },
+  { tag: 'rem_(re:zero)', name: '雷姆', work: 'Re:从零开始的异世界生活', min: 5 },
+  { tag: 'megumin', name: '惠惠', work: '为美好的世界献上祝福！', min: 5 },
+  { tag: 'sakurajima_mai', name: '樱岛麻衣', work: '青春猪头少年不会梦到兔女郎学姐', min: 3 },
+  { tag: 'kafuu_chino', name: '香风智乃', work: '请问您今天要来点兔子吗？', min: 2 },
+  { tag: 'ahri', name: '阿狸', work: '英雄联盟', min: 5 },
+  { tag: 'asuna_(sword_art_online)', name: '亚丝娜', work: '刀剑神域', min: 1 },
+  { tag: 'frieren', name: '芙莉莲', work: '葬送的芙莉莲', min: 1 },
+  { tag: 'yamada_anna', name: '山田杏奈', work: '我心里危险的东西', min: 1 },
 ]
 
 function isHttpUrl(value) {
@@ -170,26 +223,22 @@ async function readCapped(response, maxBytes) {
   return Buffer.concat(chunks)
 }
 
-/**
- * 下载并校验一张图：能下、是图片、不太大、能读出宽高。
- * @returns {Promise<{width: number, height: number}|null>}
- */
-async function probeImage(url, timeoutMs) {
+async function probeImage(url, timeoutMs, minEdge = MIN_EDGE) {
   if (!isHttpUrl(url)) return null
   // 图源的防盗链策略不一样：nekos.best 只认带域名的 UA，Bing 抓来的又只认浏览器 UA，两种都试
   for (const userAgent of [PLUGIN_UA, BROWSER_UA]) {
-    const result = await probeImageWith(url, timeoutMs, userAgent)
+    const result = await probeImageWith(url, timeoutMs, userAgent, minEdge)
     if (result !== null) return result
   }
   return null
 }
 
-async function probeImageWith(url, timeoutMs, userAgent) {
+async function probeImageWith(url, timeoutMs, userAgent, minEdge) {
   let response
   try {
     response = await fetch(url, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(Math.max(3000, Math.min(timeoutMs, 8_000))),
+      signal: AbortSignal.timeout(Math.max(3000, Math.min(timeoutMs, 8000))),
       headers: { 'user-agent': userAgent, accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     })
   } catch {
@@ -205,50 +254,78 @@ async function probeImageWith(url, timeoutMs, userAgent) {
   if (buffer === null || buffer.length === 0) return null
   const size = readImageSize(buffer)
   if (size === null || size.width <= 0 || size.height <= 0) return null
-  if (Math.min(size.width, size.height) < MIN_EDGE) return null
+  if (Math.min(size.width, size.height) < minEdge) return null
   return { ...size, buffer, contentType: type || 'image/jpeg' }
 }
 
 // ── 图源 ────────────────────────────────────────────────────────────────────
 
+/** safebooru 角色检索：返回带评分、带角色信息的候选。 */
+async function searchSafeBooru(tags, limit = 40) {
+  const url = `https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=${limit}&tags=${encodeURIComponent(tags)}`
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(9000),
+    headers: { 'user-agent': BROWSER_UA },
+  }).catch(() => null)
+  if (response === null || !response.ok) return []
+  const data = await response.json().catch(() => null)
+  return Array.isArray(data) ? data : []
+}
+
+/** 按角色找图：评分高的优先，短边太小的直接排除。 */
+async function fromCharacter(character) {
+  const excluded = EXCLUDE_TAGS.join(' ')
+  const attempts = [
+    `1girl solo rating:safe ${character.tag} score:>${character.min} ${excluded}`,
+    `1girl solo rating:safe ${character.tag} score:>1 ${excluded}`,
+    `1girl solo rating:safe ${character.tag}`,
+  ]
+  for (const tags of attempts) {
+    const list = await searchSafeBooru(tags)
+    const items = list
+      .map((item) => ({
+        url: String(item?.file_url ?? ''),
+        width: Number(item?.width) || 0,
+        height: Number(item?.height) || 0,
+        score: Number(item?.score) || 0,
+      }))
+      .filter((item) => isHttpUrl(item.url))
+    if (items.length === 0) continue
+    // 评分高的排前面，同分随机；短边小于 700 的不要（看着糊）
+    const good = items
+      .filter((item) => Math.min(item.width, item.height) >= MIN_EDGE_CHARACTER)
+      .sort((left, right) => right.score - left.score)
+    const pool = (good.length > 0 ? good : items).slice(0, 8)
+    return shuffle(pool).map((item) => ({
+      ...item,
+      minEdge: good.length > 0 ? MIN_EDGE_CHARACTER : MIN_EDGE,
+      character: character.name,
+      work: character.work,
+    }))
+  }
+  return []
+}
+
 async function fromNekosBest() {
   const response = await fetch('https://nekos.best/api/v2/neko?amount=20', {
     signal: AbortSignal.timeout(8000),
     headers: { 'user-agent': PLUGIN_UA },
-  })
-  if (!response.ok) return []
-  const data = await response.json()
+  }).catch(() => null)
+  if (response === null || !response.ok) return []
+  const data = await response.json().catch(() => null)
   const list = Array.isArray(data?.results) ? data.results : []
   return list
     .map((item) => ({ url: String(item?.url ?? ''), width: Number(item?.dimensions?.width) || 0, height: Number(item?.dimensions?.height) || 0 }))
     .filter((item) => isHttpUrl(item.url))
 }
 
-async function fromSafeBooru() {
-  for (const page of [Math.floor(Math.random() * 1500), Math.floor(Math.random() * 260)]) {
-    const tags = encodeURIComponent('rating:safe 1girl solo -text')
-    const response = await fetch(`https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=40&tags=${tags}&pid=${page}`, {
-      signal: AbortSignal.timeout(9000),
-      headers: { 'user-agent': BROWSER_UA },
-    }).catch(() => null)
-    if (response === null || !response.ok) continue
-    const data = await response.json().catch(() => null)
-    const list = Array.isArray(data) ? data : []
-    const items = list
-      .map((item) => ({ url: String(item?.file_url ?? ''), width: Number(item?.width) || 0, height: Number(item?.height) || 0 }))
-      .filter((item) => isHttpUrl(item.url))
-    if (items.length > 0) return items
-  }
-  return []
-}
-
 async function fromNekosLife() {
   const response = await fetch('https://nekos.life/api/v2/img/neko', {
     signal: AbortSignal.timeout(8000),
     headers: { 'user-agent': PLUGIN_UA },
-  })
-  if (!response.ok) return []
-  const data = await response.json()
+  }).catch(() => null)
+  if (response === null || !response.ok) return []
+  const data = await response.json().catch(() => null)
   const url = String(data?.url ?? '')
   return isHttpUrl(url) ? [{ url, width: 0, height: 0 }] : []
 }
@@ -259,8 +336,8 @@ async function fromBing() {
   const response = await fetch(url, {
     signal: AbortSignal.timeout(10_000),
     headers: { 'user-agent': BROWSER_UA, 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8' },
-  })
-  if (!response.ok) return []
+  }).catch(() => null)
+  if (response === null || !response.ok) return []
   const html = await response.text()
   const found = new Set()
   for (const match of html.matchAll(/murl(?:&quot;|")\s*:\s*(?:&quot;|")([^"&]+)/g)) {
@@ -278,53 +355,73 @@ async function fromBing() {
   return [...found].map((item) => ({ url: item, width: 0, height: 0 }))
 }
 
-const SOURCES = [
-  { name: 'nekos.best', fetch: fromNekosBest },
-  { name: 'safebooru', fetch: fromSafeBooru },
-  { name: 'nekos.life', fetch: fromNekosLife },
-  { name: 'bing', fetch: fromBing },
-]
-
 /**
  * 挑一张没用过的二次元图片，并把字节一起带回来。
- * 带字节是为了让调用方能把图存在本地、用自己的域名发出去（远程图床在 QQ 那边经常拉不到）。
- * @param {{used?: Set<string>, logger?: object, timeoutMs?: number}} input used=已经用过的直链
- * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string}|null>} 拿不到返回 null
+ *
+ * 先按角色表找（这样能带上角色名和作品名），角色图都拿不到时才退到通用图源。
+ * @param {{used?: Set<string>, logger?: object, timeoutMs?: number, character?: object}} input
+ *   used=已经用过的直链；character=指定角色（不传就随机挑）
+ * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string, character: string, work: string}|null>}
  */
 export async function pickCheckinImage(input = {}) {
   const used = input.used instanceof Set ? input.used : new Set(Array.isArray(input.used) ? input.used : [])
   const logger = input.logger
-  const deadline = Date.now() + Math.max(5000, Number(input.timeoutMs) || 15_000)
+  const deadline = Date.now() + Math.max(6000, Number(input.timeoutMs) || 20_000)
 
-  for (const source of shuffle(SOURCES)) {
-    if (Date.now() > deadline) break
-    let candidates = []
-    try {
-      candidates = await source.fetch()
-    } catch {
-      candidates = []
-    }
-    const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
+  async function tryCandidates(candidates, source, minEdgeDefault) {
     let attempts = 0
-    for (const candidate of fresh) {
+    for (const candidate of candidates) {
       if (attempts >= 2 || Date.now() > deadline) break
       attempts += 1
-      const image = await probeImage(candidate.url, deadline - Date.now())
+      const image = await probeImage(candidate.url, deadline - Date.now(), candidate.minEdge ?? minEdgeDefault)
       if (image === null) {
-        logger?.warn?.(`qq-free 签到配图：${source.name} 的候选图不可用 ${candidate.url.slice(0, 120)}`)
+        logger?.warn?.(`qq-free 签到配图：${source} 的候选图不可用 ${candidate.url.slice(0, 120)}`)
         continue
       }
       return {
         url: candidate.url,
         width: image.width,
         height: image.height,
-        source: source.name,
+        source,
         data: image.buffer,
         contentType: image.contentType,
+        character: String(candidate.character ?? ''),
+        work: String(candidate.work ?? ''),
       }
     }
+    return null
+  }
+
+  // 1) 角色图优先：随机挑几个角色，命中就带角色信息
+  const wanted = input.character !== null && typeof input.character === 'object' ? [input.character] : shuffle(CHARACTERS).slice(0, 4)
+  for (const character of wanted) {
+    if (Date.now() > deadline) break
+    let candidates = []
+    try {
+      candidates = await fromCharacter(character)
+    } catch {
+      candidates = []
+    }
+    const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
+    const found = await tryCandidates(fresh, `safebooru/${character.tag}`, MIN_EDGE_CHARACTER)
+    if (found !== null) return found
+  }
+
+  // 2) 通用图源兜底（没有角色信息）
+  for (const source of shuffle([fromNekosBest, fromNekosLife, fromBing])) {
+    if (Date.now() > deadline) break
+    let candidates = []
+    try {
+      candidates = await source()
+    } catch {
+      candidates = []
+    }
+    const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
+    const found = await tryCandidates(fresh, source.name, MIN_EDGE)
+    if (found !== null) return found
   }
   return null
 }
 
 export const CHECKIN_IMAGE_DISPLAY = { maxWidth: DISPLAY_MAX_WIDTH, maxHeight: DISPLAY_MAX_HEIGHT, maxBytes: MAX_BYTES }
+export const CHECKIN_CHARACTERS = CHARACTERS
