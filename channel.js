@@ -22,6 +22,8 @@ function stripMentions(text) {
     // 官方 QQ 群消息里 @ 的写法：<qqbot-at-user id="..." />、<qqbot-at-everyone />
     .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
     .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+    // 引用（回复）标记：<reply id="..."/>，当指令解析时要清掉，不然「撤回」匹配不上
+    .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
     // 兼容旧写法 <@123> / <@!123>
     .replace(/<@!?[^>]+>/g, '')
     .replace(/<@[^>]+>/g, '')
