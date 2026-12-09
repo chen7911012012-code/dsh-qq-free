@@ -1916,6 +1916,16 @@ check('主网页可开启群功能并显示已开启列表', remoteFeatureSave.s
 check('主网页有群功能开关与创建链接入口', (await httpCall(`${remoteBase}/`)).text.includes('id="featureGroup"')
   && (await httpCall(`${remoteBase}/`)).text.includes('id="featureSave"')
   && (await httpCall(`${remoteBase}/`)).text.includes('id="groupFeatureList"'))
+// 群管理改成常开：功能开关列表里不再出现，后台也不显示
+const featureListBody = (await call('/qq-free/group-blocks')).body
+check('群功能开关列表里没有「群管理」（常开、后台不显示）', Array.isArray(featureListBody.features)
+  && !featureListBody.features.includes('commands'), JSON.stringify(featureListBody.features))
+const commandsSaveTry = await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['commands'] })
+const commandsBlockEntry = commandsSaveTry.body.state.groupBlocks.find((item) => item.groupOpenid === GROUP)
+check('保存时 commands 被过滤掉，不会被当成可关功能', !(commandsBlockEntry?.features ?? []).includes('commands')
+  && !(commandsBlockEntry?.enabled ?? []).includes('commands'), JSON.stringify(commandsBlockEntry))
+check('面板不再显示「群管理命令」开关', !(await httpCall(`${remoteBase}/`)).text.includes('群管理命令'))
+check('分群网页不再显示「群管理命令」开关', !(await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('群管理命令'))
 check('分群网页说明获取信息始终开启', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('始终开启'))
 const gpState = await httpCall(`${remoteBase}/gapi/state?token=${encodeURIComponent(groupToken)}`)
 check('分群网页状态可读', gpState.status === 200 && gpState.json().permissions?.say === false)
