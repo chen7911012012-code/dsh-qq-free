@@ -4149,12 +4149,14 @@ export async function apply(ctx, config) {
       if (!Number.isFinite(ms) || ms <= 0) return false
       return Math.abs(ms - eventMs) <= WINDOW_MS
     }
-    // 1) 内存缓存（NapCat 事件刚刚收过）：同群 + 有 reply 段 + 时间对得上
+    // 1) 内存缓存（NapCat 事件刚刚收过）：同群 + 有 reply 段 + 消息自身时间对得上
+    //    注意用 item.time（消息发送时间，秒），不是 item.at（入库时间）——
+    //    NapCat 重连后补推旧消息时 at=现在，按 at 判断会把几小时前的旧指令当成新的。
     const cached = napcatEventCache.messages
       .filter((item) => String(item.groupId) === groupId)
       .filter((item) => String(item.replyId ?? '').length > 0)
-      .filter((item) => Math.abs(Number(item.at ?? 0) - eventMs) <= WINDOW_MS)
-      .sort((a, b) => Number(b.at) - Number(a.at))
+      .filter((item) => fresh(Number(item.time) || 0))
+      .sort((a, b) => Number(b.time) - Number(a.time))
     if (cached.length > 0) {
       const hit = cached.find((item) => isRecallText(item.text))
         ?? cached.find((item) => hint.length > 0 && String(item.text ?? '').replace(/\s+/g, '').includes(hint))
