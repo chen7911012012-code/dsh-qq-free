@@ -4234,6 +4234,19 @@ export async function apply(ctx, config) {
       return `${await groupInfoReply(groupOpenid)}\n${operatorNote(data)}`
     }
 
+    // 引用（回复）一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
+    // 只撤回、不复述内容；引用 id 官方事件给不出时用 OneBot 只做识别。
+    if (/^(撤回|撤回消息|撤回这条|撤回本条|删除这条|删掉这条|删这条)$/.test(text)) {
+      if (!manager) return '只有群主、管理员或代管可以执行这个操作。'
+      return handleQuoteRecall({
+        data,
+        groupOpenid,
+        memberOpenid,
+        memberName: operatorLabel(data),
+        content: raw,
+      })
+    }
+
     if (!manager) {
       if (/^(同意|通过|拒绝|不同意|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(text)) {
         return '只有群主、管理员或代管可以执行这个操作。'
@@ -5306,11 +5319,7 @@ export async function apply(ctx, config) {
         entry.lastAt = now.toISOString()
         persistState()
         for (const groupOpenid of Array.isArray(entry.groupOpenids) ? entry.groupOpenids : []) {
-          // 定时公告属于「群管理命令」能力：该群没开启就不发
-          if (!featureEnabled(groupOpenid, 'commands')) {
-            results.push({ groupOpenid, ok: false, error: '该群未开启群管理命令（定时公告）' })
-            continue
-          }
+          // 群管理是常开能力：定时公告不再需要「群管理命令」开关，只看该群是否被全部屏蔽
           if (isGroupAllBlocked(groupOpenid)) {
             results.push({ groupOpenid, ok: false, error: '该群屏蔽了所有功能' })
             continue
