@@ -4050,34 +4050,29 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 从官方群消息事件里取出「被引用的那条消息」的 id。
-   * 官方不同版本字段名不一样（message_reference / message_scene.ext / 正文里的 <reply/>），
-   * 能取到就用；取不到返回空串，交给 OneBot 只做识别。
+   * 官方事件里的引用字段分两类，必须区分开：
+   *   - 真正能删除的**消息 id**：`message_reference.message_id`、正文 `<reply id="…"/>`
+   *   - 平台的**消息索引**：`message_scene.ext` 里的 `ref_msg_idx=REFIDX_…`
+   *     （REFIDX 只是「第几条」的索引，不能直接 DELETE，删它必被拒）
+   * 所以这里把索引单独返回，让调用方先试官方 id，索引只拿来跟 OneBot 交叉验证。
    */
-  function extractQuotedMessageId(data) {
-    const found = []
-    const add = (value) => {
+  function extractQuoteRef(data) {
+    const messageIds = []
+    const indices = []
+    const addTo = (list, value) => {
       const text = String(value ?? '').trim()
       if (text.length === 0) return
-      if (!/^[A-Za-z0-9_:=+/-]{4,}$/.test(text)) return
-      if (!found.includes(text)) found.push(text)
+      if (text.length > 512) return
+      if (!list.includes(text)) list.push(text)
     }
+    // 纯数字 / 短数字开头的 id：OneBot 和官方都能删
     const fromObject = (value) => {
       if (value === null || typeof value !== 'object') return
-      for (const key of ['message_id', 'msg_id', 'id', 'message_idx', 'msg_idx', 'ref_msg_idx', 'ref_msg_id']) add(value[key])
+      for (const key of ['message_id', 'msg_id']) addTo(messageIds, value[key])
     }
-    for (const key of ['message_reference', 'reference', 'quote', 'quoted_message', 'reply', 'ref_msg', 'reply_msg']) {
+    for (const key of ['message_reference', 'reference', 'quote', 'quoted_message', 'ref_msg', 'reply_msg']) {
       const value = data?.[key]
-      if (typeof value === 'string') add(value)
-      else fromObject(value)
-    }
-    const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
-    for (const item of ext) {
-      const text = String(item ?? '').trim()
-      // message_scene.ext 形如 ["msg_idx=REFIDX_xxx", "ref_msg_idx=REFIDX_yyy"]：只取被引用的那条
-      if (!/^ref_/i.test(text)) continue
-      const match = /^(?:ref_)?(?:msg_)?(?:idx|id)=(.+)$/i.exec(text)
-      if (match !== null) add(match[1])
+      if (value !== null && typeof value === 'object') fromObject(value)
     }
     const content = String(data?.content ?? '')
     for (const pattern of [
@@ -4085,14 +4080,28 @@ export async function apply(ctx, config) {
       /<reply\b[^>]*\bid="([^"]+)"/i,
     ]) {
       const match = pattern.exec(content)
-      if (match !== null) add(match[1])
+      if (match !== null) addTo(messageIds, match[1])
     }
-    return found.length > 0 ? found[0] : ''
+    const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
+    for (const item of ext) {
+      const text = String(item ?? '').trim()
+      const ref = /^ref_msg_idx=(.+)$/i.exec(text)
+      if (ref !== null) { addTo(indices, ref[1]); continue }
+      const self = /^msg_idx=(.+)$/i.exec(text)
+      if (self !== null) { addTo(indices, self[1]); continue }
+    }
+    return { messageIds, indices, quoteIndex: indices.length > 0 ? indices[0] : '' }
+  }
+
+  /** 兼容旧调用：只要官方给得出可删除的消息 id 就返回它。 */
+  function extractQuotedMessageId(data) {
+    return extractQuoteRef(data).messageIds[0] ?? ''
   }
 
   /** 这条消息像不像「引用/回复了某条消息」（有些事件只给 source=QUOTE，不给 id）。 */
   function looksLikeQuote(data) {
-    if (extractQuotedMessageId(data).length > 0) return true
+    const ref = extractQuoteRef(data)
+    if (ref.messageIds.length > 0 || ref.indices.length > 0) return true
     const source = String(data?.message_scene?.source ?? '').toUpperCase()
     if (source === 'QUOTE' || source === 'REPLY' || source === 'REFERENCE') return true
     return /<(?:qqbot-)?reply\b/i.test(String(data?.content ?? ''))
