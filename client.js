@@ -3090,7 +3090,7 @@ window.__ModuleLoader__.load({
                 ? h('ul', { className: 'qqf-targets' },
                   data.groupFeatureStates.map((entry) => {
                     const enabledLabels = (entry.enabled || []).map((key) => QQ_FEATURE_LABELS[key] || key)
-                    const summary = enabledLabels.length > 0 ? `已开启：${enabledLabels.join('、')}` : '全部功能关闭（获取信息可用）'
+                    const summary = enabledLabels.length > 0 ? `已开启：${enabledLabels.join('、')}` : '全部功能关闭（获取信息 / 群管理可用）'
                     return h('li', { key: entry.groupOpenid, className: 'qqf-target' },
                       h('div', { className: 'qqf-target-main' },
                         h('span', { className: 'qqf-target-name' }, entry.groupName || entry.groupOpenid),
