@@ -3056,7 +3056,7 @@ window.__ModuleLoader__.load({
             h(Card, {
               title: '群功能开关',
               wide: true,
-              hint: '新进群默认全部功能关闭（「获取信息」始终开启，不可关闭）。勾选并保存即开启：这里直接生效；分群网页里的开启会提交申请，管理员同意后生效。',
+              hint: '新进群默认全部功能关闭（「获取信息」「群管理」始终开启，不可关闭，也不在这里显示）。勾选并保存即开启：这里直接生效；分群网页里的开启会提交申请，管理员同意后生效。',
             },
               h('div', { className: 'qqf-row' },
                 h('select', {
@@ -3065,7 +3065,7 @@ window.__ModuleLoader__.load({
                 },
                   h('option', { value: '' }, '选择群聊…'),
                   groupTargets.map((target) => h('option', { key: target.id, value: target.openid }, target.name)))),
-              h('p', { className: 'qqf-hint' }, '常开：获取信息（群主/管理员在群里 @某人 获取信息），任何群都不受功能开关影响。'),
+              h('p', { className: 'qqf-hint' }, '常开（不进开关列表、不可关闭）：获取信息（@某人 获取信息）、群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用消息后 @机器人 发「撤回」）。'),
               gbGroup === ''
                 ? h('p', { className: 'qqf-empty' }, '先选一个群聊，再勾选要开启的功能。')
                 : h('div', { className: 'qqf-row' },
