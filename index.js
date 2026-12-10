@@ -4235,46 +4235,45 @@ export async function apply(ctx, config) {
       groupId = await resolveNapcatGroupIdSmart(groupTarget, await napcatGroups())
     } catch { groupId = '' }
     const onebotReady = napcatClient.status().connected === true && groupId.length > 0
-    // 删之前先记一下它在不在（不在就没必要折腾，也别误报成功）
-    const presentBefore = onebotReady ? await napcatHasMessage(groupId, id) : null
     const attempts = []
-    // 1) 官方接口
+    // 1) 官方接口：它是**权威**的——不抛错就是平台真删了。
+    //    （官方接口会明确报「无权限 / 过期」等错误，不会像 NapCat 那样静默忽略）
     try {
       await groupApi('DELETE', `/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(id)}`)
-      attempts.push('官方 DELETE ok')
+      return { ok: true, detail: `官方接口已撤回（${id}）` }
     } catch (error) {
       attempts.push(`官方 DELETE 失败：${error instanceof Error ? error.message : String(error)}`)
     }
-    // 2) OneBot 兜底（官方失败或回查发现还在时）
-    if (onebotReady) {
-      if (presentBefore === false) {
-        // 删之前历史里就没有：可能是太早被挤出历史窗口，删了也无法验证
-        attempts.push('历史里查不到这条（太早/已被删）')
-      }
-      try {
-        await napcatClient.deleteMessage(id)
-        attempts.push('OneBot delete_msg ok')
-      } catch (error) {
-        attempts.push(`OneBot delete_msg 失败：${error instanceof Error ? error.message : String(error)}`)
-      }
-      await new Promise((resolve) => setTimeout(resolve, 700))
-      // 回查：历史里还有 = 没删掉
-      const stillThere = await napcatHasMessage(groupId, id)
-      if (stillThere === false) return { ok: true, detail: `已确认删除（${attempts.join('；')}）` }
-      if (stillThere === true) {
-        const role = await napcatSelfRole(groupId).catch(() => '')
-        const roleHint = role === 'member'
-          ? '机器人不是本群管理员，QQ 只允许它删自己的消息。'
-          : '可能是超过可撤回时限（官方 2 分钟）。'
-        return {
-          ok: false,
-          detail: `接口都返回成功，但回查消息仍在群里。${roleHint}（${attempts.join('；')}；机器人角色=${role || '未知'}）`,
-        }
-      }
-      return { ok: true, detail: `OneBot 已删除（历史窗口内查不到，${attempts.join('；')}）` }
+    // 2) 官方失败 → OneBot 兜底。但 OneBot 的 delete_msg 不能凭返回值下结论：
+    //    实测机器人不是群管理员时，删别人的消息它照样返回 retcode:0，消息却纹丝不动。
+    //    所以删完必须用只读历史回查。
+    if (!onebotReady) {
+      logger.warn(`qq-free: ${label}：OneBot 未连接或群未匹配，无法兜底也无法回查`)
+      return { ok: false, detail: `官方接口拒绝，且 OneBot 不可用：${attempts.join('；')}` }
     }
-    logger.warn(`qq-free: ${label}：OneBot 未连接或群未匹配，无法回查确认`)
-    return { ok: false, detail: `只有官方接口可用且它报错了，无法确认：${attempts.join('；')}` }
+    const presentBefore = await napcatHasMessage(groupId, id)
+    if (presentBefore === false) {
+      // 删之前历史里就没有：可能太早被挤出窗口。此时无法验证，按未成功处理，避免误报。
+      return { ok: false, detail: `官方接口拒绝；历史里也查不到这条，无法确认是否删掉` }
+    }
+    try {
+      await napcatClient.deleteMessage(id)
+      attempts.push('OneBot delete_msg 返回成功')
+    } catch (error) {
+      return { ok: false, detail: `官方拒绝，OneBot 也报错：${error instanceof Error ? error.message : String(error)}` }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    const stillThere = await napcatHasMessage(groupId, id)
+    if (stillThere === false) return { ok: true, detail: `OneBot 已撤回并回查确认（${id}）` }
+    if (stillThere === null) return { ok: false, detail: `OneBot 返回成功但无法回查（历史接口不可用），不敢当作已删` }
+    const role = await napcatSelfRole(groupId).catch(() => '')
+    const roleHint = role === 'member'
+      ? '关键是：机器人不是本群管理员，QQ 只允许它撤回自己的消息'
+      : '可能超过可撤回时限（官方 2 分钟）'
+    return {
+      ok: false,
+      detail: `接口返回成功但回查消息仍在群里（${roleHint}；机器人角色=${role || '未知'}）`,
+    }
   }
 
   /** 只读：这条消息还在不在群历史里。true=在，false=不在，null=查不了。 */
