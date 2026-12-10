@@ -8235,6 +8235,7 @@ export async function apply(ctx, config) {
     manager: '添加代管',
     joinAnswer: '打开入群问答自动通过',
     joinLevel: '按 QQ 等级自动同意入群',
+    joinStar: 'GitHub star 入群审核',
     joinVerifyFail: '修改入群验证失败处理',
   }
 
@@ -8261,6 +8262,10 @@ export async function apply(ctx, config) {
     if (request.kind === 'manager') return `代管：${String(payload.name ?? '').trim() || String(payload.memberOpenid ?? '').slice(-6)}`
     if (request.kind === 'joinAnswer') return `问题：${payload.question || '（未填写）'} · 答案：${payload.answer || ''}`
     if (request.kind === 'joinLevel') return `按 QQ 等级自动同意 · Lv ${Number(payload.minLevel) || 30}${payload.enabled === true ? '' : '（关闭）'}`
+    if (request.kind === 'joinStar') {
+      const slug = parseRepo(payload.repoUrl)?.slug ?? '（未填项目）'
+      return `GitHub star 审核 · ${slug}${payload.enabled === true ? '' : '（关闭）'}`
+    }
     if (request.kind === 'cleanup') return `开启清理 · ${payload.time || '03:00'} · 未发言 ${payload.days || 30} 天`
     return '开启'
   }
@@ -8359,6 +8364,14 @@ export async function apply(ctx, config) {
         groupOpenid,
         enabled: payload.enabled === true,
         minLevel: payload.minLevel,
+      })
+      return
+    }
+    if (request.kind === 'joinStar') {
+      saveJoinStarRule({
+        groupOpenid,
+        enabled: payload.enabled === true,
+        repoUrl: payload.repoUrl,
       })
       return
     }
