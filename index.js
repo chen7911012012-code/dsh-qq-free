@@ -217,6 +217,9 @@ const DEFAULT_CONFIG = {
   privateChatEnabled: true,
   // 新发现的群默认关闭全部功能（获取信息恒开）；老版本默认关闭该策略，保持原有行为
   defaultBlockNewGroups: false,
+  // 机器人被人拉进新群时，先主动发一条「请联系主人开启功能」，让群主知道要授权
+  joinBannerEnabled: true,
+  joinBannerText: '请联系主人开启功能3645411938',
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
 }
