@@ -4339,21 +4339,25 @@ export async function apply(ctx, config) {
     const steps = []
     let recalled = false
     let removedId = ''
-    // 1) 官方给的可删 id
+    // 1) 官方给的可删 id（官方编号体系）
     const officialIds = ref.messageIds.filter((id) => !/^REFIDX_/i.test(id))
     if (officialIds.length > 0) {
-      const result = await recallAndVerify({ groupOpenid, messageId: officialIds[0], label: '引用撤回（官方 id）' })
+      const result = await recallAndVerify({
+        groupOpenid, messageId: officialIds[0], source: 'official', label: '引用撤回（官方 id）',
+      })
       steps.push(`官方 id ${officialIds[0].slice(0, 24)} → ${result.detail}`)
       if (result.ok) { recalled = true; removedId = officialIds[0] }
     }
-    // 2) OneBot 识别（官方没 id、或官方 id 删不掉时）
+    // 2) OneBot 识别（官方没 id、或官方 id 删不掉时）——NapCat 的 id 只能走 OneBot
     if (!recalled) {
       const onebot = await findQuotedIdViaOneBot({
         groupOpenid, memberOpenid, memberName, content, at: data?.timestamp ?? data?.time,
       })
       steps.push(`OneBot 识别 → ${onebot.id ? `拿到 id ${onebot.id}` : onebot.reason}`)
       if (onebot.id.length > 0) {
-        const result = await recallAndVerify({ groupOpenid, messageId: onebot.id, label: '引用撤回（OneBot 识别）' })
+        const result = await recallAndVerify({
+          groupOpenid, messageId: onebot.id, source: 'onebot', label: '引用撤回（OneBot 识别）',
+        })
         steps.push(`删 ${onebot.id} → ${result.detail}`)
         if (result.ok) { recalled = true; removedId = onebot.id }
       }
