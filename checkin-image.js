@@ -379,13 +379,16 @@ const NSFW_PREFIXES = [
 
 /**
  * 画面是否适合发到群里：穿得规整、没有擦边关键词。
- * 用包含匹配，不再整词比对（复合 tag 会漏）。
  * @returns {{ok: boolean, reason?: string}}
  */
 function checkPresentable(tags) {
   const list = String(tags ?? '').toLowerCase().split(/\s+/).filter((tag) => tag.length > 0)
   if (list.length === 0) return { ok: false, reason: '没有 tag' }
-  const hitNsfw = list.filter((tag) => NSFW_KEYWORDS.some((keyword) => tag.includes(keyword)))
+  const hitNsfw = list.filter((tag) => {
+    const parts = tag.split('_')
+    if (parts.some((part) => NSFW_SEGMENTS.has(part))) return true
+    return NSFW_PREFIXES.some((prefix) => tag.includes(prefix))
+  })
   if (hitNsfw.length > 0) return { ok: false, reason: `擦边 tag：${hitNsfw.slice(0, 3).join(',')}` }
   const hasClothing = tagHits(list, CLOTHING_KEYWORDS)
   if (!hasClothing) return { ok: false, reason: '看不出穿了什么' }
