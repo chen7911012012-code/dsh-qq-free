@@ -799,6 +799,7 @@ export async function apply(ctx, config) {
     state.joinVerifications = []
     state.joinAnswers = {}
     state.joinLevelRules = {}
+    state.joinStarRules = {}
     state.groupWelcomes = {}
     state.groupBlocks = []
     state.featureBlocks = []
@@ -7861,6 +7862,17 @@ export async function apply(ctx, config) {
         enabled: state.joinLevelRules[groupOpenid]?.enabled === true,
         minLevel: Math.max(1, Math.min(300, Number(state.joinLevelRules[groupOpenid]?.minLevel) || 30)),
       },
+      // 本群的 GitHub star 审核（项目只对本群生效）
+      joinStar: {
+        enabled: state.joinStarRules[groupOpenid]?.enabled === true,
+        repoUrl: String(state.joinStarRules[groupOpenid]?.repoUrl ?? ''),
+        repoSlug: parseRepo(state.joinStarRules[groupOpenid]?.repoUrl)?.slug ?? '',
+        texts: {
+          needUsername: liveConfig.joinStarTextNeedUsername,
+          userMissing: liveConfig.joinStarTextUserMissing,
+          needStar: liveConfig.joinStarTextNeedStar,
+        },
+      },
       welcome: {
         ...getGroupWelcome(groupOpenid),
         joinNotice: liveConfig.joinNoticeEnabled !== false,
@@ -8062,6 +8074,22 @@ export async function apply(ctx, config) {
             enabled: body.enabled === true,
             minLevel: Math.max(1, Math.min(300, Math.round(Number(body.minLevel) || 30))),
           },
+        }),
+      }
+    }
+    if (action === 'join-star-save') {
+      // 分群网页配「本群要查的 GitHub 项目」：只对本群生效，同样要申请
+      const repoUrl = String(body.repoUrl ?? '').trim().slice(0, 200)
+      const wantsEnable = body.enabled === true
+      if (wantsEnable && parseRepo(repoUrl) === null) {
+        throw new Error('要开启 star 审核，请填一个合法的 GitHub 项目链接，例如 https://github.com/owner/repo')
+      }
+      assertFeaturesNotAllBlocked(groupOpenid)
+      return {
+        request: createGroupRequest({
+          groupOpenid,
+          kind: 'joinStar',
+          payload: { enabled: wantsEnable, repoUrl },
         }),
       }
     }
@@ -9048,6 +9076,23 @@ export async function apply(ctx, config) {
       joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true })),
       joinAnswers: state.joinAnswers,
       joinLevelRules: state.joinLevelRules,
+      // 每个群的 GitHub star 审核配置（项目链接各自独立）
+      joinStarRules: Object.fromEntries(Object.entries(state.joinStarRules).map(([openid, rule]) => [openid, {
+        enabled: rule.enabled === true,
+        repoUrl: String(rule.repoUrl ?? ''),
+        repoSlug: parseRepo(rule.repoUrl)?.slug ?? '',
+        updatedAt: rule.updatedAt || '',
+      }])),
+      joinStar: {
+        texts: {
+          needUsername: liveConfig.joinStarTextNeedUsername,
+          userMissing: liveConfig.joinStarTextUserMissing,
+          needStar: liveConfig.joinStarTextNeedStar,
+        },
+        stats: state.statsGitHub ?? { checked: 0, approved: 0, warned: 0 },
+        last: state.lastStarAudit ?? null,
+        github: githubStar.status(),
+      },
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true,
         groups: Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [],
