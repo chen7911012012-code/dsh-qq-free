@@ -95,18 +95,22 @@ const MAX_SOFT_RISK = 2
  * 「确实包住了身体」的具体衣物。`clothes` / `outfit` / `costume` 这类泛词**不算** ——
  * 恰恰是 `asymmetrical_clothes` 这种 tag 让一张比基尼改色的图混了进来。
  */
-const GARMENT_TAGS = new Set([
-  'dress', 'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'coat', 'cardigan', 'vest',
-  'uniform', 'serafuku', 'sailor', 'blazer', 'necktie', 'bowtie', 'suit', 'tuxedo',
-  'kimono', 'yukata', 'hakama', 'cheongsam', 'hanfu', 'robe', 'cape', 'cloak',
-  'long_sleeves', 'sleeves', 'overalls', 'apron', 'scarf', 'gloves', 'jumper', 'parka',
-  'trench_coat', 'turtleneck', 'knit', 'wool', 'long_skirt', 'pants', 'jeans', 'trousers',
-  'skirt', 'shorts', 'sailor_collar', 'collared_shirt', 'pleated_skirt', 'frilled_dress',
+const UPPER_TAGS = new Set([
+  'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'coat', 'cardigan', 'vest',
+  'uniform', 'serafuku', 'sailor', 'blazer', 'suit', 'tuxedo', 'robe', 'cloak', 'cape',
+  'dress', 'kimono', 'yukata', 'cheongsam', 'hanfu', 'jumper', 'parka', 'trench_coat',
+  'turtleneck', 'knit', 'apron', 'overalls',
 ])
+const BOTTOM_TAGS = new Set([
+  'skirt', 'pants', 'shorts', 'jeans', 'trousers', 'dress', 'kimono', 'yukata',
+  'hakama', 'robe', 'long_skirt',
+])
+/** 有袖子：挡住「吊带/抹胸/露肩」那一类。 */
+const SLEEVE_TAGS = new Set(['sleeves', 'long_sleeves', 'short_sleeves', 'puffy_sleeves', 'wide_sleeves', 'detached_sleeves'])
 
-/** 构图：至少要能看出完整的人或上半身，而不是一张脸/一块皮肤。 */
-const COMPOSITION_TAGS = new Set(['full_body', 'cowboy_shot', 'standing', 'walking', 'upper_body'])
-const FULL_BODY_TAGS = new Set(['full_body', 'cowboy_shot', 'standing', 'walking'])
+/** 构图：要能看出完整的人（全身/牛仔镜头）或在站着，不能只是一张脸/一块皮肤。 */
+const FULL_BODY_TAGS = new Set(['full_body', 'cowboy_shot'])
+const STANDING_TAGS = new Set(['standing', 'walking'])
 
 /** 风格加分：白天、户外、有场景、在笑 —— 这类图当签到图最好看。 */
 const STYLE_BONUS_KEYWORDS = [
