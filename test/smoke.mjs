@@ -1760,6 +1760,9 @@ if (napcatSocket) {
   const napcatDeleteCalls = []
   const napcatOwnMessageIds = new Set()
   let napcatExtraHistory = []
+  // 「过期用例」专用的群：和主测试群分开，避免缓存互相干扰
+  const STALE_GROUP = 'STALEGROUP000001'
+  const STALE_NAPCAT_GID = 1760000001
   const napcatReplies = {
     get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
     // 两个群：主测试群 + 「过期用例」专用群（避免互相干扰）
@@ -2011,8 +2014,6 @@ if (napcatSocket) {
 
   // 防误删：OneBot 里只有「很久以前的撤回指令」时，不能拿它去删（会删掉别人上一条被引用的消息）
   // 用一个独立的群，避免和前几条用例留下的新鲜引用记录互相干扰
-  const STALE_GROUP = 'STALEGROUP000001'
-  const STALE_NAPCAT_GID = 1760000001
   ws.emit({
     op: 0, s: 15, t: 'GROUP_MESSAGE_CREATE',
     d: { id: 'EV-STALE-SEEN', content: '路过', group_openid: STALE_GROUP, group_name: '过期测群', mentions: [], author: { member_openid: 'ANY1', member_role: 'member' } },
