@@ -38,6 +38,56 @@ const EXCLUDE_TAGS = [
   '-bikini', '-swimsuit', '-swimwear', '-underwear', '-panties', '-lingerie', '-bra',
   '-nude', '-topless', '-nipples', '-cleavage', '-wet', '-see_through', '-leotard', '-bodysuit',
   '-monochrome', '-greyscale', '-sketch', '-comic', '-text', '-watermark', '-censored',
+  // 补：容易擦边或观感差的构图/画风
+  '-loli', '-child', '-shota', '-underage',
+  '-ass', '-butt', '-thighs', '-thighhighs', '-garter', '-stockings',
+  '-breasts', '-bare_shoulders', '-bare_back', '-bare_legs', '-midriff', '-navel',
+  '-bunny', '-bed', '-shower', '-bath', '-poolside',
+  '-chibi', '-lineart', '-4koma', '-manga',
+]
+
+/**
+ * 擦边判定用「子串」而不是整词相等。
+ *
+ * 踩过的坑：safebooru 的 tag 大量是复合词 —— `frilled_swimsuit`、`bikini_top`、
+ * `see_through_skirt`、`large_breasts`，只按整词比对会全部漏过，群里就会出现
+ * 泳装/内衣/胸腰特写。这里改为「关键词包含」判定。
+ */
+const NSFW_KEYWORDS = [
+  // 泳装 / 内衣 / 裸露
+  'swimsuit', 'swimwear', 'bikini', 'underwear', 'panties', 'panty', 'lingerie',
+  'corset', 'garter', 'nude', 'naked', 'topless', 'bottomless', 'nipple', 'areola',
+  'cleavage', 'underboob', 'sideboob', 'cameltoe', 'pantyshot', 'upskirt', 'skirt_lift',
+  'see_through', 'translucent', 'leotard', 'bodysuit', 'no_bra', 'undressing',
+  // 身材特写：这类图在群里观感就是擦边
+  'large_breast', 'huge_breast', 'medium_breast', 'small_breast', 'breasts', 'bust',
+  'bare_shoulder', 'bare_back', 'bare_leg', 'bare_thigh', 'midriff', 'navel',
+  'thighhigh', 'zettai', 'garter',
+  // 性暗示 / 场景
+  'seductive', 'bedroom', 'aroused', 'orgasm', 'spread_legs', 'presenting',
+  'all_fours', 'on_back', 'straddling', 'poolside',
+  // 年龄相关：一律不发
+  'loli', 'child', 'shota', 'underage', 'aged_down',
+]
+
+/** 必须能看出「穿着规整」的 tag；送进群里的图至少命中一个。 */
+const CLOTHING_KEYWORDS = [
+  'dress', 'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'coat', 'cardigan', 'vest',
+  'skirt', 'pants', 'shorts', 'jeans', 'trousers',
+  'uniform', 'serafuku', 'sailor', 'blazer', 'necktie', 'bowtie', 'suit', 'tuxedo',
+  'kimono', 'yukata', 'hakama', 'cheongsam', 'hanfu', 'maid', 'apron', 'robe', 'cape', 'cloak',
+  'scarf', 'gloves', 'outfit', 'clothes', 'clothing', 'costume',
+]
+
+/** 画风加分：全身/站姿/自然光，比大头特写更适合当签到图。 */
+const STYLE_BONUS_KEYWORDS = [
+  'full_body', 'cowboy_shot', 'standing', 'looking_at_viewer', 'smile', 'outdoors',
+  'scenery', 'sky', 'flowers', 'cherry_blossoms', 'sunlight', 'depth_of_field', 'detailed',
+]
+/** 画风扣分：擦边或奇怪构图。 */
+const STYLE_PENALTY_KEYWORDS = [
+  'close-up', 'portrait', 'upper_body', 'from_behind', 'pov', 'tentacle', 'ass', 'butt',
+  'underwear', 'lingerie', 'bed', 'shower', 'spread', 'all_fours',
 ]
 
 /**
