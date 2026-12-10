@@ -30,6 +30,27 @@ check('QQ 头像直链按 QQ 号生成，非法 QQ 号返回空', qqAvatarUrl(12
   && qqAvatarUrl('') === ''
   && qqAvatarUrl('abc') === '', qqAvatarUrl(123456))
 
+// 签到配图筛选：用户反馈「图片有点色」——擦边必须拦住，正常穿着要放行
+check('签到配图：泳装/内衣类复合 tag 一律拦下（frilled_swimsuit 这类漏网就靠这里）',
+  !checkPresentable('1girl sailor_uniform frilled_swimsuit').ok
+  && !checkPresentable('1girl school_uniform bikini_top').ok
+  && !checkPresentable('1girl dress see_through_skirt').ok
+  && !checkPresentable('1girl large_breasts dress').ok
+  && !checkPresentable('1girl thighs skirt').ok
+  && !checkPresentable('1girl underwear').ok, '擦边 tag 应被拦下')
+check('签到配图：看不出穿着的一律拦下',
+  !checkPresentable('1girl solo smile').ok
+  && !checkPresentable('').ok)
+check('签到配图：正常穿着放行（不能被关键词误伤）',
+  checkPresentable('1girl school_uniform serafuku long_hair').ok
+  && checkPresentable('1girl dress classroom butterfly glasses').ok
+  && checkPresentable('1girl sweater skirt outdoors').ok, '正常服装应放行')
+check('签到配图：ass/bra 这类短词不误伤 classroom / bracelet',
+  checkPresentable('1girl dress bracelet').ok
+  && checkPresentable('1girl dress classroom').ok)
+check('签到配图：全身/站姿加分，特写扣分',
+  styleScore('1girl full_body standing smile outdoors') > styleScore('1girl close-up portrait'))
+
 const routes = new Map()
 const tools = []
 const cleanups = []
