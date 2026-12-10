@@ -851,6 +851,53 @@ if (ws) {
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'MEMBERBAD1' })
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'MEMBEROFF1' })
 
+  // ── GitHub star 入群审核（每群独立项目） ──────────────────────────────
+  result = await call('/qq-free/join-star', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, repoUrl: 'https://github.com/owner/proj' })
+  check('保存本群 GitHub star 审核', result.status === 200 && result.body.state.joinStarRules[GROUP]?.enabled === true && result.body.state.joinStarRules[GROUP]?.repoUrl === 'https://github.com/owner/proj')
+  // 已 star → 自动同意
+  githubCalls.length = 0
+  const beforeStar = sent.length
+  ws.emit({
+    op: 0, s: 91, t: 'GROUP_JOIN_REQUEST',
+    d: {
+      group_openid: GROUP,
+      member_openid: 'STARMEMBER1',
+      join_request_id: 'JOINSTAR1',
+      username: 'star 用户',
+      verify_info: { review_qa_list: [{ question: 'GitHub username', answer: 'octocat' }] },
+    },
+  })
+  await sleep(300)
+  check('已 star 自动同意入群', sent.slice(beforeStar).some((item) => item.target.includes('/approval_join_request/STARMEMBER1') && item.body?.op === 'approve'))
+  check('核对走了 GitHub 用户与 star 接口', githubCalls.some((url) => url.includes('/users/octocat')) && githubCalls.some((url) => url.includes('/repos/owner/proj/stargazers/octocat')))
+  // 查无此人 → 群里提示
+  const beforeGhost = sent.length
+  ws.emit({
+    op: 0, s: 92, t: 'GROUP_JOIN_REQUEST',
+    d: {
+      group_openid: GROUP,
+      member_openid: 'STARMEMBER2',
+      join_request_id: 'JOINSTAR2',
+      username: 'ghost',
+      verify_info: { verify_message: 'ghost-user' },
+    },
+  })
+  await sleep(300)
+  const ghostNotice = sent.slice(beforeGhost).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && typeof item.body?.content === 'string' && item.body.content.includes('ghost-user'))
+  check('GitHub 查无此人时群里提示', Boolean(ghostNotice), JSON.stringify(sent.slice(beforeGhost).map((item) => item.body?.content)))
+  // 没填 username → 群里提示填写
+  const beforeStarEmpty = sent.length
+  ws.emit({
+    op: 0, s: 93, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'STARMEMBER3', join_request_id: 'JOINSTAR3', username: '没填的人', verify_info: { verify_message: '我想进群' } },
+  })
+  await sleep(300)
+  check('没填 GitHub username 时群里提示填写', sent.slice(beforeStarEmpty).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && String(item.body?.content ?? '').includes('GitHub username')))
+  // 关掉本群审核，避免影响后续测试
+  await call('/qq-free/join-star', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, repoUrl: 'https://github.com/owner/proj' })
+  await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'STARMEMBER2' })
+  await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'STARMEMBER3' })
+
   result = await call('/qq-free/group-admin', 'POST', { action: 'mute', groupOpenid: GROUP, memberOpenid: 'MEMBERREQ1', minutes: 30 })
   const muteCall = sent.filter((item) => item.target.includes('/restrict_chat_setting')).at(-1)
   check('禁言成员', result.status === 200 && muteCall?.body?.members?.[0]?.op === 'add')
