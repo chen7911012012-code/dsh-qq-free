@@ -13,6 +13,8 @@ import { assessCandidate, checkPresentable, portraitOk, styleScore } from '../ch
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
 process.env.DSH_PROFILE_DIR = dataRoot
+/** 签到精选池目录（人工挑过的图放这里；签到优先从池里抽） */
+const poolDir = join(dataRoot, '.qq-free', 'checkin-pool')
 
 let failures = 0
 function check(name, condition, detail = '') {
