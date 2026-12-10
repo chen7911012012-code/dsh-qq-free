@@ -1898,9 +1898,16 @@ if (napcatSocket) {
     && napcatFrames.some((frame) => frame.action === 'delete_msg'), JSON.stringify(napcatFrames.filter((frame) => frame.action === 'delete_msg')))
 
   // 官方事件没给引用 id：用 OneBot 只做识别（读这条「撤回」指令的 reply 段）
+  const quotedAt = Math.floor(Date.now() / 1000)
+  napcatExtraHistory = [{
+    message_id: 'ONEBOT-QUOTED-1',
+    sender: { user_id: 3998645939, nickname: '目标', role: 'member' },
+    time: quotedAt,
+    message: [{ type: 'text', data: { text: '要被撤回的内容' } }],
+  }]
   napcatSocket.emit({
     post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9500,
-    user_id: 3998645939, time: Math.floor(Date.now() / 1000),
+    user_id: 3998645939, time: quotedAt,
     sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'admin' },
     message: [{ type: 'reply', data: { id: 'ONEBOT-QUOTED-1' } }, { type: 'text', data: { text: ' 撤回' } }],
     raw_message: '[CQ:reply,id=ONEBOT-QUOTED-1] 撤回',
