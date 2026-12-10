@@ -1601,6 +1601,15 @@ if (ws) {
   await call('/qq-free/config', 'POST', { fortuneEnabled: false, fortuneGroups: [] })
 
   // 签到：发「签到」或「@机器人 签到」都算，每天一次，随机 +1~5 积分
+  // 精选池：人工挑过的图放这里，签到优先从池里抽（不走网络图源）
+  const poolDir = join(dataRoot, '.qq-free', 'checkin-pool')
+  mkdirSync(poolDir, { recursive: true })
+  writeFileSync(join(poolDir, 'pool-a.png'), fakePng(1000, 1400))
+  writeFileSync(join(poolDir, 'pool-b.png'), fakePng(1100, 1500))
+  writeFileSync(join(poolDir, 'index.json'), JSON.stringify([
+    { file: 'pool-a.png', character: '池子角色A', work: '池子作品A', width: 1000, height: 1400 },
+    { file: 'pool-b.png', character: '池子角色B', work: '池子作品B', width: 1100, height: 1500 },
+  ]))
   const beforeCheckin = sent.length
   ws.emit({ op: 0, s: 46, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN1', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN1', member_nickname: '签到员', member_role: 'member' } } })
   await sleep(200)
