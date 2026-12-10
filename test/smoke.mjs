@@ -1965,7 +1965,9 @@ if (napcatSocket) {
       author: { member_openid: 'ADMIN5', member_role: 'admin' },
     },
   })
-  await sleep(800)
+  // 删除链路本身要验证：让夹具承认「这条是机器人自己的消息」，删除才会真的生效
+  napcatOwnMessageIds.add(liveQuotedId)
+  await sleep(900)
   const liveCalls = sent.slice(beforeLive)
   const liveReply = liveCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-LIVE')
   const liveDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg')
@@ -1973,6 +1975,8 @@ if (napcatSocket) {
     String(liveReply?.body?.content ?? '').includes('已撤回被引用的那条消息')
     && liveDeletes.length > beforeLiveDeletes
     && liveDeletes.at(-1)?.params?.message_id === '-416288382', JSON.stringify({ reply: liveReply?.body?.content, deletes: liveDeletes.slice(-2) }))
+  check('撤回成功必须经过回查确认（历史里确实消失了）', napcatHistoryDeleted.has(liveQuotedId),
+    JSON.stringify([...napcatHistoryDeleted]))
   check('生产形状下 REFIDX / msg_idx 都没被当成 id 去删',
     !liveCalls.some((item) => item.method === 'DELETE' && /REFIDX/.test(String(item.target ?? ''))),
     JSON.stringify(liveCalls.map((item) => ({ m: item.method, t: item.target }))))
