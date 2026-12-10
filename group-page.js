@@ -482,6 +482,17 @@ function fmtJoinTime(value) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
+  // 本群 GitHub star 审核
+  const joinStar = data.joinStar || {};
+  $('joinStarOn').checked = allBlocked ? false : joinStar.enabled === true;
+  $('joinStarRepo').value = joinStar.repoUrl || '';
+  $('joinStarStatus').textContent = joinStar.repoSlug
+    ? '当前项目：' + joinStar.repoSlug + (joinStar.enabled ? '（已启用）' : '（未启用）')
+    : '还没有配置本群的 GitHub 项目';
+  for (const id of ['joinStarOn', 'joinStarRepo', 'joinStarSave']) {
+    const el = $(id);
+    if (el) el.disabled = allBlocked;
+  }
   $('cleanupOn').checked = allBlocked ? false : data.cleanup?.enabled === true;
   $('cleanupTime').value = data.cleanup?.time || '03:00';
   $('cleanupDays').value = data.cleanup?.days || 30;
@@ -764,6 +775,10 @@ $('joinLevelSave').onclick = () => act('join-level-save', {
 $('joinLevelSave2').onclick = () => act('join-level-save', {
   enabled: $('joinLevelOn2').checked,
   minLevel: Number($('joinLevelMin2').value) || 30,
+});
+$('joinStarSave').onclick = () => act('join-star-save', {
+  enabled: $('joinStarOn').checked,
+  repoUrl: $('joinStarRepo').value.trim(),
 });
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
 $('verifyFailSave').onclick = () => act('join-verify-fail-save', {
