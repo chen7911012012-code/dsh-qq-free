@@ -8775,6 +8775,12 @@ export async function apply(ctx, config) {
       },
       // 入群检测来源（手动切换）：official=官方机器人 / onebot=OneBot
       joinDetect: { source: joinDetectSource() },
+      // 机器人被拉进新群时先发的提示（新群默认全关，靠这句话让群主知道要来找主人开功能）
+      joinBanner: {
+        enabled: liveConfig.joinBannerEnabled !== false,
+        text: String(liveConfig.joinBannerText ?? '') || '请联系主人开启功能3645411938',
+        sentGroups: Object.keys(state.joinBanners).length,
+      },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
       welcome: {
