@@ -59,6 +59,8 @@ const PACKAGE_VERSION = (() => {
 const CONFIG_FILE = join(DATA_DIR, 'config.json')
 const STATE_FILE = join(DATA_DIR, 'state.json')
 const QA_FILE = join(DATA_DIR, 'qa.json')
+/** 签到精选池：人挑过的图放这里，签到优先从这里抽（池空才走网络图源）。 */
+const CHECKIN_POOL_DIR = join(DATA_DIR, 'checkin-pool')
 
 // 启动验证：每次插件启动都联网核对「是不是最新版 / 是不是原版」
 const UPDATE_REPO = 'chen7911012012-code/dsh-qq-free'
