@@ -62,8 +62,7 @@ check('签到配图：泛化的 clothes/outfit tag 不算「穿好了」',
   !checkPresentable('1girl solo asymmetrical_clothes looking_at_viewer').ok
   && checkPresentable('1girl solo school_uniform serafuku').ok)
 check('签到配图：横构图不要（塞进竖版卡片会变成一条细线）',
-  imageDisplaySize(1920, 934).height < imageDisplaySize(1920, 934).width
-  && !assessCandidate({ tags: '1girl solo dress full_body standing outdoors' }).ok === false)
+  portraitOk(1920, 934) === false && portraitOk(1000, 1400) === true)
 
 const routes = new Map()
 const tools = []
