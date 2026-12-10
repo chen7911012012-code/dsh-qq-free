@@ -106,11 +106,11 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
 
   function fullState() {
     const state = snapshot()
-    // 主网页 = 面板的全部功能，所以这里整份下发（面板 `/qq-free/state` 给什么，这里就给什么）
+    // 主网页 = 面板的全部功能：整份下发，字段和 `/qq-free/state` 完全一致，
+    // 前端不用再猜「这个字段主网页有没有」。
     return {
       ...state,
       qa: api?.qa ? api.qa({ action: 'list' }).list : [],
-      qaEntries: typeof api?.qaEntries === 'function' ? api.qaEntries() : [],
     }
   }
 
