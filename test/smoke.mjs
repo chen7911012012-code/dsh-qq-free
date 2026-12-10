@@ -899,18 +899,31 @@ if (ws) {
     && String(quoteRecallReply?.body?.content ?? '').includes('已撤回被引用的那条消息'), JSON.stringify(quoteRecallReply?.body))
   check('引用撤回不复述被撤回的内容', !quoteRecallCalls.some((item) => String(item.body?.content ?? '').includes('对方已撤回')))
 
-  // 群主引用但没 @机器人：不算指令
+  // 群主引用一条消息，即使不 @机器人 也生效（用户要求的用法是「引用 + /撤回」，
+  // 引用标记本身已经足够明确，不必强迫再 @）
   const beforeQuoteNoMention = sent.length
   ws.emit({
     op: 0, s: 15, t: 'GROUP_MESSAGE_CREATE',
     d: {
-      id: 'EV-QUOTE-NOMENTION', content: '撤回', group_openid: GROUP, mentions: [],
+      id: 'EV-QUOTE-NOMENTION', content: '/撤回', group_openid: GROUP, mentions: [],
       message_reference: { message_id: 'QUOTED-MSG-2' },
       author: { member_openid: 'ADMIN4', member_role: 'admin' },
     },
   })
-  await sleep(150)
-  check('引用后没 @机器人 不触发撤回', !sent.slice(beforeQuoteNoMention).some((item) => item.method === 'DELETE'))
+  await sleep(250)
+  const noMentionReply = sent.slice(beforeQuoteNoMention)
+    .find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-NOMENTION')
+  check('引用 + /撤回 不 @机器人 也生效', Boolean(noMentionReply), JSON.stringify(noMentionReply?.body))
+
+  // 完全没引用、也没 @机器人 的「撤回」：不当作指令（否则会误伤日常聊天）
+  const beforeQuoteBare = sent.length
+  ws.emit({
+    op: 0, s: 15, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-QUOTE-BARE', content: '撤回', group_openid: GROUP, mentions: [], author: { member_openid: 'ADMIN4', member_role: 'admin' } },
+  })
+  await sleep(200)
+  check('没引用也没 @机器人 的「撤回」不触发', !sent.slice(beforeQuoteBare)
+    .some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-BARE'))
 
   // 普通成员引用 + @机器人 撤回：没有权限
   const beforeQuoteDenied = sent.length
