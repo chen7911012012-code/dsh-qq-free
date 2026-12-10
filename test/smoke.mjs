@@ -2006,8 +2006,14 @@ if (napcatSocket) {
     JSON.stringify(liveCalls.map((item) => ({ m: item.method, t: item.target }))))
 
   // 防误删：OneBot 里只有「很久以前的撤回指令」时，不能拿它去删（会删掉别人上一条被引用的消息）
-  // 先把前几条用例留下的新鲜引用记录消耗掉，避免它们落在 2 分钟窗口里干扰本用例
-  quoteRecallUsedClear()
+  // 用一个独立的群，避免和前几条用例留下的新鲜引用记录互相干扰
+  const STALE_GROUP = 'STALEGROUP000001'
+  const STALE_NAPCAT_GID = 1760000001
+  ws.emit({
+    op: 0, s: 15, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-STALE-SEEN', content: '路过', group_openid: STALE_GROUP, group_name: '过期测群', mentions: [], author: { member_openid: 'ANY1', member_role: 'member' } },
+  })
+  await sleep(150)
   const staleSeconds = Math.floor(Date.now() / 1000) - 3600
   napcatExtraHistory = [
     {
@@ -2018,7 +2024,7 @@ if (napcatSocket) {
     },
   ]
   napcatSocket.emit({
-    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9400,
+    post_type: 'message', message_type: 'group', group_id: STALE_NAPCAT_GID, message_id: 9400,
     user_id: 3998645939, time: staleSeconds,
     sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'admin' },
     message: [{ type: 'reply', data: { id: 'STALE-QUOTED-1' } }, { type: 'text', data: { text: ' 撤回' } }],
