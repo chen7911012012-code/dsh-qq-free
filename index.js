@@ -4301,6 +4301,72 @@ export async function apply(ctx, config) {
     const info = await napcatClient.getMemberInfo(groupId, selfId).catch(() => null)
     return String(info?.role ?? '')
   }
+
+  /**
+   * 群主 / 管理员引用一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
+   * 只撤回、不复述内容（用户要求：不要复述）。
+   *
+   * 流程：
+   *   1. 拿到被引用那条的**可删消息 id**（官方 message_reference，或 OneBot 的 reply 段）
+   *   2. 调 recallAndVerify：删除 + 回查群历史确认真的没了
+   *      （只看接口返回值会把「静默忽略」当成成功——机器人不是管理员时就是这样）
+   *   3. 拿不到 id 就说明卡在哪一步
+   */
+  async function handleQuoteRecall({ data, groupOpenid, memberOpenid, memberName, content }) {
+    const ref = extractQuoteRef(data)
+    const quoteHint = looksLikeQuote(data)
+    const steps = []
+    let recalled = false
+    let removedId = ''
+    // 1) 官方给的可删 id
+    const officialIds = ref.messageIds.filter((id) => !/^REFIDX_/i.test(id))
+    if (officialIds.length > 0) {
+      const result = await recallAndVerify({ groupOpenid, messageId: officialIds[0], label: '引用撤回（官方 id）' })
+      steps.push(`官方 id ${officialIds[0].slice(0, 24)} → ${result.detail}`)
+      if (result.ok) { recalled = true; removedId = officialIds[0] }
+    }
+    // 2) OneBot 识别（官方没 id、或官方 id 删不掉时）
+    if (!recalled) {
+      const onebot = await findQuotedIdViaOneBot({
+        groupOpenid, memberOpenid, memberName, content, at: data?.timestamp ?? data?.time,
+      })
+      steps.push(`OneBot 识别 → ${onebot.id ? `拿到 id ${onebot.id}` : onebot.reason}`)
+      if (onebot.id.length > 0) {
+        const result = await recallAndVerify({ groupOpenid, messageId: onebot.id, label: '引用撤回（OneBot 识别）' })
+        steps.push(`删 ${onebot.id} → ${result.detail}`)
+        if (result.ok) { recalled = true; removedId = onebot.id }
+      }
+    }
+    // 记录用过的引用 id：同一条引用不能被下一条「撤回」再删一次
+    if (removedId.length > 0) {
+      const groupId = await resolveNapcatGroupIdSmart(
+        state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid),
+        await napcatGroups().catch(() => []),
+      ).catch(() => '')
+      quoteRecallUsed.set(`${groupId || groupOpenid}:${removedId}`, Date.now())
+      for (const [key, at] of quoteRecallUsed) {
+        if (Date.now() - at > 10 * 60_000) quoteRecallUsed.delete(key)
+      }
+    }
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: groupOpenid,
+      name: '群管理',
+      text: recalled
+        ? `引用撤回：已撤回并回查确认（${steps.join('；')}）${operatorNote(data)}`
+        : `引用撤回失败：${steps.join('；') || '没有可用的引用信息'}`,
+      ok: recalled,
+      error: recalled ? '' : (steps.join('；') || '引用信息为空'),
+      kind: 'group-admin',
+    })
+    if (recalled) return `已撤回被引用的那条消息${operatorNote(data)}。`
+    if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
+    const head = steps.length > 0 ? `${steps.map((line) => `· ${line}`).join('\n')}\n` : ''
+    return `撤回失败。\n${head}注意：机器人必须是本群管理员才能删别人的消息；不是管理员时接口会假装成功，但消息不会消失。`
+  }
+
+  {
     const ref = extractQuoteRef(data)
     const quoteHint = looksLikeQuote(data)
     const steps = []
