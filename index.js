@@ -7814,6 +7814,127 @@ export async function apply(ctx, config) {
       if (action === 'push') return githubSync.pushAll()
       return { status: githubSync.status() }
     },
+    // ── 主网页补齐面板剩下的全部功能 ────────────────────────────────────
+    // 面板有的东西主网页都要有，所以这一组方法的入参/出参直接照抄面板路由。
+    config(body) {
+      return applyPanelConfig(body)
+    },
+    remoteSettings(body) {
+      return saveRemoteSettings(body)
+    },
+    owner(body) {
+      const ownerOpenid = String(body.ownerOpenid ?? '').trim()
+      if (ownerOpenid.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(ownerOpenid)) throw new Error('主人 openid 不合法')
+      saveConfigPatch({ ownerOpenid })
+      return { saved: true }
+    },
+    groupManagers(body) {
+      const action = String(body.action ?? 'list')
+      if (action === 'save') {
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
+        const memberOpenid = assertMemberOpenid(body.memberOpenid)
+        const name = String(body.name ?? '').trim().slice(0, 60)
+        if (!isGroupDelegate(groupOpenid, memberOpenid)) {
+          state.groupManagers.push({ groupOpenid, memberOpenid, name, addedBy: 'panel', addedAt: new Date().toISOString() })
+          persistState()
+        }
+        return { saved: true }
+      }
+      if (action === 'remove') {
+        state.groupManagers = state.groupManagers.filter((item) => !(item.groupOpenid === String(body.groupOpenid ?? '')
+          && item.memberOpenid === String(body.memberOpenid ?? '')))
+        persistState()
+        return { removed: true }
+      }
+      return { list: state.groupManagers }
+    },
+    announcements(body) {
+      return handleAnnouncements(body)
+    },
+    featureBlocks(body) {
+      return handleFeatureBlocks(body)
+    },
+    async groupInfo(body) {
+      const groupOpenid = assertGroupOpenid(body.groupOpenid)
+      return { text: await groupInfoReply(groupOpenid) }
+    },
+    async joinVerifyCancel() {
+      return { cancelled: cancelPendingVerifications() }
+    },
+    async cleanupRun() {
+      return runInactiveCleanup(true)
+    },
+    async chat(body) {
+      const messages = Array.isArray(body.messages) ? body.messages : []
+      if (messages.length === 0) throw new Error('messages 不能为空')
+      const transcript = messages
+        .slice(-20)
+        .map((message) => `${message.role === 'assistant' ? '助手' : '用户'}：${String(message.text ?? '')}`)
+        .join('\n')
+      const prompt = `下面是网页试聊记录，请以助手身份回复最后一条用户消息（只输出回复本身）：\n${transcript}`
+      const text = await generateText({ system: personaText(), prompt, maxTokens: 600 })
+      return { text }
+    },
+    async desktopReply(body) {
+      const question = String(body.question ?? '').trim()
+      if (question.length === 0) throw new Error('question 不能为空')
+      return { text: await desktopAgentReply(question) }
+    },
+    async importTargets() {
+      const profileDir = process.env.DSH_PROFILE_DIR
+      const candidates = [
+        join(homedir(), '.dsh-qqbot', 'model-prefs.json'),
+        ...(profileDir ? [join(profileDir, '.dsh-qqbot', 'model-prefs.json')] : []),
+      ]
+      let imported = 0
+      let scanned = false
+      let firstImported = null
+      for (const file of candidates) {
+        if (!existsSync(file)) continue
+        scanned = true
+        const prefs = readJson(file, {})
+        const sessionIds = prefs && typeof prefs === 'object' && prefs.sessionIds && typeof prefs.sessionIds === 'object' ? prefs.sessionIds : {}
+        for (const key of Object.keys(sessionIds)) {
+          const match = /^qqbot:[^:]+:(group|c2c):([A-Za-z0-9_-]{8,})$/.exec(key)
+          if (match === null) continue
+          const scope = match[1]
+          const openid = match[2]
+          if (state.targets.some((target) => target.scope === scope && target.openid === openid)) continue
+          const saved = upsertTarget({
+            scope,
+            openid,
+            name: `${scope === 'group' ? 'QQ 群' : 'QQ 私聊'} ${openid.slice(-6)}`,
+          })
+          if (firstImported === null) firstImported = saved
+          imported += 1
+        }
+      }
+      if (!scanned) throw new Error('没有找到官方 QQ 插件的数据文件（~/.dsh-qqbot/model-prefs.json），请手动添加 openid')
+      if (firstImported !== null) {
+        const current = pickConfig(readJson(CONFIG_FILE, {}))
+        if (!current.defaultTarget) writeJson(CONFIG_FILE, { ...current, defaultTarget: firstImported.id })
+        reloadConfig()
+      }
+      persistState()
+      return { imported }
+    },
+    async update(body) {
+      const action = String(body.action ?? 'check')
+      if (action === 'download') return { result: await downloadUpdate() }
+      return { result: await checkUpdate() }
+    },
+    async resetAccount(body) {
+      if (body.confirm !== true) {
+        const error = new Error('清理旧账号数据会删除本地的群列表、成员、签到、入群申请、处罚记录（不影响 QQ 群本身），确认请再点一次。')
+        error.statusCode = 409
+        error.requiresConfirm = true
+        throw error
+      }
+      const cleared = resetAccountBoundData('手动清理旧账号数据')
+      try { chatChannel.stop() } catch { /* ignore */ }
+      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+      return { cleared }
+    },
   }
 
   function findGroupPage(token) {
