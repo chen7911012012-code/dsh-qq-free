@@ -758,7 +758,7 @@ export function createChatChannel(deps) {
       }
     }
 
-    // 群全量消息里，默认必须 @ 当前机器人；禁/解/踢、同意/拒绝 允许不 @
+    // 群全量消息里，默认必须 @ 当前机器人；禁/解/踢、同意/拒绝、引用+撤回 允许不 @
     if (scope === 'group' && type === 'GROUP_MESSAGE_CREATE'
       && !mentionsBot(data) && !isOpenModerationCommand(data)) return
 
@@ -767,8 +767,9 @@ export function createChatChannel(deps) {
     const commandText = stripMentions(data.content).trim().replace(/^[/／]\s*/, '')
     const wantsGroupInfo = /^(群信息|获取群信息)$/.test(commandText)
     const wantsJoinApproval = /^(同意|通过|拒绝|不同意)(\s|$)/.test(commandText)
-    const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(commandText)
-    const wantsQuoteRecall = /^(撤回|撤回消息|撤回这条|撤回本条|删除这条|删掉这条|删这条)$/.test(commandText)
+    const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(commandText)
+    // 引用 + 撤回：文本是「撤回」，且带引用标记。同时也认 @机器人 的写法（兼容之前的行为）
+    const wantsQuoteRecall = isRecallCommandText(commandText) && (hasQuoteMark(data) || mentionsBot(data))
     const wantsManagerConfig = /^(添加代管|取消代管|代管列表)$/.test(commandText)
     const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
     // 「群管理」现在常开：这里按功能放行，别再被旧的 commands 开关挡住
