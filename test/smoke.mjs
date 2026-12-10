@@ -1756,12 +1756,29 @@ if (napcatSocket) {
         checked: false,
       }],
     },
-    get_group_msg_history: () => [{
-      message_id: 9001,
-      sender: { user_id: 3998645939, nickname: '目标' },
-      time: Math.floor(Date.now() / 1000),
-      message: [{ type: 'forward', data: { id: 'FWD1' } }],
-    }],
+    // 群历史 + 删除：如实模拟实测的 QQ 行为——
+    //   · delete_msg 永远返回 retcode:0（NapCat 不区分成功/被静默忽略）
+    //   · 删「自己发的」消息 → 历史里消失
+    //   · 删「别人的」消息（机器人不是管理员时）→ 接口报成功，但历史里还在
+    get_group_msg_history: () => [
+      ...(napcatHistoryDeleted.size > 0
+        ? []
+        : []),
+      {
+        message_id: 9001,
+        sender: { user_id: 3998645939, nickname: '目标' },
+        time: Math.floor(Date.now() / 1000),
+        message: [{ type: 'forward', data: { id: 'FWD1' } }],
+      },
+      ...napcatExtraHistory.filter((item) => !napcatHistoryDeleted.has(String(item.message_id))),
+    ],
+    delete_msg: (params) => {
+      napcatDeleteCalls.push(String(params?.message_id ?? ''))
+      // 机器人是 member：删别人的消息会被静默忽略；删自己的才真消失
+      const id = String(params?.message_id ?? '')
+      if (napcatOwnMessageIds.has(id)) napcatHistoryDeleted.add(id)
+      return null
+    },
     get_forward_msg: () => [{
       message: [
         { type: 'text', data: { text: napcatForwardText } },
