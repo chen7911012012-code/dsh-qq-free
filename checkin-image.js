@@ -655,6 +655,7 @@ export function loadCheckinPool(poolDir) {
  */
 function pickFromPool(pool, used) {
   const fresh = pool.filter((item) => !used.has(`pool:${item.file}`))
+  // 池子里的图都用过一轮了就重新开始（池子小的时候必须允许复用，否则签到最后会没图）
   const candidates = fresh.length > 0 ? fresh : pool
   for (const entry of shuffle(candidates)) {
     try {
