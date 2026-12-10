@@ -62,7 +62,10 @@ const NSFW_KEYWORDS = [
   // 身材特写：这类图在群里观感就是擦边
   'large_breast', 'huge_breast', 'medium_breast', 'small_breast', 'breasts', 'bust',
   'bare_shoulder', 'bare_back', 'bare_leg', 'bare_thigh', 'midriff', 'navel',
-  'thighhigh', 'zettai', 'garter',
+  // 大腿/腿部特写：thighs、thighhighs、hand_on_own_thigh 一律不发
+  'thigh', 'thighhigh', 'zettai', 'garter', 'pantyhose', 'bare_arm',
+  // 兔女郎/束缚类服装
+  'bunny_', 'playboy', 'bondage', 'shibari',
   // 性暗示 / 场景
   'seductive', 'bedroom', 'aroused', 'orgasm', 'spread_legs', 'presenting',
   'all_fours', 'on_back', 'straddling', 'poolside',
