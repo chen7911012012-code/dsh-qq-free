@@ -1,10 +1,14 @@
 /**
- * 签到配图：每次挑一张**好看**的二次元图片，并带上「出自哪个游戏 / 角色叫什么」。
+ * 签到配图：每次挑一张**干净又好看**的二次元图片，并带上「出自哪个游戏 / 角色叫什么」。
  *
- * 主图源是 safebooru 的**角色检索**：按角色 tag 拉评分高的单人插画，
- * 顺便就拿到了角色名与作品名（不用再猜图里是谁）。
- * 备用图源（nekos.best / nekos.life / Bing）只在本命角色都拉不到时兜底，
- * 这种情况下不给角色信息。
+ * 用户反馈过两次「图有点涩」，所以这里的取舍是：
+ * **宁可少发图、发冷门角色的正经插画，也不发一张擦边图。**
+ *
+ * 三道闸门（按顺序）：
+ *   1. 图源查询阶段就带一堆 `-tag`，把泳装/内衣/特写/躺卧这类整类排掉；
+ *   2. 本地 `checkPresentable()`：必须看得出穿了**具体衣物**，且没有擦边 tag；
+ *   3. 本地 `assessCandidate()`：还要有正常构图（全身/站姿/半身）、竖构图、够清晰、
+ *      风格分够高（户外/白天/微笑加分，室内/浓妆/油光/特写扣分）。
  *
  * 每个候选都会**真的下载校验**（是图片、够大、不超过 10MB、能读出宽高），
  * 校验通过的才拿去拼 Markdown —— 平台对拉不到的图会直接渲染失败。
@@ -22,7 +26,13 @@ const MAX_BYTES = 9_000_000
 /** 太小的图（表情包、缩略图）不要。 */
 const MIN_EDGE = 200
 /** 角色图要求更严：短边太小说明是缩略图/截图，看着不精致。 */
-const MIN_EDGE_CHARACTER = 700
+const MIN_EDGE_CHARACTER = 800
+/** 横构图塞进竖版卡片会变成一条细线，低于这个宽高比（高/宽）就不要。 */
+const MIN_PORTRAIT_RATIO = 0.95
+/** 太细长的长条图（漫画条、立绘裁切）也不要。 */
+const MAX_PORTRAIT_RATIO = 2.6
+/** 风格分门槛：低于这个分数说明构图/氛围不行，宁可不发。 */
+const MIN_STYLE_SCORE = 3
 /** Markdown 里的显示尺寸上限（等比缩放后不超过这个框）。 */
 const DISPLAY_MAX_WIDTH = 320
 const DISPLAY_MAX_HEIGHT = 420
@@ -33,88 +43,105 @@ const STOCK_HOSTS = [
   'stock.adobe', '123rf', 'depositphotos', 'freepik', 'gettyimages', 'pixabay',
 ]
 
-/** 不想发到群里的画面：泳装/内衣/擦边、纯线稿、带大段文字。 */
-const EXCLUDE_TAGS = [
-  '-bikini', '-swimsuit', '-swimwear', '-underwear', '-panties', '-lingerie', '-bra',
-  '-nude', '-topless', '-nipples', '-cleavage', '-wet', '-see_through', '-leotard', '-bodysuit',
-  '-monochrome', '-greyscale', '-sketch', '-comic', '-text', '-watermark', '-censored',
-  // 补：容易擦边或观感差的构图/画风
-  '-loli', '-child', '-shota', '-underage',
-  '-ass', '-butt', '-thighs', '-thighhighs', '-garter', '-stockings',
-  '-breasts', '-bare_shoulders', '-bare_back', '-bare_legs', '-midriff', '-navel',
-  '-bunny', '-bed', '-shower', '-bath', '-poolside',
-  '-chibi', '-lineart', '-4koma', '-manga',
-]
-
 /**
- * 擦边判定用「子串」而不是整词相等。
+ * 擦边判定用「下划线分段」比对，不看整串子串 ——
+ * `ass` 会命中 `classroom`，`bra` 会命中 `bracelet`，整串 includes 会误伤一大片。
  *
- * 踩过的坑：safebooru 的 tag 大量是复合词 —— `frilled_swimsuit`、`bikini_top`、
- * `see_through_skirt`、`large_breasts`，只按整词比对会全部漏过，群里就会出现
- * 泳装/内衣/胸腰特写。这里改为「关键词包含」判定。
+ * 踩过的坑：safebooru 的 tag 大量是复合词（`frilled_swimsuit`、`bikini_top`、
+ * `large_breasts`、`shiny_skin`），所以除了整段相等，还要看「前缀包含」。
  */
-const NSFW_KEYWORDS = [
+const HARD_BLOCK_SEGMENTS = new Set([
   // 泳装 / 内衣 / 裸露
-  'swimsuit', 'swimwear', 'bikini', 'underwear', 'panties', 'panty', 'lingerie',
-  'corset', 'garter', 'nude', 'naked', 'topless', 'bottomless', 'nipple', 'areola',
-  'cleavage', 'underboob', 'sideboob', 'cameltoe', 'pantyshot', 'upskirt', 'skirt_lift',
-  'see_through', 'translucent', 'leotard', 'bodysuit', 'no_bra', 'undressing',
-  // 身材特写：这类图在群里观感就是擦边
-  'large_breast', 'huge_breast', 'medium_breast', 'small_breast', 'breasts', 'bust',
-  'bare_shoulder', 'bare_back', 'bare_leg', 'bare_thigh', 'midriff', 'navel',
-  // 大腿/腿部特写：thighs、thighhighs、hand_on_own_thigh 一律不发
-  'thigh', 'thighhigh', 'zettai', 'garter', 'pantyhose', 'bare_arm',
-  // 兔女郎/束缚类服装
-  'bunny_', 'playboy', 'bondage', 'shibari',
+  'swimsuit', 'swimwear', 'bikini', 'underwear', 'panties', 'panty', 'lingerie', 'corset', 'bra',
+  'nude', 'naked', 'topless', 'bottomless', 'nipple', 'nipples', 'areola', 'areolae',
+  'cleavage', 'underboob', 'sideboob', 'cameltoe', 'pantyshot', 'upskirt', 'leotard',
+  'bodysuit', 'undressing', 'no_bra', 'pasties',
+  // 身材特写
+  'breasts', 'bust', 'midriff', 'navel', 'thighs', 'thigh', 'thighhighs', 'thighhigh',
+  'garter', 'pantyhose', 'zettai', 'armpits', 'collarbone', 'gluteal', 'skindentation',
   // 性暗示 / 场景
-  'seductive', 'bedroom', 'aroused', 'orgasm', 'spread_legs', 'presenting',
-  'all_fours', 'on_back', 'straddling', 'poolside',
-  // 年龄相关：一律不发
-  'loli', 'child', 'shota', 'underage', 'aged_down',
-]
-
-/** 必须能看出「穿着规整」的 tag；送进群里的图至少命中一个。 */
-const CLOTHING_KEYWORDS = [
-  'dress', 'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'coat', 'cardigan', 'vest',
-  'skirt', 'pants', 'shorts', 'jeans', 'trousers',
-  'uniform', 'serafuku', 'sailor', 'blazer', 'necktie', 'bowtie', 'suit', 'tuxedo',
-  'kimono', 'yukata', 'hakama', 'cheongsam', 'hanfu', 'maid', 'apron', 'robe', 'cape', 'cloak',
-  'scarf', 'gloves', 'outfit', 'clothes', 'clothing', 'costume',
-]
-
-/** 画风加分：全身/站姿/自然光，比大头特写更适合当签到图。 */
-const STYLE_BONUS_KEYWORDS = [
-  'full_body', 'cowboy_shot', 'standing', 'looking_at_viewer', 'smile', 'outdoors',
-  'scenery', 'sky', 'flowers', 'cherry_blossoms', 'sunlight', 'depth_of_field', 'detailed',
-  'day', 'cloud', 'tree', 'street', 'window', 'sitting',
-]
-/** 画风扣分：擦边或奇怪构图。 */
-const STYLE_PENALTY_KEYWORDS = [
-  'close-up', 'portrait', 'upper_body', 'from_behind', 'pov', 'tentacle', 'ass', 'butt',
-  'underwear', 'lingerie', 'bed', 'shower', 'spread', 'all_fours', 'lying', 'top-down',
+  'seductive', 'bedroom', 'aroused', 'orgasm', 'spread', 'presenting', 'straddling',
+  'poolside', 'onsen', 'shower', 'bath', 'bed', 'bathtub',
+  // 年龄
+  'loli', 'child', 'shota', 'underage',
+  // 画面本身不适合当签到图
+  'monochrome', 'greyscale', 'sketch', 'lineart', 'chibi', 'comic', '4koma', 'manga',
+  'watermark', 'censored', 'text',
+])
+const HARD_BLOCK_PREFIXES = [
+  'see_through', 'skirt_lift', 'all_fours', 'bare_shoulder', 'bare_back', 'bare_leg',
+  'bare_thigh', 'bare_arm', 'large_breast', 'huge_breast', 'medium_breast', 'small_breast',
+  'partially_unbutton', 'aged_down', 'bunny_', 'playboy', 'bondage', 'shibari',
+  'cleavage_cutout', 'plunging_neckline', 'torn_clothes', 'wet_clothes', 'under_boob',
+  'top_down_bottom_up', 'covered_nipple',
 ]
 
 /**
- * 双重保险的本地过滤（safebooru 的 -tag 语法对部分 tag 不生效）：
- * 必须有「穿了衣服」的 tag，同时不能出现擦边关键词。
+ * 擦边「风险 tag」：单个不算死，但叠起来观感就脏了（油光皮肤 + 浓妆 + 项圈 + 特写）。
+ * 命中超过 MAX_SOFT_RISK 个就不要。
  */
-const CLOTHING_TAGS = [
-  'dress', 'shirt', 'skirt', 'uniform', 'serafuku', 'jacket', 'coat', 'sweater', 'hoodie',
-  'kimono', 'yukata', 'apron', 'robe', 'cape', 'scarf', 'pants', 'shorts', 'blouse', 'vest',
-  'cardigan', 'necktie', 'suit', 'military_uniform', 'maid', 'outfit', 'clothes', 'school_uniform',
+const SOFT_RISK_SEGMENTS = new Set([
+  'makeup', 'lipstick', 'eyeshadow', 'mascara', 'nail_polish', 'shiny', 'sweat', 'saliva',
+  'tongue', 'choker', 'heart', 'puckered_lips', 'parted_lips', 'thick_lips', 'blush',
+  'sitting', 'kneeling', 'squatting', 'leaning_forward', 'legs_crossed', 'leg_up',
+  'hand_up', 'hands_up', 'arms_up', 'head_tilt', 'stretching', 'arched_back',
+  'close_up', 'portrait', 'upper_body', 'from_behind', 'from_side', 'from_below', 'pov',
+  'indoors', 'dark', 'night',
+])
+const SOFT_RISK_PREFIXES = ['shiny_skin', 'skin_tight', 'tight_clothes', 'body_conscious', 'open_clothes', 'open_shirt', 'open_jacket', 'open_coat']
+const MAX_SOFT_RISK = 2
+
+/**
+ * 「确实包住了身体」的具体衣物。`clothes` / `outfit` / `costume` 这类泛词**不算** ——
+ * 恰恰是 `asymmetrical_clothes` 这种 tag 让一张比基尼改色的图混了进来。
+ */
+const GARMENT_TAGS = new Set([
+  'dress', 'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'coat', 'cardigan', 'vest',
+  'uniform', 'serafuku', 'sailor', 'blazer', 'necktie', 'bowtie', 'suit', 'tuxedo',
+  'kimono', 'yukata', 'hakama', 'cheongsam', 'hanfu', 'robe', 'cape', 'cloak',
+  'long_sleeves', 'sleeves', 'overalls', 'apron', 'scarf', 'gloves', 'jumper', 'parka',
+  'trench_coat', 'turtleneck', 'knit', 'wool', 'long_skirt', 'pants', 'jeans', 'trousers',
+  'skirt', 'shorts', 'sailor_collar', 'collared_shirt', 'pleated_skirt', 'frilled_dress',
+])
+
+/** 构图：至少要能看出完整的人或上半身，而不是一张脸/一块皮肤。 */
+const COMPOSITION_TAGS = new Set(['full_body', 'cowboy_shot', 'standing', 'walking', 'upper_body'])
+const FULL_BODY_TAGS = new Set(['full_body', 'cowboy_shot', 'standing', 'walking'])
+
+/** 风格加分：白天、户外、有场景、在笑 —— 这类图当签到图最好看。 */
+const STYLE_BONUS_KEYWORDS = [
+  'full_body', 'cowboy_shot', 'standing', 'walking', 'looking_at_viewer', 'smile',
+  'outdoors', 'scenery', 'sky', 'blue_sky', 'cloud', 'sunlight', 'day', 'flowers',
+  'flower', 'cherry_blossoms', 'tree', 'street', 'building', 'window', 'water', 'sea',
+  'mountain', 'field', 'garden', 'park', 'forest', 'city', 'rooftop', 'absurdres',
+  'highres', 'official_art', 'backlighting', 'wind', 'depth_of_field',
 ]
-const NSFW_TAGS = [
-  'bikini', 'swimsuit', 'swimwear', 'underwear', 'panties', 'bra', 'lingerie', 'nude', 'topless',
-  'nipples', 'areolae', 'cleavage', 'leotard', 'bodysuit', 'bare_shoulders', 'midriff', 'see-through',
-  'see_through', 'wet', 'cameltoe', 'pantyshot', 'upskirt', 'underboob', 'sideboob', 'bare_back',
-  'bare_legs', 'no_bra', 'covered_nipples', 'large_breasts', 'huge_breasts', 'cleavage_cutout',
+/** 风格扣分：特写、室内、暗调、擦边构图。 */
+const STYLE_PENALTY_KEYWORDS = [
+  'close-up', 'close_up', 'portrait', 'upper_body', 'from_behind', 'from_below', 'pov',
+  'bed', 'shower', 'spread', 'all_fours', 'lying', 'top-down', 'monochrome', 'greyscale',
+  'makeup', 'shiny', 'choker', 'indoors', 'dark', 'night',
+]
+
+/** 查询阶段就把这些整类排掉（booru 的 -tag 语法）。 */
+const QUERY_EXCLUDE = [
+  'bikini', 'swimsuit', 'swimwear', 'underwear', 'panties', 'lingerie', 'bra', 'corset',
+  'nude', 'naked', 'topless', 'nipples', 'areola', 'cleavage', 'underboob', 'sideboob',
+  'see_through', 'see-through', 'leotard', 'bodysuit', 'navel', 'midriff', 'bare_shoulders',
+  'bare_legs', 'bare_back', 'bare_thighs', 'thighs', 'thighhighs', 'thigh-highs',
+  'pantyhose', 'zettai_ryouiki', 'shiny_skin', 'wet', 'sweat', 'armpits', 'collarbone',
+  'cameltoe', 'pantyshot', 'upskirt', 'spread_legs', 'all_fours', 'seductive', 'bedroom',
+  'bed', 'shower', 'bath', 'poolside', 'on_back', 'on_stomach', 'on_side', 'kneeling',
+  'lying', 'loli', 'child', 'shota', 'underage', 'chibi', 'monochrome', 'greyscale',
+  'sketch', 'lineart', 'comic', '4koma', 'manga', 'text', 'watermark', 'censored',
+  'close-up', 'portrait', 'from_behind', 'pov', 'makeup', 'choker', 'lipstick',
 ]
 
 const BING_QUERIES = [
-  '二次元 插画 高清',
-  'anime girl illustration wallpaper',
-  'pixiv 二次元 少女',
-  'anime wallpaper 4k',
+  '二次元 插画 全身 高清',
+  'anime girl full body illustration wallpaper',
+  'pixiv 二次元 少女 立绘',
+  'anime wallpaper 竖屏 4k',
 ]
 
 /**
@@ -123,24 +150,26 @@ const BING_QUERIES = [
  */
 const CHARACTERS = [
   // 原神
-  { tag: 'ganyu_(genshin_impact)', name: '甘雨', work: '原神', min: 5 },
-  { tag: 'mona_(genshin_impact)', name: '莫娜', work: '原神', min: 5 },
-  { tag: 'hu_tao_(genshin_impact)', name: '胡桃', work: '原神', min: 5 },
-  { tag: 'raiden_shogun', name: '雷电将军', work: '原神', min: 5 },
-  { tag: 'fischl_(genshin_impact)', name: '菲谢尔', work: '原神', min: 5 },
-  { tag: 'kamisato_ayaka', name: '神里绫华', work: '原神', min: 3 },
-  { tag: 'yae_miko', name: '八重神子', work: '原神', min: 3 },
+  { tag: 'ganyu_(genshin_impact)', name: '甘雨', work: '原神', min: 3 },
+  { tag: 'mona_(genshin_impact)', name: '莫娜', work: '原神', min: 3 },
+  { tag: 'hu_tao_(genshin_impact)', name: '胡桃', work: '原神', min: 3 },
+  { tag: 'raiden_shogun', name: '雷电将军', work: '原神', min: 3 },
+  { tag: 'fischl_(genshin_impact)', name: '菲谢尔', work: '原神', min: 2 },
+  { tag: 'kamisato_ayaka', name: '神里绫华', work: '原神', min: 2 },
+  { tag: 'yae_miko', name: '八重神子', work: '原神', min: 2 },
   { tag: 'furina_(genshin_impact)', name: '芙宁娜', work: '原神', min: 1 },
   { tag: 'kokomi_(genshin_impact)', name: '珊瑚宫心海', work: '原神', min: 1 },
+  { tag: 'nahida_(genshin_impact)', name: '纳西妲', work: '原神', min: 1 },
   // 崩坏：星穹铁道 / 崩坏3
   { tag: 'bronya_zaychik', name: '布洛妮娅', work: '崩坏：星穹铁道', min: 1 },
-  { tag: 'kiana_kaslana', name: '琪亚娜', work: '崩坏3', min: 3 },
-  { tag: 'raiden_mei', name: '雷电芽衣', work: '崩坏3', min: 3 },
+  { tag: 'kiana_kaslana', name: '琪亚娜', work: '崩坏3', min: 2 },
+  { tag: 'raiden_mei', name: '雷电芽衣', work: '崩坏3', min: 2 },
+  { tag: 'march_7th_(honkai:_star_rail)', name: '三月七', work: '崩坏：星穹铁道', min: 1 },
   // 蔚蓝档案
-  { tag: 'shiroko_(blue_archive)', name: '砂狼白子', work: '蔚蓝档案', min: 3 },
-  { tag: 'yuuka_(blue_archive)', name: '早濑优香', work: '蔚蓝档案', min: 3 },
-  { tag: 'asuna_(blue_archive)', name: '一之濑明日奈', work: '蔚蓝档案', min: 2 },
-  { tag: 'hina_(blue_archive)', name: '空崎日奈', work: '蔚蓝档案', min: 2 },
+  { tag: 'shiroko_(blue_archive)', name: '砂狼白子', work: '蔚蓝档案', min: 2 },
+  { tag: 'yuuka_(blue_archive)', name: '早濑优香', work: '蔚蓝档案', min: 2 },
+  { tag: 'asuna_(blue_archive)', name: '一之濑明日奈', work: '蔚蓝档案', min: 1 },
+  { tag: 'hina_(blue_archive)', name: '空崎日奈', work: '蔚蓝档案', min: 1 },
   { tag: 'hoshino_(blue_archive)', name: '小鸟游星野', work: '蔚蓝档案', min: 1 },
   { tag: 'azusa_(blue_archive)', name: '白洲梓', work: '蔚蓝档案', min: 1 },
   { tag: 'mika_(blue_archive)', name: '圣园未花', work: '蔚蓝档案', min: 1 },
@@ -148,19 +177,32 @@ const CHARACTERS = [
   { tag: 'amiya_(arknights)', name: '阿米娅', work: '明日方舟', min: 2 },
   { tag: 'surtr_(arknights)', name: '史尔特尔', work: '明日方舟', min: 2 },
   // 碧蓝航线
-  { tag: 'belfast_(azur_lane)', name: '贝尔法斯特', work: '碧蓝航线', min: 5 },
-  { tag: 'sirius_(azur_lane)', name: '天狼星', work: '碧蓝航线', min: 3 },
+  { tag: 'belfast_(azur_lane)', name: '贝尔法斯特', work: '碧蓝航线', min: 3 },
+  { tag: 'sirius_(azur_lane)', name: '天狼星', work: '碧蓝航线', min: 2 },
   { tag: 'enterprise_(azur_lane)', name: '企业', work: '碧蓝航线', min: 2 },
   // 其他常见二次元角色
-  { tag: 'hatsune_miku', name: '初音未来', work: 'VOCALOID', min: 8 },
-  { tag: 'rem_(re:zero)', name: '雷姆', work: 'Re:从零开始的异世界生活', min: 5 },
-  { tag: 'megumin', name: '惠惠', work: '为美好的世界献上祝福！', min: 5 },
-  { tag: 'sakurajima_mai', name: '樱岛麻衣', work: '青春猪头少年不会梦到兔女郎学姐', min: 3 },
+  { tag: 'hatsune_miku', name: '初音未来', work: 'VOCALOID', min: 5 },
+  { tag: 'rem_(re:zero)', name: '雷姆', work: 'Re:从零开始的异世界生活', min: 3 },
+  { tag: 'megumin', name: '惠惠', work: '为美好的世界献上祝福！', min: 3 },
+  { tag: 'sakurajima_mai', name: '樱岛麻衣', work: '青春猪头少年不会梦到兔女郎学姐', min: 2 },
   { tag: 'kafuu_chino', name: '香风智乃', work: '请问您今天要来点兔子吗？', min: 2 },
-  { tag: 'ahri', name: '阿狸', work: '英雄联盟', min: 5 },
+  { tag: 'ahri', name: '阿狸', work: '英雄联盟', min: 3 },
   { tag: 'asuna_(sword_art_online)', name: '亚丝娜', work: '刀剑神域', min: 1 },
   { tag: 'frieren', name: '芙莉莲', work: '葬送的芙莉莲', min: 1 },
   { tag: 'yamada_anna', name: '山田杏奈', work: '我心里危险的东西', min: 1 },
+  { tag: 'kitagawa_marin', name: '喜多川海梦', work: '更衣人偶坠入爱河', min: 1 },
+  { tag: 'yuki_(k-on!)', name: '平泽唯', work: '轻音少女', min: 1 },
+  { tag: 'reimu_hakurei', name: '博丽灵梦', work: '东方Project', min: 2 },
+  { tag: 'kirisame_marisa', name: '雾雨魔理沙', work: '东方Project', min: 2 },
+]
+
+/** 通用兜底查询：不锁角色，只锁「穿好了 + 全身 + 有场景」。 */
+const GENERIC_QUERIES = [
+  '1girl solo rating:safe dress full_body standing score:>20',
+  '1girl solo rating:safe uniform full_body score:>15',
+  '1girl solo rating:safe shirt full_body scenery score:>15',
+  '1girl solo rating:safe kimono full_body score:>10',
+  '1girl solo rating:safe coat full_body standing score:>10',
 ]
 
 function isHttpUrl(value) {
@@ -330,71 +372,46 @@ async function probeImageWith(url, timeoutMs, userAgent, minEdge) {
 
 // ── 图源 ────────────────────────────────────────────────────────────────────
 
-/** safebooru 角色检索：返回带评分、带角色信息的候选。 */
-async function searchSafeBooru(tags, limit = 40) {
+/** safebooru 检索：返回带评分、带 tag 的候选。 */
+async function searchSafeBooru(tags, limit = 100) {
   const url = `https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=${limit}&tags=${encodeURIComponent(tags)}`
   const response = await fetch(url, {
     signal: AbortSignal.timeout(9000),
     headers: { 'user-agent': BROWSER_UA },
   }).catch(() => null)
   if (response === null || !response.ok) return []
-  const data = await response.json().catch(() => null)
+  const text = await response.text().catch(() => '')
+  if (text.trim().length === 0) return []
+  let data = null
+  try { data = JSON.parse(text) } catch { return [] }
   return Array.isArray(data) ? data : []
 }
 
-/**
- * tag 里是否命中某个关键词。
- *
- * 关键：不能简单 `tag.includes(keyword)` —— `ass` 会命中 `classroom`/`butterfly`，
- * `bra` 会命中 `bracelet`/`brand`。这里按「下划线分段」比对：
- * 关键词可以是完整一段，也可以是某段的前缀/后缀（覆盖 frilled_swimsuit 这类复合 tag）。
- */
-function tagHits(list, keywords) {
-  return list.some((tag) => {
-    const parts = tag.split('_')
-    return keywords.some((keyword) => {
-      if (tag === keyword) return true
-      // 多段关键词：直接看整串里是否作为完整片段出现
-      if (keyword.includes('_')) return parts.join('_').includes(keyword)
-      return parts.includes(keyword) || parts.some((part) => part === keyword)
-    })
-  })
+/** 把 tag 串拆成下划线分段数组。 */
+function tagList(tags) {
+  return String(tags ?? '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((tag) => tag.length > 0)
+    .map((tag) => tag.replace(/-/g, '_'))
 }
 
-/** 擦边判定：按段精确 + 常见复合形式的白名单前缀。 */
-const NSFW_SEGMENTS = new Set([
-  'swimsuit', 'swimwear', 'bikini', 'underwear', 'panties', 'panty', 'lingerie', 'corset',
-  'nude', 'naked', 'topless', 'bottomless', 'nipple', 'nipples', 'areola', 'areolae',
-  'cleavage', 'underboob', 'sideboob', 'cameltoe', 'pantyshot', 'upskirt', 'leotard',
-  'bodysuit', 'breasts', 'bust', 'midriff', 'navel', 'thighs', 'thigh', 'thighhighs',
-  'garter', 'pantyhose', 'loli', 'shota', 'underage', 'ass', 'butt', 'seductive',
-])
-/** 只在这些复合形式里算擦边（避免 unbuttoned 这类正常词误判）。 */
-const NSFW_PREFIXES = [
-  'see_through', 'skirt_lift', 'spread_legs', 'all_fours', 'bare_shoulder', 'bare_back',
-  'bare_leg', 'bare_thigh', 'bare_arm', 'large_breast', 'huge_breast', 'medium_breast',
-  'small_breast', 'no_bra', 'partially_unbutton', 'undressing', 'aged_down', 'bunny_',
-  'playboy', 'bondage', 'shibari',
-]
-
 /**
- * 画面是否适合发到群里：穿得规整、没有擦边关键词。
- * @returns {{ok: boolean, reason?: string}}
+ * 是否适合发到群里（擦边闸门）：穿得规整、没有擦边 tag。
+ * @param {string} tags 空格分隔的 tag 串
+ * @returns {{ok: boolean, reason?: string, garments?: string[]}}
  */
-function checkPresentable(tags) {
-  const list = String(tags ?? '').toLowerCase().split(/\s+/).filter((tag) => tag.length > 0)
+export function checkPresentable(tags) {
+  const list = tagList(tags)
   if (list.length === 0) return { ok: false, reason: '没有 tag' }
-  const hitNsfw = list.filter((tag) => {
-    // 归一化：thigh-highs / thigh-high 这类连字符写法统一成下划线再比对
-    const normalized = tag.replace(/-/g, '_')
-    const parts = normalized.split('_')
-    if (parts.some((part) => NSFW_SEGMENTS.has(part))) return true
-    return NSFW_PREFIXES.some((prefix) => normalized.includes(prefix))
+  const blocked = list.filter((tag) => {
+    if (tag.split('_').some((part) => HARD_BLOCK_SEGMENTS.has(part))) return true
+    return HARD_BLOCK_PREFIXES.some((prefix) => tag.includes(prefix))
   })
-  if (hitNsfw.length > 0) return { ok: false, reason: `擦边 tag：${hitNsfw.slice(0, 3).join(',')}` }
-  const hasClothing = tagHits(list, CLOTHING_KEYWORDS)
-  if (!hasClothing) return { ok: false, reason: '看不出穿了什么' }
-  return { ok: true }
+  if (blocked.length > 0) return { ok: false, reason: `擦边 tag：${blocked.slice(0, 3).join(',')}` }
+  const garments = list.filter((tag) => tag.split('_').some((part) => GARMENT_TAGS.has(part)))
+  if (garments.length === 0) return { ok: false, reason: '看不出穿了什么' }
+  return { ok: true, garments }
 }
 
 /** 兼容旧调用：只问「是否适合」。 */
@@ -403,8 +420,8 @@ function isPresentable(tags) {
 }
 
 /** 画面观感评分：加分（全身/站姿/自然光）减分（特写/擦边构图）。 */
-function styleScore(tags) {
-  const list = String(tags ?? '').toLowerCase().split(/\s+/).filter((tag) => tag.length > 0)
+export function styleScore(tags) {
+  const list = tagList(tags)
   let score = 0
   for (const tag of list) {
     if (STYLE_BONUS_KEYWORDS.some((keyword) => tag.includes(keyword))) score += 1
@@ -413,52 +430,111 @@ function styleScore(tags) {
   return score
 }
 
-/** 按角色找图：先把不适合发群的剔掉，再按「评分 + 画风」排序。 */
+/**
+ * 完整评估一个候选：擦边闸门 + 构图 + 风险 tag 数量 + 风格分。
+ *
+ * 这是「不好看」那一半的闸门 —— 只有一张脸的特写、室内暗调、浓妆油光都过不去。
+ *
+ * @param {{tags?: string, width?: number, height?: number}} item
+ * @returns {{ok: boolean, reason?: string, score: number, garment: string[], composition: string[], risks: string[]}}
+ */
+export function assessCandidate(item) {
+  const tags = String(item?.tags ?? '')
+  const presentable = checkPresentable(tags)
+  const list = tagList(tags)
+  const composition = list.filter((tag) => COMPOSITION_TAGS.has(tag))
+  const risks = list.filter((tag) => {
+    if (tag.split('_').some((part) => SOFT_RISK_SEGMENTS.has(part))) return true
+    return SOFT_RISK_PREFIXES.some((prefix) => tag.includes(prefix))
+  })
+  const score = styleScore(tags)
+  const base = {
+    score,
+    garment: presentable.garments ?? [],
+    composition,
+    risks,
+  }
+  if (!presentable.ok) return { ...base, ok: false, reason: presentable.reason }
+  if (composition.length === 0) return { ...base, ok: false, reason: '构图是特写，不是全身/半身' }
+  if (risks.length > MAX_SOFT_RISK) return { ...base, ok: false, reason: `擦边风险 tag 太多：${risks.slice(0, 3).join(',')}` }
+  if (score < MIN_STYLE_SCORE) return { ...base, ok: false, reason: `观感分太低（${score}）` }
+  return { ...base, ok: true }
+}
+
+/** 宽高比是否适合塞进竖版签到卡片。 */
+function portraitOk(width, height) {
+  const w = Number(width) || 0
+  const h = Number(height) || 0
+  if (w <= 0 || h <= 0) return true
+  const ratio = h / w
+  return ratio >= MIN_PORTRAIT_RATIO && ratio <= MAX_PORTRAIT_RATIO
+}
+
+/** 把 booru 的原始条目整理成候选对象。 */
+function toCandidate(item) {
+  return {
+    url: String(item?.file_url ?? ''),
+    width: Number(item?.width) || 0,
+    height: Number(item?.height) || 0,
+    score: Number(item?.score) || 0,
+    tags: String(item?.tags ?? ''),
+  }
+}
+
+/** 过滤 + 排序：先剔掉不合格的，再按「观感分 + 评分」排，最后只在最优的一批里随机。 */
+function rankCandidates(items, character) {
+  const kept = []
+  for (const raw of items) {
+    const item = toCandidate(raw)
+    if (!isHttpUrl(item.url)) continue
+    if (!portraitOk(item.width, item.height)) continue
+    const verdict = assessCandidate(item)
+    if (!verdict.ok) continue
+    kept.push({
+      ...item,
+      verdict,
+      fullBody: verdict.composition.some((tag) => FULL_BODY_TAGS.has(tag)),
+      character: character?.name ?? '',
+      work: character?.work ?? '',
+    })
+  }
+  // 全身优先：半身图当签到图不够「一张画」
+  const fullBody = kept.filter((item) => item.fullBody)
+  const pool0 = fullBody.length > 0 ? fullBody : kept
+  pool0.sort((left, right) => {
+    const leftWeight = left.verdict.score * 3 + Math.min(left.score, 60) * 0.4
+    const rightWeight = right.verdict.score * 3 + Math.min(right.score, 60) * 0.4
+    return rightWeight - leftWeight
+  })
+  return pool0.slice(0, 8)
+}
+
+/** 按角色找图。 */
 async function fromCharacter(character) {
-  const excluded = EXCLUDE_TAGS.join(' ')
+  const excluded = QUERY_EXCLUDE.map((tag) => `-${tag}`).join(' ')
   const attempts = [
+    `1girl solo rating:safe ${character.tag} full_body score:>${character.min} ${excluded}`,
+    `1girl solo rating:safe ${character.tag} standing score:>${character.min} ${excluded}`,
+    // 最后兜底也不放宽擦边：只是去掉构图词，构图交给本地评估
     `1girl solo rating:safe ${character.tag} score:>${character.min} ${excluded}`,
-    `1girl solo rating:safe ${character.tag} score:>1 ${excluded}`,
-    // 最后兜底也不放宽擦边：只是去掉评分门槛，排除 tag 仍然保留
-    `1girl solo rating:safe ${character.tag} ${excluded}`,
   ]
   for (const tags of attempts) {
     const list = await searchSafeBooru(tags)
-    const items = list
-      .map((item) => ({
-        url: String(item?.file_url ?? ''),
-        width: Number(item?.width) || 0,
-        height: Number(item?.height) || 0,
-        score: Number(item?.score) || 0,
-        tags: String(item?.tags ?? ''),
-      }))
-      .filter((item) => isHttpUrl(item.url))
-    // 穿得规整的优先；一个都没有时坚决不发（宁可换角色），避免发出擦边图
-    const presentable = items.filter((item) => {
-      const verdict = checkPresentable(item.tags)
-      if (!verdict.ok) return false
-      return true
-    })
-    if (presentable.length === 0) continue
-    // 清晰度：短边 ≥700（看着不糊）；再按「评分 + 画风分」排序
-    const scored = presentable.map((item) => ({
-      ...item,
-      clarity: Math.min(item.width, item.height),
-      style: styleScore(item.tags),
-    }))
-    const sharp = scored.filter((item) => item.clarity >= MIN_EDGE_CHARACTER)
-    const pool0 = sharp.length > 0 ? sharp : scored
-    pool0.sort((left, right) => (right.score + right.style * 2) - (left.score + left.style * 2))
-    // 只在最优的一批里随机，保证「每次不一样」但不发明显差的
-    const pool = pool0.slice(0, 6)
-    return shuffle(pool).map((item) => ({
-      ...item,
-      minEdge: sharp.length > 0 ? MIN_EDGE_CHARACTER : MIN_EDGE,
-      character: character.name,
-      work: character.work,
-    }))
+    const ranked = rankCandidates(list, character)
+    if (ranked.length > 0) {
+      return shuffle(ranked).map((item) => ({ ...item, minEdge: MIN_EDGE_CHARACTER }))
+    }
   }
   return []
+}
+
+/** 通用兜底：不锁角色，只要「穿好了 + 全身 + 有场景」。 */
+async function fromGenericPool() {
+  const excluded = QUERY_EXCLUDE.map((tag) => `-${tag}`).join(' ')
+  const query = GENERIC_QUERIES[Math.floor(Math.random() * GENERIC_QUERIES.length)]
+  const list = await searchSafeBooru(`${query} ${excluded}`)
+  const ranked = rankCandidates(list, null)
+  return shuffle(ranked).map((item) => ({ ...item, minEdge: MIN_EDGE_CHARACTER }))
 }
 
 async function fromNekosBest() {
@@ -487,7 +563,7 @@ async function fromNekosLife() {
 
 async function fromBing() {
   const query = BING_QUERIES[Math.floor(Math.random() * BING_QUERIES.length)]
-  const url = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&count=35&mkt=zh-CN&adlt=off&qft=+filterui:imagesize-large`
+  const url = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&count=35&mkt=zh-CN&adlt=strict&qft=+filterui:aspect-tall+filterui:imagesize-large`
   const response = await fetch(url, {
     signal: AbortSignal.timeout(10_000),
     headers: { 'user-agent': BROWSER_UA, 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8' },
@@ -513,7 +589,9 @@ async function fromBing() {
 /**
  * 挑一张没用过的二次元图片，并把字节一起带回来。
  *
- * 先按角色表找（这样能带上角色名和作品名），角色图都拿不到时才退到通用图源。
+ * 顺序：角色图（能带上角色名/作品名）→ 通用「穿好了+全身」池 → 老图源兜底。
+ * 通用池放在老图源前面，是因为 nekos.* / Bing 出来的图经常是横构图或画质一般。
+ *
  * @param {{used?: Set<string>, logger?: object, timeoutMs?: number, character?: object}} input
  *   used=已经用过的直链；character=指定角色（不传就随机挑）
  * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string, character: string, work: string}|null>}
@@ -526,13 +604,15 @@ export async function pickCheckinImage(input = {}) {
   async function tryCandidates(candidates, source, minEdgeDefault) {
     let attempts = 0
     for (const candidate of candidates) {
-      if (attempts >= 2 || Date.now() > deadline) break
+      if (attempts >= 3 || Date.now() > deadline) break
       attempts += 1
       const image = await probeImage(candidate.url, deadline - Date.now(), candidate.minEdge ?? minEdgeDefault)
       if (image === null) {
         logger?.warn?.(`qq-free 签到配图：${source} 的候选图不可用 ${candidate.url.slice(0, 120)}`)
         continue
       }
+      // 下载后拿到真实宽高，再按竖构图/清晰度复核一遍（API 里报的尺寸偶尔是错的）
+      if (!portraitOk(image.width, image.height)) continue
       return {
         url: candidate.url,
         width: image.width,
@@ -562,7 +642,20 @@ export async function pickCheckinImage(input = {}) {
     if (found !== null) return found
   }
 
-  // 2) 通用图源兜底（没有角色信息）
+  // 2) 通用「穿好了 + 全身」池（没有角色信息，但一定干净、竖构图）
+  if (Date.now() < deadline) {
+    let candidates = []
+    try {
+      candidates = await fromGenericPool()
+    } catch {
+      candidates = []
+    }
+    const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
+    const found = await tryCandidates(fresh, 'safebooru/generic', MIN_EDGE_CHARACTER)
+    if (found !== null) return found
+  }
+
+  // 3) 老图源兜底（横构图/画质都一般，只在上面全空时才用）
   for (const source of shuffle([fromNekosBest, fromNekosLife, fromBing])) {
     if (Date.now() > deadline) break
     let candidates = []
@@ -580,5 +673,5 @@ export async function pickCheckinImage(input = {}) {
 
 export const CHECKIN_IMAGE_DISPLAY = { maxWidth: DISPLAY_MAX_WIDTH, maxHeight: DISPLAY_MAX_HEIGHT, maxBytes: MAX_BYTES }
 export const CHECKIN_CHARACTERS = CHARACTERS
-/** 导出给测试/排查用：判断一张图的 tag 适不适合发群。 */
-export { checkPresentable, styleScore }
+/** 导出给测试/排查用。 */
+export { isPresentable, tagList }
