@@ -310,6 +310,12 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'defaultBlockNewGroups') {
       out[key] = value === true || value === 'true'
+    } else if (key === 'joinBannerEnabled') {
+      out[key] = value === true || value === 'true'
+    } else if (key === 'joinBannerText') {
+      const text = String(value ?? '').trim().slice(0, 200)
+      if (text.length === 0) continue
+      out[key] = text
     } else if (key === 'napcatWsUrl') {
       const url = String(value ?? '').trim()
       if (!/^wss?:\/\//i.test(url)) continue
@@ -2132,6 +2138,53 @@ export async function apply(ctx, config) {
     } catch (error) {
       logger.warn(`qq-free: 入群欢迎解析失败：${error instanceof Error ? error.message : String(error)}`)
       return empty
+    }
+  }
+
+  /**
+   * 机器人被拉进新群时，先主动发一条「请联系主人开启功能」。
+   *
+   * 为什么要这样：新群默认是「全部屏蔽」状态，群主不看到这句话就不知道要来找主人开权限。
+   * 这条消息**不受任何群功能开关限制**（新群正是全关状态），也不占用每日主动配额。
+   * 同一个群只发一次（`state.joinBanners`），机器人退了再进也不重复刷。
+   */
+  async function sendJoinBanner(groupOpenid, groupName = '') {
+    if (liveConfig.joinBannerEnabled === false) return
+    const openid = String(groupOpenid ?? '').trim()
+    if (openid.length === 0) return
+    if (state.joinBanners[openid] === true) return
+    const text = String(liveConfig.joinBannerText ?? '').trim() || '请联系主人开启功能3645411938'
+    state.joinBanners[openid] = true
+    persistState()
+    const target = { scope: 'group', openid, name: groupName || '' }
+    try {
+      await sendText(target, text, { kind: 'join-banner', ignoreDailyLimit: true, ignoreBlock: true })
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid,
+        name: groupName || '新群',
+        text,
+        ok: true,
+        kind: 'join-banner',
+      })
+      logger.info(`qq-free: 已向新群 ${groupName || openid} 发送开功能提示`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      // 发送失败不记「已发过」，下次事件还能再试
+      delete state.joinBanners[openid]
+      persistState()
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid,
+        name: groupName || '新群',
+        text: '新群开功能提示发送失败',
+        ok: false,
+        error: message,
+        kind: 'join-banner',
+      })
+      logger.warn(`qq-free: 新群开功能提示发送失败 ${message}`)
     }
   }
 
