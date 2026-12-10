@@ -338,11 +338,40 @@ async function searchSafeBooru(tags, limit = 40) {
   return Array.isArray(data) ? data : []
 }
 
-/** 画面是否适合发到群里：穿得规整、没有擦边 tag。 */
-function isPresentable(tags) {
+/** tag 里是否命中某个关键词（按包含判定，覆盖 `frilled_swimsuit` 这类复合 tag）。 */
+function tagHits(list, keywords) {
+  return list.some((tag) => keywords.some((keyword) => tag.includes(keyword)))
+}
+
+/**
+ * 画面是否适合发到群里：穿得规整、没有擦边关键词。
+ * 用包含匹配，不再整词比对（复合 tag 会漏）。
+ * @returns {{ok: boolean, reason?: string}}
+ */
+function checkPresentable(tags) {
   const list = String(tags ?? '').toLowerCase().split(/\s+/).filter((tag) => tag.length > 0)
-  if (list.some((tag) => NSFW_TAGS.includes(tag))) return false
-  return list.some((tag) => CLOTHING_TAGS.includes(tag))
+  if (list.length === 0) return { ok: false, reason: '没有 tag' }
+  const hitNsfw = list.filter((tag) => NSFW_KEYWORDS.some((keyword) => tag.includes(keyword)))
+  if (hitNsfw.length > 0) return { ok: false, reason: `擦边 tag：${hitNsfw.slice(0, 3).join(',')}` }
+  const hasClothing = tagHits(list, CLOTHING_KEYWORDS)
+  if (!hasClothing) return { ok: false, reason: '看不出穿了什么' }
+  return { ok: true }
+}
+
+/** 兼容旧调用：只问「是否适合」。 */
+function isPresentable(tags) {
+  return checkPresentable(tags).ok
+}
+
+/** 画面观感评分：加分（全身/站姿/自然光）减分（特写/擦边构图）。 */
+function styleScore(tags) {
+  const list = String(tags ?? '').toLowerCase().split(/\s+/).filter((tag) => tag.length > 0)
+  let score = 0
+  for (const tag of list) {
+    if (STYLE_BONUS_KEYWORDS.some((keyword) => tag.includes(keyword))) score += 1
+    if (STYLE_PENALTY_KEYWORDS.some((keyword) => tag.includes(keyword))) score -= 2
+  }
+  return score
 }
 
 /** 按角色找图：评分高的优先，短边太小的直接排除。 */
