@@ -528,6 +528,93 @@ export async function apply(ctx, config) {
     return next
   }
 
+  /**
+   * 保存「面板 / 主网页」提交的整段配置。
+   *
+   * DSH 面板和主网页（远程网页）共用同一套校验和副作用：
+   * 换 AppID 要清旧账号数据、NapCat 设置要立刻生效、全局功能设置要写进各群开关。
+   * 任何一处漏掉，都会出现「面板改了生效、主网页改了不生效」的错觉。
+   */
+  function applyPanelConfig(submitted) {
+    const input = submitted && typeof submitted === 'object' && submitted.config && typeof submitted.config === 'object'
+      ? submitted.config
+      : (submitted ?? {})
+    const known = pickConfig(input)
+    const unknown = Object.keys(input).filter((key) => !EDITABLE_KEYS.has(key))
+    if (unknown.length > 0) throw new Error(`不支持的字段：${unknown.join(', ')}`)
+    const current = pickConfig(readJson(CONFIG_FILE, {}))
+    const next = { ...current, ...known }
+    if (Object.prototype.hasOwnProperty.call(known, 'moderationMuteAfter')
+      || Object.prototype.hasOwnProperty.call(known, 'moderationKickAfter')) {
+      assertModerationThresholds(next.moderationMuteAfter, next.moderationKickAfter)
+    }
+    if (!writeJson(CONFIG_FILE, next)) throw new Error(`无法写入配置文件：${CONFIG_FILE}`)
+    const previousAppId = String(liveConfig.appId ?? '')
+    reloadConfig()
+    const nextAppId = String(liveConfig.appId ?? '')
+    const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
+    // 换了 appId：清掉旧账号的群/成员数据、旧网关 session，并用新账号重新连接
+    const resetBySwitch = maybeResetForAccountSwitch()
+    if (accountChanged || resetBySwitch) {
+      state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
+      persistState()
+      try { chatChannel.stop() } catch { /* ignore */ }
+      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+    }
+    applyNapCatState()
+    // 全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，按绝对状态写进各群功能开关
+    syncFeatureBlocksFromGlobalConfig()
+    return { changed: Object.keys(known) }
+  }
+
+  /**
+   * 保存「远程发言网页」设置（面板 / 主网页共用）。
+   * 端口、口令、固定公网地址、启停都在这里落地，改完立刻重开监听。
+   */
+  function saveRemoteSettings(body) {
+    const current = pickConfig(readJson(CONFIG_FILE, {}))
+    const next = { ...current }
+    if ('enabled' in body) next.webEnabled = body.enabled === true
+    if ('port' in body) {
+      const port = Number(body.port)
+      if (!Number.isFinite(port)) throw new Error('端口不合法')
+      next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
+    }
+    // 外网只走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律停用
+    if ('tunnelEnabled' in body) next.tunnelEnabled = false
+    if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
+    if ('publicBaseUrl' in body) {
+      const raw = String(body.publicBaseUrl ?? '').trim()
+      const normalized = normalizeBaseUrl(raw)
+      if (raw.length > 0 && normalized.length === 0) {
+        throw new Error('固定公网地址必须以 http:// 或 https:// 开头')
+      }
+      next.publicBaseUrl = normalized
+    }
+    if (body.regenerate === true) {
+      next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
+    } else if (typeof body.token === 'string' && body.token.trim().length > 0) {
+      const requested = body.token.trim()
+      if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
+      if (state.groupPages.some((item) => String(item.token || '') === requested)) {
+        throw new Error('网页密码已被分群网页使用，请换一个')
+      }
+      next.webToken = requested
+    }
+    if (!isWebPassword(next.webToken)) {
+      next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
+    }
+    if (!writeJson(CONFIG_FILE, next)) throw new Error('保存远程发言设置失败')
+    reloadConfig()
+    if (next.webEnabled) remoteServer.start()
+    else remoteServer.stop()
+    // 外网只走 Tailscale Funnel：收掉可能残留的 cloudflared 隧道
+    tunnel.stop(true)
+    // 清空固定地址后自动重新识别；顺便修复 Funnel，保证地址固定
+    safeBackground(ensureStablePublicUrl(), '恢复固定公网地址')
+    return { saved: true }
+  }
+
   /** 违规处罚次数校验：0 表示不启用该处罚，两个都启用时踢出必须晚于禁言。 */
   function assertModerationThresholds(muteAfter, kickAfter) {
     const mute = Math.round(Number(muteAfter) || 0)
