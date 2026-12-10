@@ -491,9 +491,27 @@ if (ws) {
   check('问答库命中记录 source=library', (await call('/qq-free/state')).body.chatLog.some((entry) => entry.question === '你好' && entry.source === 'library'))
 
   ws.emit({ op: 0, s: 6, t: 'GROUP_ADD_ROBOT', d: { group_openid: 'NEWGROUPOPENID99999', group_name: '新群' } })
-  await sleep(120)
+  await sleep(300)
   check('机器人被拉进新群后自动出现在目标里', (await call('/qq-free/state')).body.targets.some((target) => target.openid === 'NEWGROUPOPENID99999'))
   check('新群默认屏蔽全部功能', (await call('/qq-free/state')).body.groupBlocks.some((entry) => entry.groupOpenid === 'NEWGROUPOPENID99999' && entry.all === true))
+  // 新群是「全部屏蔽」状态，但开功能提示必须照样发得出去（否则群主不知道要找主人）
+  const joinBannerMsg = sent.find((item) => item.target.endsWith('/v2/groups/NEWGROUPOPENID99999/messages') && item.body?.content === '请联系主人开启功能3645411938')
+  check('机器人进新群先发「请联系主人开启功能3645411938」', Boolean(joinBannerMsg), JSON.stringify(sent.filter((item) => String(item.target).includes('NEWGROUPOPENID99999')).map((i) => i.body)))
+  check('开功能提示不受「全部屏蔽」限制', Boolean(joinBannerMsg) && joinBannerMsg.body?.msg_type === 0)
+  // 同一个群不重复刷：再来一次入群事件也只发一条
+  const beforeBannerAgain = sent.length
+  ws.emit({ op: 0, s: 6, t: 'GROUP_ADD_ROBOT', d: { group_openid: 'NEWGROUPOPENID99999', group_name: '新群' } })
+  await sleep(250)
+  check('同一个群只提示一次，不重复刷',
+    sent.slice(beforeBannerAgain).filter((item) => String(item.target).includes('NEWGROUPOPENID99999')).length === 0,
+    JSON.stringify(sent.slice(beforeBannerAgain).map((item) => item.target)))
+  // 文案可在配置里改
+  await call('/qq-free/config', 'POST', { joinBannerText: '请联系主人开启功能 3645411938' })
+  ws.emit({ op: 0, s: 6, t: 'GROUP_ADD_ROBOT', d: { group_openid: 'NEWGROUPOPENID88888', group_name: '新群2' } })
+  await sleep(250)
+  check('开功能提示文案可自定义',
+    sent.some((item) => item.target.endsWith('/v2/groups/NEWGROUPOPENID88888/messages') && item.body?.content === '请联系主人开启功能 3645411938'))
+  await call('/qq-free/config', 'POST', { joinBannerText: '请联系主人开启功能3645411938' })
 
   const beforeChat = sent.length
   ws.emit({ op: 0, s: 5, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHAT', content: '<@BOT> 今天好累', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
