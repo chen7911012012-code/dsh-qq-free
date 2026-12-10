@@ -195,6 +195,10 @@ const DEFAULT_CONFIG = {
   // 入群验证失败怎么处理：kick=踢出本群（默认），mute=禁言自定义时长
   joinVerifyFailAction: 'kick',
   joinVerifyMuteMinutes: 60,
+  // GitHub star 入群审核的提示文案（每群的项目链接在 state.joinStarRules 里）
+  joinStarTextNeedUsername: '请填写 GitHub username 后再申请入群（在入群申请的问题里填你的 GitHub 用户名，例如 octocat）。',
+  joinStarTextUserMissing: '没有在 GitHub 上找到用户 {user}，请确认用户名是否正确后重新申请。',
+  joinStarTextNeedStar: '请先给项目点 star：{repo} ，点完后再申请一次入群。',
   fortuneEnabled: true,
   fortuneGroups: [],
   fortuneImageEnabled: true,
@@ -7604,6 +7608,24 @@ export async function apply(ctx, config) {
     joinLevel(body) {
       return handleJoinLevel(body)
     },
+    async joinStar(body) {
+      const action = String(body.action ?? 'save')
+      if (action === 'test') {
+        const username = extractUsername(String(body.username ?? ''))
+        if (username.length === 0) throw new Error('先填一个 GitHub username 来核对')
+        const result = await githubStar.verify(username, body.repoUrl)
+        return { result }
+      }
+      return handleJoinStar(body)
+    },
+    joinStarTexts(body) {
+      saveConfigPatch({
+        joinStarTextNeedUsername: String(body.needUsername ?? liveConfig.joinStarTextNeedUsername).slice(0, 500),
+        joinStarTextUserMissing: String(body.userMissing ?? liveConfig.joinStarTextUserMissing).slice(0, 500),
+        joinStarTextNeedStar: String(body.needStar ?? liveConfig.joinStarTextNeedStar).slice(0, 500),
+      })
+      return { saved: true }
+    },
     joinVerifySkip(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       const memberOpenid = String(body.memberOpenid ?? '').trim()
@@ -8592,6 +8614,11 @@ export async function apply(ctx, config) {
 
   const githubSync = createGitHubSync({
     pluginDir: PLUGIN_DIR,
+    getConfig: () => liveConfig,
+    logger,
+  })
+
+  const githubStar = createGitHubStar({
     getConfig: () => liveConfig,
     logger,
   })
@@ -9815,6 +9842,45 @@ export async function apply(ctx, config) {
         if (typeof body.key === 'string' && body.key.length > 0) delete state.strikes[body.key]
         else state.strikes = {}
         persistState()
+        sendJson(res, 200, { ok: true, state: snapshot() })
+      }),
+    }))
+
+    // GitHub star 入群审核：每群一个项目链接
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/join-star',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const action = String(body.action ?? 'list')
+        if (action === 'save') {
+          sendJson(res, 200, { ok: true, ...handleJoinStar(body), state: snapshot() })
+          return
+        }
+        if (action === 'test') {
+          const username = extractUsername(String(body.username ?? ''))
+          if (username.length === 0) throw new Error('先填一个 GitHub username 来核对')
+          const result = await githubStar.verify(username, body.repoUrl)
+          sendJson(res, 200, { ok: true, result })
+          return
+        }
+        sendJson(res, 200, { ok: true, list: state.joinStarRules, status: githubStar.status(), state: snapshot() })
+      }),
+    }))
+
+    // GitHub star 审核的三段提示文案（全局共用，占位符 {user} / {repo} / {group}）
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/join-star-texts',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        saveConfigPatch({
+          joinStarTextNeedUsername: String(body.needUsername ?? liveConfig.joinStarTextNeedUsername).slice(0, 500),
+          joinStarTextUserMissing: String(body.userMissing ?? liveConfig.joinStarTextUserMissing).slice(0, 500),
+          joinStarTextNeedStar: String(body.needStar ?? liveConfig.joinStarTextNeedStar).slice(0, 500),
+        })
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
