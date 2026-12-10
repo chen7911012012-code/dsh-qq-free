@@ -169,6 +169,7 @@ const ctx = {
 }
 
 const sent = []
+const githubCalls = []
 /** 签到配图的假图源：每次请求返回一批不同的直链，图片是能被 readImageSize 解析的假 PNG 头 */
 /** 模拟平台素材库上传失败（配额满 / 网络问题），验证本机托管兜底 */
 let mediaUploadBroken = false
@@ -314,6 +315,14 @@ globalThis.fetch = async (url, init = {}) => {
       return new Response(JSON.stringify({ code: 11244, message: '主动消息数量已达上限' }), { status: 400, headers: { 'content-type': 'application/json' } })
     }
     return new Response(JSON.stringify({ id: `MSG-${sent.length}` }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  // GitHub star 核对：可切换的模拟状态（octocat 对 owner/proj 已 star，ghost-user 查无此人）
+  if (target.startsWith('https://api.github.com/')) {
+    githubCalls.push(target)
+    if (target.includes('/users/ghost-user')) return new Response('{}', { status: 404 })
+    if (target.includes('/users/')) return new Response(JSON.stringify({ login: 'octocat', html_url: 'https://github.com/octocat' }), { status: 200, headers: { 'content-type': 'application/json' } })
+    if (target.includes('/stargazers/') && target.includes('/repos/owner/proj/')) return new Response(null, { status: 204 })
+    return new Response('{}', { status: 404 })
   }
   return new Response('not found', { status: 404 })
 }
