@@ -2027,6 +2027,9 @@ if (napcatSocket) {
   })
   await sleep(700)
   const staleReply = sent.slice(beforeStale).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-STALE')
+  const staleDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg')
+  console.log('    [dbg] 过期用例：reply=', JSON.stringify(staleReply?.body), ' 新增 delete 次数=', staleDeletes.length - beforeStaleDeletes,
+    ' 最后一次 delete id=', staleDeletes.at(-1)?.params?.message_id)
   check('OneBot 里只有过期的引用消息时不会误删', !sent.slice(beforeStale).some((item) => item.method === 'DELETE' && item.target.includes('/messages/STALE-QUOTED-1'))
     && napcatFrames.filter((frame) => frame.action === 'delete_msg').length === beforeStaleDeletes
     && String(staleReply?.body?.content ?? '').includes('撤回失败'), JSON.stringify(staleReply?.body))
