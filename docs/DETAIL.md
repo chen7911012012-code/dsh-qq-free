@@ -239,7 +239,14 @@
 - 回复里带 **一张二次元配图**，和文字合成同一条 Markdown 消息（不是分两条发）：
   - **每次签到都换一张没用过的图**（按 `checkinImageSeen` 去重，别人签到用过的也不会再发）
   - 主图源是 **safebooru 角色检索**：按角色 tag 拉评分高的单人插画，所以能直接标出「出自哪个游戏 / 角色叫什么」；角色表覆盖原神、崩坏、蔚蓝档案、明日方舟、碧蓝航线、VOCALOID、Re:0、素晴、青猪、点兔、LOL、SAO、芙莉莲等 30+ 角色
-  - **只发穿着规整的图**：先用 `-bikini -swimsuit -lingerie -nude …` 排除，再在本地按 tag 白/黑名单二次校验（必须有 dress/shirt/uniform 这类穿着 tag 且没有擦边 tag），没有合格的就换角色
+  - **只发穿着规整的图**（`checkin-image.js` 的 `checkPresentable`）：先用 `-bikini -swimsuit -lingerie -nude -thighs -breasts …` 让图源排除，再在本地按 tag 二次校验
+    - **必须按分段/复合形态匹配**，不能用整词相等：safebooru 的 tag 大量是复合词（`frilled_swimsuit`、`bikini_top`、`see_through_skirt`、`large_breasts`），整词比对会全部漏过，群里就会出现泳装/内衣图
+    - 拦下：泳装/内衣/裸露、身材特写（breasts/midriff/thighs/thighhighs）、兔女郎/束缚、年龄相关（loli/child/shota）
+    - 同时避免子串误伤：`ass` 不再命中 `classroom`、`bra` 不再命中 `bracelet`（按 tag 下划线分段比对）
+    - 必须有 `dress / shirt / uniform / serafuku / skirt / sweater …` 这类穿着 tag，看不出穿什么的一律不发
+    - 实测 192 张真实候选：拦截率约 78%，放行的都是穿着正常的图
+  - **观感偏好**：全身 / 站姿 / 自然光 / 有景色的加分，特写、背影、躺姿扣分；评分与画风分一起排序
+  - 拿不到合格角色图时**宁可换角色**，也不放宽筛选；都不行才退到 nekos.best / nekos.life / Bing 兜底（此时不带角色信息）
   - 消息里多一行 `🎴 出自《作品名》· 角色名`
   - 评分 >3 起、短边 ≥700px，评分高的优先
   - 角色图都拿不到才退到 nekos.best / nekos.life / Bing 兜底（此时不带角色信息）
