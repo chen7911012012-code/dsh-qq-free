@@ -3998,7 +3998,12 @@ export async function apply(ctx, config) {
     }
     let picked = null
     try {
-      picked = await pickCheckinImage({ used: usedCheckinImages(), logger })
+      // 精选池优先：checkin-pool/ 里的图是人挑过的「好看且不涩」，池子空了才走网络图源
+      picked = await pickCheckinImage({
+        used: usedCheckinImages(),
+        logger,
+        poolDir: CHECKIN_POOL_DIR,
+      })
     } catch (error) {
       logger.warn(`qq-free: 签到配图获取失败 ${error instanceof Error ? error.message : String(error)}`)
     }
