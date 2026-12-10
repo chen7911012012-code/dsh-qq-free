@@ -1737,11 +1737,20 @@ if (napcatSocket) {
   const napcatMember = { group_id: 1107324121, user_id: 3998645939, nickname: '目标', card: '目标', level: 3, qq_level: 24, join_time: joinSeconds, last_sent_time: joinSeconds }
   const strangerLevels = { 3998645939: 24, 3888888888: 42 }
   let napcatForwardText = '代刷 日赚三百'
+  // 模拟真实的「删除」语义：历史里能消失 / 被静默忽略；机器人自己的消息 id 才删得掉
+  const napcatHistoryDeleted = new Set()
+  const napcatDeleteCalls = []
+  const napcatOwnMessageIds = new Set()
+  let napcatExtraHistory = []
   const napcatReplies = {
     get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
     get_group_list: [{ group_id: 1107324121, group_name: napcatTargetName }],
     get_group_member_list: [napcatMember],
-    get_group_member_info: napcatMember,
+    get_group_member_info: (params) => ({
+      ...napcatMember,
+      // 机器人在本群是普通成员（实测：删别人的消息会被 QQ 静默忽略）
+      ...(String(params?.user_id) === '3645411938' ? { user_id: 3645411938, role: 'member' } : {}),
+    }),
     get_stranger_info: (params) => ({ user_id: params.user_id, nickname: '目标', qqLevel: strangerLevels[Number(params.user_id)] ?? 0 }),
     get_group_system_msg: {
       invited_requests: [],
