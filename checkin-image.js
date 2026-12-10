@@ -1,14 +1,15 @@
 /**
  * 签到配图：每次挑一张**干净又好看**的二次元图片，并带上「出自哪个游戏 / 角色叫什么」。
  *
- * 用户反馈过两次「图有点涩」，所以这里的取舍是：
- * **宁可少发图、发冷门角色的正经插画，也不发一张擦边图。**
+ * 两条路，优先第一条：
  *
- * 三道闸门（按顺序）：
- *   1. 图源查询阶段就带一堆 `-tag`，把泳装/内衣/特写/躺卧这类整类排掉；
- *   2. 本地 `checkPresentable()`：必须看得出穿了**具体衣物**，且没有擦边 tag；
- *   3. 本地 `assessCandidate()`：还要有正常构图（全身/站姿/半身）、竖构图、够清晰、
- *      风格分够高（户外/白天/微笑加分，室内/浓妆/油光/特写扣分）。
+ * **A. 精选池（首选）** —— 数据目录下 `checkin-pool/` 里由**人**挑过的图。
+ *    用户实测过：tag 和 booru 评分都预测不了「画得好不好」（他选中的图 booru 分反而更低），
+ *    所以「好看」这件事不再交给规则，而是交给人工筛选过的池子。
+ *    池子里的图只用 `checkPresentable()` 兜一层擦边，其它规则不参与。
+ *
+ * **B. 网络图源（池子空了才用）** —— safebooru 角色检索 + 通用池 + 老图源兜底，
+ *    带三道闸门：查询阶段 `-tag` 排除 → `checkPresentable()` → `assessCandidate()`。
  *
  * 每个候选都会**真的下载校验**（是图片、够大、不超过 10MB、能读出宽高），
  * 校验通过的才拿去拼 Markdown —— 平台对拉不到的图会直接渲染失败。
@@ -17,6 +18,9 @@
  *
  * @module @local/dsh-qq-free/checkin-image
  */
+
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 
 const PLUGIN_UA = 'dsh-qq-free/1.0 (+https://github.com/chen7911012012-code/dsh-qq-free)'
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
