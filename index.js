@@ -4217,15 +4217,90 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 群主 / 管理员引用一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
-   * 只撤回、不复述内容（用户要求：不要复述）。
+   * 撤回一条群消息并**回查确认真的没了**。
    *
-   * 撤回顺序（每一步都记原因，失败时把原因写进日志和回复）：
-   *   1. 官方 `message_reference.message_id`（只有这种才是可删的消息 id）
-   *   2. OneBot 只做识别：从这条「撤回」指令的 reply 段拿真实 message_id，用 delete_msg 删
-   *   3. 官方 `ref_msg_idx=REFIDX_…` 只是索引，不拿来删
+   * 关键坑（实测）：NapCat 的 `delete_msg` 对「删不动的消息」也返回 retcode:0，
+   * QQ 服务端是静默忽略的——机器人不是群管理员时删别人的消息、或超过时限，
+   * 接口照样报成功，但消息纹丝不动。所以只看返回值会把「没删掉」当成「删掉了」。
+   *
+   * 所以这里删完必须用只读的历史接口回查：历史里还有 = 没删成功。
+   * @returns {Promise<{ok: boolean, detail: string}>}
    */
-  async function handleQuoteRecall({ data, groupOpenid, memberOpenid, memberName, content }) {
+  async function recallAndVerify({ groupOpenid, messageId, label = '撤回消息' }) {
+    const id = String(messageId ?? '').trim()
+    if (id.length === 0) return { ok: false, detail: '没有消息 id' }
+    const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+    let groupId = ''
+    try {
+      groupId = await resolveNapcatGroupIdSmart(groupTarget, await napcatGroups())
+    } catch { groupId = '' }
+    const onebotReady = napcatClient.status().connected === true && groupId.length > 0
+    // 删之前先记一下它在不在（不在就没必要折腾，也别误报成功）
+    const presentBefore = onebotReady ? await napcatHasMessage(groupId, id) : null
+    const attempts = []
+    // 1) 官方接口
+    try {
+      await groupApi('DELETE', `/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(id)}`)
+      attempts.push('官方 DELETE ok')
+    } catch (error) {
+      attempts.push(`官方 DELETE 失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    // 2) OneBot 兜底（官方失败或回查发现还在时）
+    if (onebotReady) {
+      if (presentBefore === false) {
+        // 删之前历史里就没有：可能是太早被挤出历史窗口，删了也无法验证
+        attempts.push('历史里查不到这条（太早/已被删）')
+      }
+      try {
+        await napcatClient.deleteMessage(id)
+        attempts.push('OneBot delete_msg ok')
+      } catch (error) {
+        attempts.push(`OneBot delete_msg 失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      // 回查：历史里还有 = 没删掉
+      const stillThere = await napcatHasMessage(groupId, id)
+      if (stillThere === false) return { ok: true, detail: `已确认删除（${attempts.join('；')}）` }
+      if (stillThere === true) {
+        const role = await napcatSelfRole(groupId).catch(() => '')
+        const roleHint = role === 'member'
+          ? '机器人不是本群管理员，QQ 只允许它删自己的消息。'
+          : '可能是超过可撤回时限（官方 2 分钟）。'
+        return {
+          ok: false,
+          detail: `接口都返回成功，但回查消息仍在群里。${roleHint}（${attempts.join('；')}；机器人角色=${role || '未知'}）`,
+        }
+      }
+      return { ok: true, detail: `OneBot 已删除（历史窗口内查不到，${attempts.join('；')}）` }
+    }
+    logger.warn(`qq-free: ${label}：OneBot 未连接或群未匹配，无法回查确认`)
+    return { ok: false, detail: `只有官方接口可用且它报错了，无法确认：${attempts.join('；')}` }
+  }
+
+  /** 只读：这条消息还在不在群历史里。true=在，false=不在，null=查不了。 */
+  async function napcatHasMessage(groupId, messageId) {
+    const gid = String(groupId ?? '')
+    const mid = String(messageId ?? '')
+    if (gid.length === 0 || mid.length === 0) return null
+    if (napcatClient.status().connected !== true) return null
+    let history = []
+    try {
+      history = await napcatClient.listMessageHistory(gid, 60)
+    } catch {
+      return null
+    }
+    const rows = Array.isArray(history) ? history : []
+    if (rows.length === 0) return null
+    return rows.some((message) => String(message?.message_id ?? '') === mid)
+  }
+
+  /** 只读：机器人在这个群的角色（member / admin / owner）。 */
+  async function napcatSelfRole(groupId) {
+    const selfId = String(napcatClient.status().loginUser ?? '').trim()
+    if (selfId.length === 0) return ''
+    const info = await napcatClient.getMemberInfo(groupId, selfId).catch(() => null)
+    return String(info?.role ?? '')
+  }
     const ref = extractQuoteRef(data)
     const quoteHint = looksLikeQuote(data)
     const steps = []
