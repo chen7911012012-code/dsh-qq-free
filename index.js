@@ -645,6 +645,8 @@ export async function apply(ctx, config) {
     persistState()
   }
   state.memberJoins = state.memberJoins !== null && typeof state.memberJoins === 'object' ? state.memberJoins : {}
+  // 机器人被拉进新群时发的「请联系主人开启功能」提示：记录已发过的群，避免重复刷
+  state.joinBanners = state.joinBanners !== null && typeof state.joinBanners === 'object' ? state.joinBanners : {}
   state.announcements = Array.isArray(state.announcements)
     ? state.announcements.filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string').slice(-100)
     : []
@@ -1139,7 +1141,7 @@ export async function apply(ctx, config) {
 
   /** 收到新群事件时自动把群加进会话目标，面板下一次轮询就能看到。 */
   // 新发现的群默认「屏蔽全部功能」（只有获取信息恒开），除非调用方显式传 defaultBlock: false。
-  function rememberGroupTarget({ groupOpenid, groupName, defaultBlock }) {
+  function rememberGroupTarget({ groupOpenid, groupName, defaultBlock, botAdded }) {
     const openid = String(groupOpenid ?? '').trim()
     if (!/^[A-Za-z0-9_-]{8,}$/.test(openid)) return
     const existing = state.targets.find((target) => target.scope === 'group' && target.openid === openid)
@@ -1158,6 +1160,8 @@ export async function apply(ctx, config) {
         })
       }
       persistState()
+      // 机器人是被拉进「已知的群」也要发提示（例如曾退出过、这次又被拉回来）
+      if (botAdded === true) safeBackground(sendJoinBanner(openid, existing.name || groupName || ''), '新群开功能提示')
       return
     }
     const target = {
