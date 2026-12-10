@@ -92,7 +92,7 @@ const STYLE_PENALTY_KEYWORDS = [
 
 /**
  * 双重保险的本地过滤（safebooru 的 -tag 语法对部分 tag 不生效）：
- * 必须有「穿了衣服」的 tag，同时不能出现擦边 tag。
+ * 必须有「穿了衣服」的 tag，同时不能出现擦边关键词。
  */
 const CLOTHING_TAGS = [
   'dress', 'shirt', 'skirt', 'uniform', 'serafuku', 'jacket', 'coat', 'sweater', 'hoodie',
