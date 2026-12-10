@@ -374,13 +374,14 @@ function styleScore(tags) {
   return score
 }
 
-/** 按角色找图：评分高的优先，短边太小的直接排除。 */
+/** 按角色找图：先把不适合发群的剔掉，再按「评分 + 画风」排序。 */
 async function fromCharacter(character) {
   const excluded = EXCLUDE_TAGS.join(' ')
   const attempts = [
     `1girl solo rating:safe ${character.tag} score:>${character.min} ${excluded}`,
     `1girl solo rating:safe ${character.tag} score:>1 ${excluded}`,
-    `1girl solo rating:safe ${character.tag}`,
+    // 最后兜底也不放宽擦边：只是去掉评分门槛，排除 tag 仍然保留
+    `1girl solo rating:safe ${character.tag} ${excluded}`,
   ]
   for (const tags of attempts) {
     const list = await searchSafeBooru(tags)
@@ -394,13 +395,23 @@ async function fromCharacter(character) {
       }))
       .filter((item) => isHttpUrl(item.url))
     // 穿得规整的优先；一个都没有时坚决不发（宁可换角色），避免发出擦边图
-    const presentable = items.filter((item) => isPresentable(item.tags))
+    const presentable = items.filter((item) => {
+      const verdict = checkPresentable(item.tags)
+      if (!verdict.ok) return false
+      return true
+    })
     if (presentable.length === 0) continue
-    // 评分高的排前面，同分随机；短边小于 700 的不要（看着糊）
-    const sharp = presentable
-      .filter((item) => Math.min(item.width, item.height) >= MIN_EDGE_CHARACTER)
-      .sort((left, right) => right.score - left.score)
-    const pool = (sharp.length > 0 ? sharp : presentable).slice(0, 8)
+    // 清晰度：短边 ≥700（看着不糊）；再按「评分 + 画风分」排序
+    const scored = presentable.map((item) => ({
+      ...item,
+      clarity: Math.min(item.width, item.height),
+      style: styleScore(item.tags),
+    }))
+    const sharp = scored.filter((item) => item.clarity >= MIN_EDGE_CHARACTER)
+    const pool0 = sharp.length > 0 ? sharp : scored
+    pool0.sort((left, right) => (right.score + right.style * 2) - (left.score + left.style * 2))
+    // 只在最优的一批里随机，保证「每次不一样」但不发明显差的
+    const pool = pool0.slice(0, 6)
     return shuffle(pool).map((item) => ({
       ...item,
       minEdge: sharp.length > 0 ? MIN_EDGE_CHARACTER : MIN_EDGE,
