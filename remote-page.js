@@ -2307,7 +2307,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       $('gmName').value = ''
     }).catch(function () {})
   }
-  $('jvSave').onclick = function () {
+  $('jvFailSave').onclick = function () {
     act('/api/config', {
       joinVerifyEnabled: $('jvEnabled').checked,
       joinVerifyGroups: readChecks($('jvGroups'), 'data-jv-group'),
