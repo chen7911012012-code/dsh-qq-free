@@ -385,9 +385,11 @@ function checkPresentable(tags) {
   const list = String(tags ?? '').toLowerCase().split(/\s+/).filter((tag) => tag.length > 0)
   if (list.length === 0) return { ok: false, reason: '没有 tag' }
   const hitNsfw = list.filter((tag) => {
-    const parts = tag.split('_')
+    // 归一化：thigh-highs / thigh-high 这类连字符写法统一成下划线再比对
+    const normalized = tag.replace(/-/g, '_')
+    const parts = normalized.split('_')
     if (parts.some((part) => NSFW_SEGMENTS.has(part))) return true
-    return NSFW_PREFIXES.some((prefix) => tag.includes(prefix))
+    return NSFW_PREFIXES.some((prefix) => normalized.includes(prefix))
   })
   if (hitNsfw.length > 0) return { ok: false, reason: `擦边 tag：${hitNsfw.slice(0, 3).join(',')}` }
   const hasClothing = tagHits(list, CLOTHING_KEYWORDS)
