@@ -624,7 +624,9 @@ export function loadCheckinPool(poolDir) {
   if (!existsSync(indexPath)) return []
   let entries = []
   try {
-    const raw = JSON.parse(readFileSync(indexPath, 'utf8'))
+    // 手工编辑过的 index.json 常带 UTF-8 BOM（Windows 记事本 / PowerShell 都会写），先剥掉再解析
+    const text = readFileSync(indexPath, 'utf8').replace(/^\uFEFF/, '')
+    const raw = JSON.parse(text)
     entries = Array.isArray(raw) ? raw : (Array.isArray(raw?.images) ? raw.images : [])
   } catch {
     return []
