@@ -7558,6 +7558,17 @@ export async function apply(ctx, config) {
         return { removed: true }
       }
       if (action === 'lookup') return { match: findQaMatch(String(body.question ?? '')) }
+      if (action === 'update') {
+        const entry = updateQaEntry(String(body.id ?? ''), {
+          question: body.question,
+          answer: body.answer,
+          keywords: Array.isArray(body.keywords)
+            ? body.keywords
+            : String(body.keywords ?? '').split(/[,，、\s]+/).filter(Boolean),
+          enabled: body.enabled,
+        })
+        return { entry }
+      }
       return { list: qa }
     },
     channel(body) {
