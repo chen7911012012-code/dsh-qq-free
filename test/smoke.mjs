@@ -2006,7 +2006,17 @@ if (napcatSocket) {
     JSON.stringify(liveCalls.map((item) => ({ m: item.method, t: item.target }))))
 
   // 防误删：OneBot 里只有「很久以前的撤回指令」时，不能拿它去删（会删掉别人上一条被引用的消息）
+  // 先把前几条用例留下的新鲜引用记录消耗掉，避免它们落在 2 分钟窗口里干扰本用例
+  quoteRecallUsedClear()
   const staleSeconds = Math.floor(Date.now() / 1000) - 3600
+  napcatExtraHistory = [
+    {
+      message_id: 'STALE-QUOTED-1',
+      sender: { user_id: 3998645939, nickname: '目标', role: 'member' },
+      time: staleSeconds,
+      message: [{ type: 'text', data: { text: '一小时前的内容' } }],
+    },
+  ]
   napcatSocket.emit({
     post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9400,
     user_id: 3998645939, time: staleSeconds,
