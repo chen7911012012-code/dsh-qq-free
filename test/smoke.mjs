@@ -1602,7 +1602,6 @@ if (ws) {
 
   // 签到：发「签到」或「@机器人 签到」都算，每天一次，随机 +1~5 积分
   // 精选池：人工挑过的图放这里，签到优先从池里抽（不走网络图源）
-  const poolDir = join(dataRoot, '.qq-free', 'checkin-pool')
   mkdirSync(poolDir, { recursive: true })
   writeFileSync(join(poolDir, 'pool-a.png'), fakePng(1000, 1400))
   writeFileSync(join(poolDir, 'pool-b.png'), fakePng(1100, 1500))
