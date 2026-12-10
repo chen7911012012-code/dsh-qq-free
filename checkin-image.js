@@ -618,6 +618,26 @@ async function fromBing() {
  * @returns {Array<{file: string, path: string, character: string, work: string, width: number, height: number}>}
  */
 export function loadCheckinPool(poolDir) {
+  const dirs = Array.isArray(poolDir) ? poolDir : [poolDir]
+  const pool = []
+  const seen = new Set()
+  for (const raw of dirs) {
+    for (const entry of loadCheckinPoolDir(raw)) {
+      // 同名文件以靠前的目录为准（用户数据目录优先于插件自带）
+      if (seen.has(entry.file)) continue
+      seen.add(entry.file)
+      pool.push(entry)
+    }
+  }
+  return pool
+}
+
+/**
+ * 读单个池目录。
+ * @param {string} poolDir
+ * @returns {Array<{file: string, path: string, character: string, work: string, width: number, height: number}>}
+ */
+function loadCheckinPoolDir(poolDir) {
   const dir = String(poolDir ?? '').trim()
   if (dir.length === 0) return []
   const indexPath = join(dir, 'index.json')
@@ -682,9 +702,9 @@ function pickFromPool(pool, used) {
  *
  * 顺序：**精选池（人工挑过的）** → 角色图 → 通用池 → 老图源兜底。
  *
- * @param {{used?: Set<string>, logger?: object, timeoutMs?: number, character?: object, poolDir?: string, poolOnly?: boolean}} input
+ * @param {{used?: Set<string>, logger?: object, timeoutMs?: number, character?: object, poolDir?: string|string[], poolOnly?: boolean}} input
  *   used=已经用过的（池里存 `pool:<file>`，网图存直链）；character=指定角色（不传就随机挑）；
- *   poolDir=精选池目录；poolOnly=true 时只用精选池（池空就返回 null，不走网络）
+ *   poolDir=精选池目录，可以给多个（靠前的优先）；poolOnly=true 时只用精选池（池空就返回 null，不走网络）
  * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string, character: string, work: string}|null>}
  */
 export async function pickCheckinImage(input = {}) {
@@ -693,8 +713,10 @@ export async function pickCheckinImage(input = {}) {
   const deadline = Date.now() + Math.max(6000, Number(input.timeoutMs) || 20_000)
 
   // 0) 精选池：人挑过的图优先，规则只兜擦边
-  if (typeof input.poolDir === 'string' && input.poolDir.length > 0) {
-    const pool = loadCheckinPool(input.poolDir)
+  const poolDirs = Array.isArray(input.poolDir) ? input.poolDir : [input.poolDir]
+  const hasPoolDir = poolDirs.some((dir) => typeof dir === 'string' && dir.trim().length > 0)
+  if (hasPoolDir) {
+    const pool = loadCheckinPool(poolDirs)
     if (pool.length > 0) {
       const picked = pickFromPool(pool, used)
       if (picked !== null) {
