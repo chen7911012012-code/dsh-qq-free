@@ -4305,6 +4305,15 @@ export async function apply(ctx, config) {
       .trim()
       .replace(/^[/／]\s*/, '')
 
+    // 诊断：任何「撤回/删」相关的消息都先记一笔，失败时才有得查
+    // （以前失败后完全没日志，只能靠猜是没识别还是被权限拦下）
+    if (/撤回|删/.test(text) || /撤回|删/.test(raw)) {
+      const quoted = extractQuoteRef(data)
+      logger.info(`qq-free: 收到撤回类指令 text="${text.slice(0, 40)}" role=${role || '未知'}`
+        + ` manager=${manager} refIds=${quoted.messageIds.length} refIdx=${quoted.quoteIndex ? '有' : '无'}`
+        + ` 原文=${raw.slice(0, 160)}`)
+    }
+
     const mentions = Array.isArray(data.mentions) ? data.mentions : []
     const targetMention = mentions.find((mention) => mention && mention.is_you !== true && mention.member_openid)
     const targetOpenid = String(targetMention?.member_openid ?? '')
