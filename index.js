@@ -1190,6 +1190,8 @@ export async function apply(ctx, config) {
     logger.info(`qq-free: 自动发现新群 ${openid}${blockNewGroup ? '，默认屏蔽全部功能' : ''}`)
     if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: target.id })
     if (!target.nameResolved) safeBackground(fillGroupName(openid, target), '补全群名')
+    // 机器人被拉进新群：先发「请联系主人开启功能」，否则群主不知道要授权
+    if (botAdded === true) safeBackground(sendJoinBanner(openid, target.name), '新群开功能提示')
   }
 
   // ── 问答库 ───────────────────────────────────────────────────────────────
@@ -6307,7 +6309,16 @@ export async function apply(ctx, config) {
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
     const selfId = String(napcatClient.status().loginUser ?? '')
-    if (selfId.length > 0 && userId === selfId) return
+    // 机器人自己被拉进群：OneBot 侧同样要发「请联系主人开启功能」
+    // （官方事件偶尔不下发 GROUP_ADD_ROBOT，靠这条兜底）
+    if (selfId.length > 0 && userId === selfId) {
+      const added = await targetForOneBotGroup(groupId).catch(() => null)
+      if (added !== null) {
+        logger.info(`qq-free: OneBot 检测到机器人被拉进群 ${added.name}`)
+        await sendJoinBanner(added.openid, added.name).catch(() => {})
+      }
+      return
+    }
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     // 手动来源切到 OneBot 时一定处理；来源是官方时，只有官方 12 秒内没推入群事件才兜底触发
