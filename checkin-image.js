@@ -31,8 +31,6 @@ const MIN_EDGE_CHARACTER = 800
 const MIN_PORTRAIT_RATIO = 0.95
 /** 太细长的长条图（漫画条、立绘裁切）也不要。 */
 const MAX_PORTRAIT_RATIO = 2.6
-/** 风格分门槛：低于这个分数说明构图/氛围不行，宁可不发。 */
-const MIN_STYLE_SCORE = 4
 /** Markdown 里的显示尺寸上限（等比缩放后不超过这个框）。 */
 const DISPLAY_MAX_WIDTH = 320
 const DISPLAY_MAX_HEIGHT = 420
