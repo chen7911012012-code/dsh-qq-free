@@ -409,17 +409,38 @@ export function createChatChannel(deps) {
     return 'chat'
   }
 
+  /** 这条消息是否带了「引用/回复」标记（官方事件里可能是 message_scene.ext，也可能是正文 <reply/>）。 */
+  function hasQuoteMark(data) {
+    if (String(data?.message_scene?.source ?? '').toUpperCase() === 'QUOTE') return true
+    const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
+    if (ext.some((item) => /^ref_msg_idx=/i.test(String(item ?? '').trim()))) return true
+    const content = String(data?.content ?? '')
+    if (/<(?:qqbot-)?(?:reply|quote|reference)\b/i.test(content)) return true
+    const ref = data?.message_reference ?? data?.reference ?? data?.quote ?? data?.ref_msg ?? null
+    return ref !== null && typeof ref === 'object'
+      && String(ref.message_id ?? ref.id ?? '').length > 0
+  }
+
+  /** 「撤回」类指令（允许带结尾标点，允许前面带 /）。 */
+  function isRecallCommandText(text) {
+    return /^[/／]?\s*(撤回|撤回消息|撤回这条|撤回本条|撤回一下|撤一下|删除这条|删掉这条|删这条)\s*[。.!！~～]*$/
+      .test(String(text ?? '').trim())
+  }
+
   function isOpenModerationCommand(data) {
     // 先清掉官方 @ 标记和旧格式 @，再判断是不是群管理指令（群管理指令不需要 / 也不需要 @机器人）
     const text = String(data?.content ?? '')
       .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
       .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/^[/／]\s*/, '')
     // 同意 / 拒绝入群申请：带不带昵称都算
     if (/^(同意|通过|拒绝|不同意)(\s+\S+)?$/.test(text)) return true
+    // 引用一条消息 + 发「撤回」：不需要 @机器人（群里引用本身就很容易看出来）
+    if (isRecallCommandText(text) && hasQuoteMark(data)) return true
     // 禁 / 解 / 踢 / 飞 等快捷管理：允许后面跟时长、分钟单位，@ 已被上面清掉
     if (!/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(text)) return false
     // 必须 @ 了一个具体成员（不是机器人自己）才放行
