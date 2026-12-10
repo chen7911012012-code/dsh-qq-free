@@ -129,6 +129,9 @@ const STYLE_PENALTY_KEYWORDS = [
 /** 观感分门槛：只有「全身/站姿 + 有场景/白天」这类才够，纯白底立绘不够。 */
 const MIN_STYLE_SCORE = 4
 
+/** 观感分门槛：只有「全身/站姿 + 有场景/白天」这类才够，纯白底立绘不够。 */
+const MIN_STYLE_SCORE = 4
+
 /** 查询阶段就把这些整类排掉（booru 的 -tag 语法）。 */
 const QUERY_EXCLUDE = [
   'bikini', 'swimsuit', 'swimwear', 'underwear', 'panties', 'lingerie', 'bra', 'corset',
