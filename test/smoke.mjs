@@ -251,6 +251,11 @@ globalThis.fetch = async (url, init = {}) => {
     if (method === 'DELETE' && /\/messages\//.test(target) && deleteFails) {
       return new Response(JSON.stringify({ code: 500, message: '模拟撤回失败' }), { status: 500, headers: { 'content-type': 'application/json' } })
     }
+    // 官方撤回「不认识的 id」会明确报错（不像 NapCat 静默忽略）：
+    // REFIDX_… 是索引、MSGIDX-SELF 缺前缀——都不是真实消息 id，官方一律拒
+    if (method === 'DELETE' && /\/messages\//.test(target) && /(REFIDX_|MSGIDX-SELF)/.test(target)) {
+      return new Response(JSON.stringify({ code: 40034100, message: 'message_id 不合法' }), { status: 400, headers: { 'content-type': 'application/json' } })
+    }
     if (method === 'POST' && /\/messages$/.test(target) && richRejected
       && body && body.msg_type === 2 && String(body.markdown?.content ?? '').includes('![头像')) {
       return new Response(JSON.stringify({ code: 40034124, message: 'markdown消息参数错误' }), { status: 400, headers: { 'content-type': 'application/json' } })
