@@ -86,11 +86,12 @@ const CLOTHING_KEYWORDS = [
 const STYLE_BONUS_KEYWORDS = [
   'full_body', 'cowboy_shot', 'standing', 'looking_at_viewer', 'smile', 'outdoors',
   'scenery', 'sky', 'flowers', 'cherry_blossoms', 'sunlight', 'depth_of_field', 'detailed',
+  'day', 'cloud', 'tree', 'street', 'window', 'sitting',
 ]
 /** 画风扣分：擦边或奇怪构图。 */
 const STYLE_PENALTY_KEYWORDS = [
   'close-up', 'portrait', 'upper_body', 'from_behind', 'pov', 'tentacle', 'ass', 'butt',
-  'underwear', 'lingerie', 'bed', 'shower', 'spread', 'all_fours',
+  'underwear', 'lingerie', 'bed', 'shower', 'spread', 'all_fours', 'lying', 'top-down',
 ]
 
 /**
