@@ -1919,23 +1919,38 @@ if (napcatSocket) {
     op: 0, s: 97, t: 'GROUP_MESSAGE_CREATE',
     d: { id: 'EV-QUOTE-ONEBOT', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN5', member_role: 'admin' } },
   })
-  await sleep(700)
+  await sleep(900)
   const oneBotIdentifyReply = sent.slice(beforeOneBotIdentify).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-ONEBOT')
-  check('官方不给引用 id 时用 OneBot 识别出被引用的消息并撤回',
-    String(oneBotIdentifyReply?.body?.content ?? '').includes('已撤回被引用的那条消息')
-    && napcatFrames.filter((frame) => frame.action === 'delete_msg').length > beforeOneBotDeleteFrames
+  const oneBotIdentifyText = String(oneBotIdentifyReply?.body?.content ?? '')
+  check('官方不给引用 id 时用 OneBot 识别出被引用的那条并尝试撤回',
+    napcatFrames.filter((frame) => frame.action === 'delete_msg').length > beforeOneBotDeleteFrames
     && napcatFrames.filter((frame) => frame.action === 'delete_msg').at(-1)?.params?.message_id === 'ONEBOT-QUOTED-1',
-    JSON.stringify({ reply: oneBotIdentifyReply?.body?.content, deletes: napcatFrames.filter((frame) => frame.action === 'delete_msg').slice(-2) }))
+    JSON.stringify({ reply: oneBotIdentifyText, deletes: napcatFrames.filter((frame) => frame.action === 'delete_msg').slice(-2) }))
+  // 机器人是普通成员：删别人的消息会被 QQ 静默忽略 → 插件必须如实报「失败」，不能假称成功
+  check('删别人的消息被静默忽略时不会假报成功',
+    oneBotIdentifyText.includes('撤回失败') && oneBotIdentifyText.includes('回查消息仍在群里'),
+    JSON.stringify(oneBotIdentifyText))
 
   // 真实生产形状：官方只给 ref_msg_idx(REFIDX_…) + msg_idx，OneBot 侧有对应的 reply 段
   // → 必须靠 OneBot 拿真 id 才能删（REFIDX 删不掉，msg_idx 更不能拿来删）
+  // 官方只给索引时，靠 OneBot 识别真 id 并撤回；这里同时验证「回查确认」能识别静默忽略
   const liveSeconds = Math.floor(Date.now() / 1000)
+  const liveQuotedId = '-416288382'
+  napcatExtraHistory = [
+    ...napcatExtraHistory,
+    {
+      message_id: liveQuotedId,
+      sender: { user_id: 4011894872, nickname: '小星野', role: 'owner' },
+      time: liveSeconds - 2,
+      message: [{ type: 'text', data: { text: '扎啤' } }],
+    },
+  ]
   napcatSocket.emit({
     post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9600,
     user_id: 3998645939, time: liveSeconds,
     sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'admin' },
-    message: [{ type: 'reply', data: { id: '-416288382' } }, { type: 'at', data: { qq: '4011894872' } }, { type: 'text', data: { text: ' 撤回' } }],
-    raw_message: '[CQ:reply,id=-416288382][CQ:at,qq=4011894872] 撤回',
+    message: [{ type: 'reply', data: { id: liveQuotedId } }, { type: 'at', data: { qq: '4011894872' } }, { type: 'text', data: { text: ' 撤回' } }],
+    raw_message: `[CQ:reply,id=${liveQuotedId}][CQ:at,qq=4011894872] 撤回`,
   })
   await sleep(120)
   const beforeLive = sent.length
