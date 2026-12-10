@@ -224,7 +224,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (target.startsWith('https://img.example.com/char/')) {
     const name = /char\/([^-]+)-/.exec(target)?.[1] ?? 'unknown'
     const seed = name.split('').reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
-    return new Response(fakePng(700 + (seed % 300), 1000 + (seed % 200)), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
+    // 短边必须够大：角色图现在要求 ≥800px（太小的图当签到图看着糊）
+    return new Response(fakePng(1000 + (seed % 300), 1400 + (seed % 200)), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
   }
   if (target.includes('getAppAccessToken')) {
     return new Response(JSON.stringify({ access_token: 'TOKEN', expires_in: 7200 }), { status: 200, headers: { 'content-type': 'application/json' } })
