@@ -342,10 +342,40 @@ async function searchSafeBooru(tags, limit = 40) {
   return Array.isArray(data) ? data : []
 }
 
-/** tag 里是否命中某个关键词（按包含判定，覆盖 `frilled_swimsuit` 这类复合 tag）。 */
+/**
+ * tag 里是否命中某个关键词。
+ *
+ * 关键：不能简单 `tag.includes(keyword)` —— `ass` 会命中 `classroom`/`butterfly`，
+ * `bra` 会命中 `bracelet`/`brand`。这里按「下划线分段」比对：
+ * 关键词可以是完整一段，也可以是某段的前缀/后缀（覆盖 frilled_swimsuit 这类复合 tag）。
+ */
 function tagHits(list, keywords) {
-  return list.some((tag) => keywords.some((keyword) => tag.includes(keyword)))
+  return list.some((tag) => {
+    const parts = tag.split('_')
+    return keywords.some((keyword) => {
+      if (tag === keyword) return true
+      // 多段关键词：直接看整串里是否作为完整片段出现
+      if (keyword.includes('_')) return parts.join('_').includes(keyword)
+      return parts.includes(keyword) || parts.some((part) => part === keyword)
+    })
+  })
 }
+
+/** 擦边判定：按段精确 + 常见复合形式的白名单前缀。 */
+const NSFW_SEGMENTS = new Set([
+  'swimsuit', 'swimwear', 'bikini', 'underwear', 'panties', 'panty', 'lingerie', 'corset',
+  'nude', 'naked', 'topless', 'bottomless', 'nipple', 'nipples', 'areola', 'areolae',
+  'cleavage', 'underboob', 'sideboob', 'cameltoe', 'pantyshot', 'upskirt', 'leotard',
+  'bodysuit', 'breasts', 'bust', 'midriff', 'navel', 'thighs', 'thigh', 'thighhighs',
+  'garter', 'pantyhose', 'loli', 'shota', 'underage', 'ass', 'butt', 'seductive',
+])
+/** 只在这些复合形式里算擦边（避免 unbuttoned 这类正常词误判）。 */
+const NSFW_PREFIXES = [
+  'see_through', 'skirt_lift', 'spread_legs', 'all_fours', 'bare_shoulder', 'bare_back',
+  'bare_leg', 'bare_thigh', 'bare_arm', 'large_breast', 'huge_breast', 'medium_breast',
+  'small_breast', 'no_bra', 'partially_unbutton', 'undressing', 'aged_down', 'bunny_',
+  'playboy', 'bondage', 'shibari',
+]
 
 /**
  * 画面是否适合发到群里：穿得规整、没有擦边关键词。
