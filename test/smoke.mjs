@@ -51,13 +51,17 @@ check('签到配图：ass/bra 这类短词不误伤 classroom / bracelet',
 check('签到配图：全身/站姿加分，特写扣分',
   styleScore('1girl full_body standing smile outdoors') > styleScore('1girl close-up portrait'))
 
-// 用户第二次反馈「还是不好看，有一点点涩」—— 这两张是真实发出去过的图，必须被拦下
+// 用户第二次反馈「还是不好看，有一点点涩」—— 这张是真实发出去过的图，必须被拦下
 check('签到配图：油光皮肤 + 浓妆 + 项圈这类「观感擦边」要拦下',
   !assessCandidate({ tags: '1girl ahri animal_ears blonde_hair choker crystal fox_ears makeup multicolored_hair shiny shiny_skin sitting solo looking_at_viewer' }).ok,
   JSON.stringify(assessCandidate({ tags: '1girl ahri blonde_hair choker makeup shiny shiny_skin sitting solo' })))
-check('签到配图：只有脸的特写 / 半身也不算「好看」，要全身或站姿',
-  !assessCandidate({ tags: '1girl solo dress upper_body portrait indoors' }).ok
-  && assessCandidate({ tags: '1girl solo dress full_body standing outdoors smile sky' }).ok)
+// 「好看」不再由代码判断：用户人工判定过，构图/场景/评分都预测不了他的口味。
+// 这里只保证「不涩」的图不会被误杀 —— 包括特写、横构图、只穿裙子这些他明确选中的类型。
+check('签到配图：只挡擦边，不替用户判断「好看」（特写/横构图/裙装都要放行）',
+  assessCandidate({ tags: '1girl solo dress upper_body portrait indoors' }).ok
+  && assessCandidate({ tags: '1girl solo sleeveless_shirt skirt black_skirt' }).ok
+  && assessCandidate({ tags: '1girl solo kimono white_kimono obi' }).ok,
+  JSON.stringify(assessCandidate({ tags: '1girl solo dress upper_body portrait indoors' })))
 check('签到配图：泛化的 clothes/outfit tag 不算「穿好了」',
   !checkPresentable('1girl solo asymmetrical_clothes looking_at_viewer').ok
   && checkPresentable('1girl solo school_uniform serafuku').ok)
