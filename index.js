@@ -4105,7 +4105,13 @@ export async function apply(ctx, config) {
     return extractQuoteRef(data).messageIds[0] ?? ''
   }
 
-  /** 这条消息像不像「引用/回复了某条消息」（有些事件只给 source=QUOTE，不给 id）。 */
+  /** 「撤回」类指令文本（允许结尾标点、允许带前导 /）。 */
+  function isRecallCommandText(text) {
+    return /^[/／]?\s*(撤回|撤回消息|撤回这条|撤回本条|撤回一下|撤一下|删除这条|删掉这条|删这条)\s*[。.!！~～]*$/
+      .test(String(text ?? '').trim())
+  }
+
+  /** 这条消息是否带了「引用/回复」标记。 */
   function looksLikeQuote(data) {
     const ref = extractQuoteRef(data)
     if (ref.messageIds.length > 0 || ref.indices.length > 0) return true
@@ -4352,9 +4358,9 @@ export async function apply(ctx, config) {
       return `${await groupInfoReply(groupOpenid)}\n${operatorNote(data)}`
     }
 
-    // 引用（回复）一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
+    // 引用（回复）一条消息 + 发「撤回」→ 撤回被引用的那条消息（不需要 @机器人）。
     // 只撤回、不复述内容；引用 id 官方事件给不出时用 OneBot 只做识别。
-    if (/^(撤回|撤回消息|撤回这条|撤回本条|删除这条|删掉这条|删这条)$/.test(text)) {
+    if (isRecallCommandText(text)) {
       if (!manager) return '只有群主、管理员或代管可以执行这个操作。'
       return handleQuoteRecall({
         data,
