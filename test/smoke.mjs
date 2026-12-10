@@ -1774,6 +1774,12 @@ check('固定公网地址按 http(s) 保存并去掉末尾斜杠', result.status
 const fixedLink = result.body.state.remote.publicUrls?.[0] ?? ''
 check('主网页链接用固定地址', fixedLink === `${fixedBase}/?token=test12`, fixedLink)
 // 平台素材上传失败的兜底：图落到本机，用插件自己的公网地址发（远程图床常常转存失败）
+// 注意：素材是按内容 sha1 缓存的，所以这里必须放一张**没上传过**的新池图，
+// 否则会命中缓存、直接返回之前的 qqbot-media:// 地址，测不到兜底。
+writeFileSync(join(poolDir, 'pool-c.png'), fakePng(1234, 1700))
+const poolIndex = JSON.parse(readFileSync(join(poolDir, 'index.json'), 'utf8'))
+poolIndex.push({ file: 'pool-c.png', character: '兜底角色', work: '兜底作品', width: 1234, height: 1700 })
+writeFileSync(join(poolDir, 'index.json'), JSON.stringify(poolIndex))
 mediaUploadBroken = true
 const beforeHostedCheckin = sent.length
 ws.emit({ op: 0, s: 200, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-HOSTED', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN5', member_nickname: '本机图', member_role: 'member' } } })
