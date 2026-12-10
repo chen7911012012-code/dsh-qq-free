@@ -442,10 +442,20 @@ export function styleScore(tags) {
 }
 
 /**
- * 完整评估一个候选：擦边闸门 → 上装/下装/袖子 → 全身或站姿 → 风险 tag → 观感分。
+ * 评估一个网络候选，**只挡擦边，不判断「好不好看」**。
  *
- * 这是「不好看」那一半的闸门 —— 只有一张脸的特写、室内暗调、浓妆油光、
- * 露肩吊带都过不去。用户反馈过两次「有点涩」，所以这里宁可漏掉好图也不放宽。
+ * 为什么去掉构图/袖子/观感分：用户拿 42 张真实候选做过人工判定，
+ * 结论是这些规则预测不了他的口味 ——
+ *   · `full_body` 在他**喜欢**的图里出现 2 次、在**不喜欢**的里出现 10 次；
+ *   · `outdoors` 是 1 次 vs 9 次；
+ *   · booru 评分：喜欢的平均 5.27，不喜欢的平均 7.93（更高的反而没被选）。
+ * 也就是说「好看」是画工层面的东西，tag 表达不出来。真正该由代码管的只有「涩不涩」，
+ * 「好看」交给精选池（人挑）。
+ *
+ * 留下的判断：
+ *   · 硬擦边 tag（泳装/内衣/裸露/特写身材/躺卧/年龄向）→ 直接毙；
+ *   · 软风险 tag 叠太多（油光+浓妆+项圈+特写这类组合观感脏）→ 毙；
+ *   · 完全看不出穿衣服 → 毙。
  *
  * @param {{tags?: string, width?: number, height?: number}} item
  * @returns {{ok: boolean, reason?: string, score: number, garment: string[], composition: string[], risks: string[]}}
@@ -454,7 +464,6 @@ export function assessCandidate(item) {
   const tags = String(item?.tags ?? '')
   const presentable = checkPresentable(tags)
   const list = tagList(tags)
-  const has = (table) => list.some((tag) => tag.split('_').some((part) => table.has(part)))
   const composition = list.filter((tag) => FULL_BODY_TAGS.has(tag) || STANDING_TAGS.has(tag))
   const risks = list.filter((tag) => {
     if (tag.split('_').some((part) => SOFT_RISK_SEGMENTS.has(part))) return true
@@ -468,14 +477,7 @@ export function assessCandidate(item) {
     risks,
   }
   if (!presentable.ok) return { ...base, ok: false, reason: presentable.reason }
-  // 上下装都要有 + 有袖子：挡住吊带、抹胸、露肩、只穿一条裙子的图
-  if (!has(UPPER_TAGS)) return { ...base, ok: false, reason: '没有上装' }
-  if (!has(BOTTOM_TAGS)) return { ...base, ok: false, reason: '没有下装' }
-  if (!has(SLEEVE_TAGS)) return { ...base, ok: false, reason: '没有袖子' }
-  // 构图：全身/牛仔镜头，或者至少在站着 —— 只有一张脸的不算
-  if (!has(FULL_BODY_TAGS) && !has(STANDING_TAGS)) return { ...base, ok: false, reason: '构图是特写，不是全身/站姿' }
   if (risks.length > MAX_SOFT_RISK) return { ...base, ok: false, reason: `擦边风险 tag 太多：${risks.slice(0, 3).join(',')}` }
-  if (score < MIN_STYLE_SCORE) return { ...base, ok: false, reason: `观感分太低（${score}）` }
   return { ...base, ok: true }
 }
 
