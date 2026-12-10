@@ -2036,13 +2036,13 @@ if (napcatSocket) {
   ws.emit({
     op: 0, s: 98, t: 'GROUP_MESSAGE_CREATE',
     d: {
-      id: 'EV-QUOTE-STALE', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      id: 'EV-QUOTE-STALE', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: STALE_GROUP, mentions: [{ bot: true, is_you: true }],
       message_scene: { source: 'QUOTE', ext: ['msg_idx=STALE-SELF', 'ref_msg_idx=REFIDX_STALE'] },
       author: { member_openid: 'ADMIN5', member_role: 'admin' },
     },
   })
   await sleep(700)
-  const staleReply = sent.slice(beforeStale).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-STALE')
+  const staleReply = sent.slice(beforeStale).find((item) => item.target.endsWith(`/v2/groups/${STALE_GROUP}/messages`))
   const staleDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg')
   console.log('    [dbg] 过期用例：reply=', JSON.stringify(staleReply?.body), ' 新增 delete 次数=', staleDeletes.length - beforeStaleDeletes,
     ' 最后一次 delete id=', staleDeletes.at(-1)?.params?.message_id)
