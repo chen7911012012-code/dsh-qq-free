@@ -1935,7 +1935,12 @@ if (napcatSocket) {
   const beforeOneBotDeleteFrames = napcatFrames.filter((frame) => frame.action === 'delete_msg').length
   ws.emit({
     op: 0, s: 97, t: 'GROUP_MESSAGE_CREATE',
-    d: { id: 'EV-QUOTE-ONEBOT', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN5', member_role: 'admin' } },
+    d: {
+      id: 'EV-QUOTE-ONEBOT', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      // 官方只给索引（真实形态）：真 id 只能靠 OneBot 的 reply 段识别
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=REFIDX_SELF_1', 'ref_msg_idx=REFIDX_ONEBOT'] },
+      author: { member_openid: 'ADMIN5', member_role: 'admin' },
+    },
   })
   await sleep(900)
   const oneBotIdentifyReply = sent.slice(beforeOneBotIdentify).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-ONEBOT')
@@ -1944,7 +1949,8 @@ if (napcatSocket) {
     napcatFrames.filter((frame) => frame.action === 'delete_msg').length > beforeOneBotDeleteFrames
     && napcatFrames.filter((frame) => frame.action === 'delete_msg').at(-1)?.params?.message_id === 'ONEBOT-QUOTED-1',
     JSON.stringify({ reply: oneBotIdentifyText, deletes: napcatFrames.filter((frame) => frame.action === 'delete_msg').slice(-2) }))
-  // 机器人是普通成员：删别人的消息会被 QQ 静默忽略 → 插件必须如实报「失败」，不能假称成功
+  // 机器人是普通成员：删别人发的消息会被 QQ 静默忽略（接口仍返回成功）
+  // → 插件必须靠回查如实报失败，不能假称成功
   check('删别人的消息被静默忽略时不会假报成功',
     oneBotIdentifyText.includes('撤回失败') && oneBotIdentifyText.includes('回查消息仍在群里'),
     JSON.stringify(oneBotIdentifyText))
