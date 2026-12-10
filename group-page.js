@@ -116,11 +116,22 @@ section{display:none}section.on{display:block}
       <p class="muted">打开（取消屏蔽）需要申请；关闭立即生效。</p>
     </div>
     <div class="card">
+      <h2>问答库触发方式（本群）</h2>
+      <select id="qaTriggerMode" style="width:100%">
+        <option value="keyword">只认关键词（整句命中问题或关键词）</option>
+        <option value="at">只认 @机器人 时的提问</option>
+        <option value="both">两者都认（@ 时宽松匹配，未 @ 只认关键词）</option>
+      </select>
+      <div class="row" style="margin-top:8px"><button id="qaTriggerSave">保存触发方式</button></div>
+      <div class="notice hidden" id="qaTriggerNotice"></div>
+      <p class="muted">「只认关键词」不会把混在闲聊里的话当成问题；三种方式都只回答整句匹配的内容。</p>
+    </div>
+    <div class="card">
       <h2>其他群功能开关</h2>
       <div class="grid" id="featureGrid"></div>
       <div class="row" style="margin-top:10px"><button id="blockBtn">保存功能开关</button></div>
       <p class="muted">打开功能需要申请（管理员同意后生效）；关闭功能立即生效。</p>
-      <p class="muted">「获取信息」（群主/管理员 @某人 获取信息）始终开启，不需要申请，也不受这里的开关影响。</p>
+      <p class="muted">「获取信息」（群主/管理员 @某人 获取信息）和「群管理」（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用消息后 @机器人 发「撤回」）始终开启，不需要申请，也不受这里的开关影响。</p>
       <p class="muted" id="allBlockedHint" style="display:none"></p>
       <p class="muted">关闭「入群申请处理」后，本群不再记录/通知入群申请；关闭「入群人机验证」后，本群新成员不验证。</p>
       <p class="muted" id="modPolicy">违禁词处罚：加载中…</p>
@@ -153,6 +164,14 @@ section{display:none}section.on{display:block}
         <input id="joinLevelMin" type="number" min="1" max="300" value="30" style="max-width:120px">
         <button id="joinLevelSave">保存本群等级设置</button>
       </div>
+    </div>
+    <div class="card">
+      <h2>GitHub star 入群审核（本群独立）</h2>
+      <p class="muted">开启后，入群申请里填的 GitHub username 必须真实存在、且给下面这个项目点过 star，才会自动同意入群；没填 / 查无此人 / 没 star 会在群里提示对方。这里填的项目只对本群生效，不会跟别的群混。保存后需要管理员在 DSH 面板 / 主网页同意。</p>
+      <label class="check"><input type="checkbox" id="joinStarOn"> 启用本群 star 审核</label>
+      <input id="joinStarRepo" placeholder="GitHub 项目链接，例如 https://github.com/owner/repo" style="margin-top:8px">
+      <div class="row" style="margin-top:8px"><button id="joinStarSave">保存本群 star 设置</button></div>
+      <p class="muted" id="joinStarStatus" style="margin-top:8px"></p>
     </div>
     <div class="card">
       <h2>入群人机验证</h2>
@@ -283,7 +302,7 @@ $('tabs').addEventListener('click', (event) => {
   for (const item of document.querySelectorAll('#tabs button')) item.classList.toggle('on', item === button);
   for (const section of document.querySelectorAll('section')) section.classList.toggle('on', section.id === 'tab-' + button.dataset.tab);
 });
-const FEATURE_LABELS = { auto:'自主发言', welcome:'入群欢迎', joinNotice:'入群申请通知', joinRequest:'入群申请处理', joinVerify:'入群人机验证', fortune:'今日运势', checkin:'签到', commands:'群管理命令', moderation:'违禁词', linkFilter:'自动撤回链接', abuseFilter:'自动撤回脏话', contentFilter:'自动撤回违规内容', recall:'撤回复述', info:'获取信息' };
+const FEATURE_LABELS = { auto:'自主发言', welcome:'入群欢迎', joinNotice:'入群申请通知', joinRequest:'入群申请处理', joinVerify:'入群人机验证', fortune:'今日运势', checkin:'签到', moderation:'违禁词', linkFilter:'自动撤回链接', abuseFilter:'自动撤回脏话', contentFilter:'自动撤回违规内容', recall:'撤回复述', info:'获取信息' };
 const CHAT_FEATURES = ['chat', 'auto'];
 // 分群网页公告：mode=once 的公告点过「知道了」后本设备不再显示
 function renderAnnouncements() {
@@ -389,7 +408,7 @@ function fmtJoinTime(value) {
   const FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
+    commands: '群管理', moderation: '违禁词', linkFilter: '自动撤回链接',
     abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到', info: '获取信息',
   };
   const describeRequest = (item) => {
@@ -430,6 +449,8 @@ function fmtJoinTime(value) {
   $('featureGrid').innerHTML = (data.features || []).filter((key) => !CHAT_FEATURES.includes(key)).map((key) => '<label class="check"><input type="checkbox" data-feature="' + key + '" ' + (effectiveBlocked.has(key) ? '' : 'checked') + '> ' + (FEATURE_LABELS[key] || key) + '</label>').join('') + '<label class="check"><input type="checkbox" data-feature="__all" ' + (allBlocked ? 'checked' : '') + '> 全部屏蔽（关闭所有功能）</label>';
   $('aiChatOn').checked = !effectiveBlocked.has('chat');
   $('autoOn').checked = !effectiveBlocked.has('auto');
+  // 问答库触发方式回显
+  if ($('qaTriggerMode') && data.qaTriggerMode) $('qaTriggerMode').value = data.qaTriggerMode;
   // 全部屏蔽时所有功能都是关闭状态；要开启必须申请
   $('welcomeOn').checked = allBlocked ? false : data.welcome?.enabled === true;
   $('welcomeText').value = data.welcome?.text || '';
@@ -645,6 +666,8 @@ $('aiChatSave').onclick = () => {
   if ($('autoOn').checked) blocked.delete('auto'); else blocked.add('auto');
   act('save-blocks', { all: false, features: [...blocked] });
 };
+// 问答库触发方式（本群）
+$('qaTriggerSave').onclick = () => act('qa-trigger-mode', { mode: $('qaTriggerMode').value });
 $('welcomeBtn').onclick = () => act('welcome-save', { enabled: $('welcomeOn').checked, text: $('welcomeText').value });
 // 发送图片：先在浏览器里压缩（手机原图动辄几 MB，走公网隧道很慢甚至超时），再走 media 动作
 let mediaFile = null;
