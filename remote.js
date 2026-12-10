@@ -107,10 +107,11 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
   function fullState() {
     const state = snapshot()
     // 主网页 = 面板的全部功能：整份下发，字段和 `/qq-free/state` 完全一致，
-    // 前端不用再猜「这个字段主网页有没有」。
+    // 前端不用再猜「这个字段主网页有没有」。问答库额外带上条目和统计。
     return {
       ...state,
       qa: api?.qa ? api.qa({ action: 'list' }).list : [],
+      qaStats: api?.qaStats ? api.qaStats() : null,
     }
   }
 
