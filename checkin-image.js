@@ -605,19 +605,112 @@ async function fromBing() {
 }
 
 /**
+ * 读取「精选池」：`<poolDir>/index.json` 里是人挑过的图，附角色/作品信息。
+ *
+ * 为什么要有这个：用户实测过——tag 和 booru 评分**都预测不了**「画得好不好」
+ * （他选中的 15 张 booru 平均 5.27，他没选的平均 7.93），能预测的只有「涩不涩」。
+ * 所以「好看」交给人挑，「不涩」仍由 `checkPresentable()` 兜一层。
+ *
+ * @param {string} poolDir 池目录（数据目录下的 checkin-pool）
+ * @returns {Array<{file: string, path: string, character: string, work: string, width: number, height: number}>}
+ */
+export function loadCheckinPool(poolDir) {
+  const dir = String(poolDir ?? '').trim()
+  if (dir.length === 0) return []
+  const indexPath = join(dir, 'index.json')
+  if (!existsSync(indexPath)) return []
+  let entries = []
+  try {
+    const raw = JSON.parse(readFileSync(indexPath, 'utf8'))
+    entries = Array.isArray(raw) ? raw : (Array.isArray(raw?.images) ? raw.images : [])
+  } catch {
+    return []
+  }
+  const pool = []
+  for (const entry of entries) {
+    const file = String(entry?.file ?? '').trim()
+    if (file.length === 0 || file.includes('..') || /[/\\]/.test(file)) continue
+    const path = join(dir, file)
+    if (!existsSync(path)) continue
+    pool.push({
+      file,
+      path,
+      character: String(entry?.character ?? ''),
+      work: String(entry?.work ?? ''),
+      width: Number(entry?.width) || 0,
+      height: Number(entry?.height) || 0,
+    })
+  }
+  return pool
+}
+
+/**
+ * 从精选池里挑一张没用过的（按文件名去重）。
+ * @param {Array} pool loadCheckinPool() 的结果
+ * @param {Set<string>} used 已经用过的（这里存 `pool:<file>`）
+ * @returns {{entry: object, data: Buffer, contentType: string}|null}
+ */
+function pickFromPool(pool, used) {
+  const fresh = pool.filter((item) => !used.has(`pool:${item.file}`))
+  const candidates = fresh.length > 0 ? fresh : pool
+  for (const entry of shuffle(candidates)) {
+    try {
+      const data = readFileSync(entry.path)
+      if (data.length === 0 || data.length > MAX_BYTES) continue
+      const size = readImageSize(data)
+      if (size === null) continue
+      const lower = entry.file.toLowerCase()
+      const contentType = lower.endsWith('.png') ? 'image/png'
+        : lower.endsWith('.webp') ? 'image/webp'
+          : lower.endsWith('.gif') ? 'image/gif' : 'image/jpeg'
+      return { entry, data, contentType, size }
+    } catch {
+      // 读不出来就换下一张
+    }
+  }
+  return null
+}
+
+/**
  * 挑一张没用过的二次元图片，并把字节一起带回来。
  *
- * 顺序：角色图（能带上角色名/作品名）→ 通用「穿好了+全身」池 → 老图源兜底。
- * 通用池放在老图源前面，是因为 nekos.* / Bing 出来的图经常是横构图或画质一般。
+ * 顺序：**精选池（人工挑过的）** → 角色图 → 通用池 → 老图源兜底。
  *
- * @param {{used?: Set<string>, logger?: object, timeoutMs?: number, character?: object}} input
- *   used=已经用过的直链；character=指定角色（不传就随机挑）
+ * @param {{used?: Set<string>, logger?: object, timeoutMs?: number, character?: object, poolDir?: string, poolOnly?: boolean}} input
+ *   used=已经用过的（池里存 `pool:<file>`，网图存直链）；character=指定角色（不传就随机挑）；
+ *   poolDir=精选池目录；poolOnly=true 时只用精选池（池空就返回 null，不走网络）
  * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string, character: string, work: string}|null>}
  */
 export async function pickCheckinImage(input = {}) {
   const used = input.used instanceof Set ? input.used : new Set(Array.isArray(input.used) ? input.used : [])
   const logger = input.logger
   const deadline = Date.now() + Math.max(6000, Number(input.timeoutMs) || 20_000)
+
+  // 0) 精选池：人挑过的图优先，规则只兜擦边
+  if (typeof input.poolDir === 'string' && input.poolDir.length > 0) {
+    const pool = loadCheckinPool(input.poolDir)
+    if (pool.length > 0) {
+      const picked = pickFromPool(pool, used)
+      if (picked !== null) {
+        return {
+          url: `pool://${picked.entry.file}`,
+          width: picked.size.width,
+          height: picked.size.height,
+          source: 'pool',
+          data: picked.data,
+          contentType: picked.contentType,
+          character: picked.entry.character,
+          work: picked.entry.work,
+          poolFile: picked.entry.file,
+        }
+      }
+      logger?.warn?.(`qq-free 签到配图：精选池 ${pool.length} 张都读不出来，改用网络图源`)
+    } else if (input.poolOnly === true) {
+      return null
+    }
+  } else if (input.poolOnly === true) {
+    return null
+  }
 
   async function tryCandidates(candidates, source, minEdgeDefault) {
     let attempts = 0
