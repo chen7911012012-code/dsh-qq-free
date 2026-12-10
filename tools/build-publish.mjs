@@ -71,6 +71,7 @@ const manifest = {
     'remote-page.js',
     'cloud.js',
     'github.js',
+    'github-star.js',
     'tunnel.js',
     'public-url.js',
     'verification-image.js',
