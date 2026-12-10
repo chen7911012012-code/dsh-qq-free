@@ -674,4 +674,4 @@ export async function pickCheckinImage(input = {}) {
 export const CHECKIN_IMAGE_DISPLAY = { maxWidth: DISPLAY_MAX_WIDTH, maxHeight: DISPLAY_MAX_HEIGHT, maxBytes: MAX_BYTES }
 export const CHECKIN_CHARACTERS = CHARACTERS
 /** 导出给测试/排查用。 */
-export { isPresentable, tagList }
+export { isPresentable, tagList, portraitOk }
