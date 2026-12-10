@@ -9,6 +9,7 @@ import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { qqAvatarUrl } from '../napcat.js'
+import { checkPresentable, styleScore } from '../checkin-image.js'
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
 process.env.DSH_PROFILE_DIR = dataRoot
