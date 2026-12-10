@@ -94,8 +94,9 @@ const SOFT_RISK_PREFIXES = ['shiny_skin', 'skin_tight', 'tight_clothes', 'body_c
 const MAX_SOFT_RISK = 2
 
 /**
- * 「确实包住了身体」的具体衣物。`clothes` / `outfit` / `costume` 这类泛词**不算** ——
- * 恰恰是 `asymmetrical_clothes` 这种 tag 让一张比基尼改色的图混了进来。
+ * 具体衣物（只用来判「穿没穿」，不判好不好看）。
+ * `clothes` / `outfit` / `costume` 这类泛词不算 —— 恰恰是 `asymmetrical_clothes`
+ * 让一张比基尼改色的图混了进来。
  */
 const UPPER_TAGS = new Set([
   'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'coat', 'cardigan', 'vest',
@@ -107,7 +108,7 @@ const BOTTOM_TAGS = new Set([
   'skirt', 'pants', 'shorts', 'jeans', 'trousers', 'dress', 'kimono', 'yukata',
   'hakama', 'robe', 'long_skirt',
 ])
-/** 有袖子：挡住「吊带/抹胸/露肩」那一类。 */
+/** 有袖子（目前只用于统计，不作为放行条件）。 */
 const SLEEVE_TAGS = new Set(['sleeves', 'long_sleeves', 'short_sleeves', 'puffy_sleeves', 'wide_sleeves', 'detached_sleeves'])
 
 /** 构图：要能看出完整的人（全身/牛仔镜头）或在站着，不能只是一张脸/一块皮肤。 */
