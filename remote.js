@@ -313,7 +313,13 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       const message = error instanceof Error ? error.message : String(error)
       lastError = message
       logger.warn(`qq-free remote: ${message}`)
-      json(res, 400, { ok: false, error: message })
+      // 需要二次确认这类业务状态码要原样回给前端，不能一律 400
+      const status = Number(error?.statusCode) || 400
+      json(res, status, {
+        ok: false,
+        error: message,
+        ...(error?.requiresConfirm === true ? { requiresConfirm: true } : {}),
+      })
     }
   }
 
