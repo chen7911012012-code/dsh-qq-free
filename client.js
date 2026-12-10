@@ -1316,6 +1316,26 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', `已保存「${target.name}」的等级自动同意设置。`)
       }
 
+      async function saveJoinStar(target) {
+        const row = jsForms?.[target.openid] ?? { enabled: false, repoUrl: '' }
+        const result = await run(`join-star-${target.openid}`, () => request('/qq-free/join-star', {
+          action: 'save',
+          groupOpenid: target.openid,
+          enabled: row.enabled === true,
+          repoUrl: row.repoUrl ?? '',
+        }))
+        if (result !== null) flash('ok', `已保存「${target.name}」的 GitHub star 审核设置。`)
+      }
+
+      async function saveStarTexts() {
+        const result = await run('star-texts', () => request('/qq-free/join-star-texts', {
+          needUsername: starTexts.needUsername,
+          userMissing: starTexts.userMissing,
+          needStar: starTexts.needStar,
+        }))
+        if (result !== null) flash('ok', '入群 Star 提示文案已保存。')
+      }
+
       async function saveGroupWelcome(target) {
         const row = wgForms?.[target.openid] ?? { enabled: false, text: '' }
         const result = await run(`group-welcome-${target.openid}`, () => request('/qq-free/welcome-group', {
