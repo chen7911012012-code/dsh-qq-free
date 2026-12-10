@@ -453,7 +453,8 @@ export function createChatChannel(deps) {
     if (type === 'GROUP_ADD_ROBOT') {
       status.lastEventAt = new Date().toISOString()
       if (typeof onGroupSeen === 'function' && data.group_openid) {
-        try { onGroupSeen({ groupOpenid: data.group_openid, groupName: data.group_name, defaultBlock: true }) } catch { /* ignore */ }
+        // botAdded: 机器人被拉进群 → 主模块会先发「请联系主人开启功能」
+        try { onGroupSeen({ groupOpenid: data.group_openid, groupName: data.group_name, defaultBlock: true, botAdded: true }) } catch { /* ignore */ }
       }
       return
     }
