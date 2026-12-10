@@ -749,6 +749,46 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       div.appendChild(main); div.appendChild(actions); jlList.appendChild(div)
     })
 
+    // GitHub star 入群审核：每群独立项目链接
+    var jsList = $('joinStarList')
+    if (jsList) {
+      jsList.innerHTML = ''
+      ;(state.targets || []).filter(function (t) { return t.scope === 'group' }).forEach(function (t) {
+        var rule = (state.joinStarRules || {})[t.openid]
+        var draft = jsEdit[t.openid] || {
+          enabled: rule ? rule.enabled === true : false,
+          repoUrl: rule ? String(rule.repoUrl || '') : '',
+        }
+        jsEdit[t.openid] = draft
+        var div = document.createElement('div'); div.className = 'item'
+        var main = document.createElement('div'); main.className = 'item-main'
+        var q = document.createElement('div'); q.className = 'q'
+        q.textContent = t.name + (rule && rule.enabled ? ' · ' + (rule.repoSlug || '已开启') : '')
+        var row = document.createElement('label'); row.className = 'row'
+        var cb = document.createElement('input'); cb.type = 'checkbox'; cb.style.flex = '0 0 auto'; cb.checked = draft.enabled === true
+        cb.onchange = function () { draft.enabled = cb.checked }
+        var span = document.createElement('span'); span.textContent = '启用本群 star 审核'
+        row.appendChild(cb); row.appendChild(span)
+        var repo = document.createElement('input'); repo.value = draft.repoUrl
+        repo.placeholder = 'https://github.com/owner/repo'
+        repo.oninput = function () { draft.repoUrl = repo.value }
+        var actions = document.createElement('div'); actions.className = 'item-actions'
+        var save = document.createElement('button'); save.className = 'sm'; save.textContent = '保存本群'
+        save.onclick = function () {
+          post('/api/joinStar', { action: 'save', groupOpenid: t.openid, enabled: draft.enabled === true, repoUrl: draft.repoUrl || '' })
+            .then(function () { notice($('joinStarNotice'), '已保存「' + t.name + '」的 star 审核', 'ok'); loadState(true) })
+            .catch(function (e) { notice($('joinStarNotice'), e.message, 'err') })
+        }
+        actions.appendChild(save)
+        main.appendChild(q); main.appendChild(row); main.appendChild(repo)
+        div.appendChild(main); div.appendChild(actions); jsList.appendChild(div)
+      })
+      var starTexts = (state.joinStar && state.joinStar.texts) || {}
+      if (document.activeElement !== $('starNeedUser')) $('starNeedUser').value = starTexts.needUsername || ''
+      if (document.activeElement !== $('starUserMissing')) $('starUserMissing').value = starTexts.userMissing || ''
+      if (document.activeElement !== $('starNeedStar')) $('starNeedStar').value = starTexts.needStar || ''
+    }
+
     var featureNames = {
       chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
       joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
@@ -1390,6 +1430,15 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     loadMemberRoster(selected.openid)
   }
   $('featureGroup').onchange = renderGroupFeatures
+  $('starTextsSave').onclick = function () {
+    post('/api/joinStarTexts', {
+      needUsername: $('starNeedUser').value,
+      userMissing: $('starUserMissing').value,
+      needStar: $('starNeedStar').value,
+    })
+      .then(function () { notice($('joinStarNotice'), '已保存入群 Star 提示文案', 'ok'); loadState(true) })
+      .catch(function (e) { notice($('joinStarNotice'), e.message, 'err') })
+  }
   $('jvFailSave').onclick = function () {
     post('/api/joinVerifySettings', {
       failAction: $('jvFailAction').value,
