@@ -362,7 +362,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
           <label>禁言分钟<input id="jvFailMinutes" type="number" min="1" max="43200"></label>
         </div>
         <div class="row">
-          <button id="jvSave">保存验证设置</button>
+          <button id="jvFailSave">保存验证设置</button>
           <button class="ghost" id="jvCancel">取消全部待验证</button>
         </div>
         <div class="notice hidden" id="jvNotice"></div>
