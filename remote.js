@@ -267,33 +267,9 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
     requestCount += 1
     try {
       if (url.pathname === '/api/state' && req.method === 'GET') {
-        const state = fullState()
-        json(res, 200, {
-          ok: true,
-          chat: state.chat,
-          targets: state.targets,
-          boards: state.boards,
-          members: state.members,
-          auto: state.auto,
-          qa: state.qa,
-          moderation: state.moderation,
-          welcome: state.welcome,
-          pendingJoins: state.pendingJoins,
-          blockedMembers: state.blockedMembers,
-          blockedMentions: state.blockedMentions,
-          fortune: state.fortune,
-          fortunes: state.fortunes,
-          pageAnnouncements: state.pageAnnouncements,
-          groupChangeRequests: state.groupChangeRequests,
-          groupRequestHistory: state.groupRequestHistory,
-          groupFeatureStates: state.groupFeatureStates,
-          joinVerify: state.joinVerify,
-          joinLevelRules: state.joinLevelRules,
-          inactiveCleanup: state.inactiveCleanup,
-          napcat: state.napcat,
-          memberSync: state.memberSync,
-          log: state.log,
-        })
+        // 主网页和面板是同一套功能：整份状态直接给，不再按字段挑挑拣拣，
+        // 否则面板新加的字段主网页永远看不到。
+        json(res, 200, fullState())
         return
       }
       if (req.method !== 'POST') {
