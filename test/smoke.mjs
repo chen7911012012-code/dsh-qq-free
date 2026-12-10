@@ -1762,7 +1762,11 @@ if (napcatSocket) {
   let napcatExtraHistory = []
   const napcatReplies = {
     get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
-    get_group_list: [{ group_id: 1107324121, group_name: napcatTargetName }],
+    // 两个群：主测试群 + 「过期用例」专用群（避免互相干扰）
+    get_group_list: [
+      { group_id: 1107324121, group_name: napcatTargetName },
+      { group_id: STALE_NAPCAT_GID, group_name: '过期测群' },
+    ],
     get_group_member_list: [napcatMember],
     get_group_member_info: (params) => ({
       ...napcatMember,
