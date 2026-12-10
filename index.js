@@ -9431,38 +9431,7 @@ export async function apply(ctx, config) {
       handler: route(async (req, res) => {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
-        const submitted = body && typeof body === 'object' && body.config && typeof body.config === 'object' ? body.config : body
-        const known = pickConfig(submitted)
-        const unknown = Object.keys(submitted ?? {}).filter((key) => !EDITABLE_KEYS.has(key))
-        if (unknown.length > 0) {
-          sendJson(res, 400, { ok: false, error: `不支持的字段：${unknown.join(', ')}` })
-          return
-        }
-        const current = pickConfig(readJson(CONFIG_FILE, {}))
-        const next = { ...current, ...known }
-        if (Object.prototype.hasOwnProperty.call(known, 'moderationMuteAfter')
-          || Object.prototype.hasOwnProperty.call(known, 'moderationKickAfter')) {
-          assertModerationThresholds(next.moderationMuteAfter, next.moderationKickAfter)
-        }
-        if (!writeJson(CONFIG_FILE, next)) {
-          sendJson(res, 500, { ok: false, error: `无法写入配置文件：${CONFIG_FILE}` })
-          return
-        }
-        const previousAppId = String(liveConfig.appId ?? '')
-        reloadConfig()
-        const nextAppId = String(liveConfig.appId ?? '')
-        const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
-        // 换了 appId：清掉旧账号的群/成员数据、旧网关 session，并用新账号重新连接
-        const resetBySwitch = maybeResetForAccountSwitch()
-        if (accountChanged || resetBySwitch) {
-          state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
-          persistState()
-          try { chatChannel.stop() } catch { /* ignore */ }
-          try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
-        }
-        applyNapCatState()
-        // 全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，按绝对状态写进各群功能开关
-        syncFeatureBlocksFromGlobalConfig()
+        applyPanelConfig(body)
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
@@ -10200,45 +10169,7 @@ export async function apply(ctx, config) {
       handler: route(async (req, res) => {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
-        const current = pickConfig(readJson(CONFIG_FILE, {}))
-        const next = { ...current }
-        if ('enabled' in body) next.webEnabled = body.enabled === true
-        if ('port' in body) {
-          const port = Number(body.port)
-          if (!Number.isFinite(port)) throw new Error('端口不合法')
-          next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
-        }
-        if ('tunnelEnabled' in body) next.tunnelEnabled = false
-        if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
-        if ('publicBaseUrl' in body) {
-          const raw = String(body.publicBaseUrl ?? '').trim()
-          const normalized = normalizeBaseUrl(raw)
-          if (raw.length > 0 && normalized.length === 0) {
-            throw new Error('固定公网地址必须以 http:// 或 https:// 开头')
-          }
-          next.publicBaseUrl = normalized
-        }
-        if (body.regenerate === true) {
-          next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
-        } else if (typeof body.token === 'string' && body.token.trim().length > 0) {
-          const requested = body.token.trim()
-          if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
-          if (state.groupPages.some((item) => String(item.token || '') === requested)) {
-            throw new Error('网页密码已被分群网页使用，请换一个')
-          }
-          next.webToken = requested
-        }
-        if (!isWebPassword(next.webToken)) {
-          next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
-        }
-        if (!writeJson(CONFIG_FILE, next)) throw new Error('保存远程发言设置失败')
-        reloadConfig()
-        if (next.webEnabled) remoteServer.start()
-        else remoteServer.stop()
-        // 外网只走 Tailscale Funnel：收掉可能残留的 cloudflared 隧道
-        tunnel.stop(true)
-        // 清空固定地址后自动重新识别；顺便修复 Funnel，保证地址固定
-        safeBackground(ensureStablePublicUrl(), '恢复固定公网地址')
+        saveRemoteSettings(body)
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
