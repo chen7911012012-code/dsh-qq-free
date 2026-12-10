@@ -618,18 +618,15 @@ async function fromBing() {
  * @returns {Array<{file: string, path: string, character: string, work: string, width: number, height: number}>}
  */
 export function loadCheckinPool(poolDir) {
-  const dirs = Array.isArray(poolDir) ? poolDir : [poolDir]
-  const pool = []
-  const seen = new Set()
-  for (const raw of dirs) {
-    for (const entry of loadCheckinPoolDir(raw)) {
-      // 同名文件以靠前的目录为准（用户数据目录优先于插件自带）
-      if (seen.has(entry.file)) continue
-      seen.add(entry.file)
-      pool.push(entry)
-    }
+  const dirs = (Array.isArray(poolDir) ? poolDir : [poolDir])
+    .filter((dir) => typeof dir === 'string' && dir.trim().length > 0)
+  // 分层而不是合并：用户自己放进数据目录的池子优先，**只有它是空的**才用插件自带的池子。
+  // 合并会让「用户删掉某张图」失效（插件自带的那份又冒出来），所以这里按目录依次取第一个非空的。
+  for (const dir of dirs) {
+    const pool = loadCheckinPoolDir(dir)
+    if (pool.length > 0) return pool
   }
-  return pool
+  return []
 }
 
 /**
