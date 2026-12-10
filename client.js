@@ -295,6 +295,8 @@ window.__ModuleLoader__.load({
       const [jlForms, setJlForms] = useState(null)
       // 每个群的「GitHub star 入群审核」（项目链接各自独立）
       const [jsForms, setJsForms] = useState(null)
+      // GitHub star 审核的三段提示文案（全局共用）
+      const [starTexts, setStarTexts] = useState(null)
       const [ownerId, setOwnerId] = useState(null)
       const [gmGroup, setGmGroup] = useState('')
       const [gmMember, setGmMember] = useState('')
@@ -552,6 +554,7 @@ window.__ModuleLoader__.load({
           }
           setJsForms(rows)
         }
+        if (starTexts === null && data.joinStar?.texts) setStarTexts(data.joinStar.texts)
         if (adminGroup === '') {
           const firstGroup = (data.targets || []).find((target) => target.scope === 'group')
           if (firstGroup) setAdminGroup(firstGroup.openid)
@@ -2107,6 +2110,56 @@ window.__ModuleLoader__.load({
                           onClick: () => void saveJoinLevel(target),
                         }, busy === `join-level-${target.openid}` ? '保存中…' : '保存本群')))
                   })),
+
+              h('div', { className: 'qqf-split' }),
+              h('p', { className: 'qqf-hint' }, 'GitHub star 入群审核（每群独立）：开启后，入群申请会先取申请人填的 GitHub username，确认 GitHub 上有这个人、且他给下面这个项目点过 star，才自动同意入群。没有 username / 查无此人 / 没点 star 都会在群里提示对方。每个群的项目分开配，不会混。'),
+              groupTargets.length === 0
+                ? h('p', { className: 'qqf-empty' }, '还没有群目标。')
+                : h('ul', { className: 'qqf-targets' },
+                  groupTargets.map((target) => {
+                    const row = jsForms?.[target.openid] ?? { enabled: false, repoUrl: '' }
+                    const slug = data.joinStarRules?.[target.openid]?.repoSlug ?? ''
+                    return h('li', { key: target.id, className: 'qqf-target' },
+                      h('div', { className: 'qqf-target-main' },
+                        h('span', { className: 'qqf-target-name' }, `${target.name}${slug ? ` · ${slug}` : ''}`),
+                        h('label', { className: 'qqf-row' },
+                          h('input', {
+                            type: 'checkbox', checked: row.enabled === true,
+                            onChange: (event) => setJsForms({ ...jsForms, [target.openid]: { ...row, enabled: event.target.checked } }),
+                          }),
+                          h('span', null, '启用本群 star 审核')),
+                        h('input', {
+                          className: 'qqf-input', value: row.repoUrl ?? '',
+                          placeholder: 'GitHub 项目链接，例如 https://github.com/owner/repo',
+                          onChange: (event) => setJsForms({ ...jsForms, [target.openid]: { ...row, repoUrl: event.target.value } }),
+                        })),
+                      h('div', { className: 'qqf-row' },
+                        h('button', {
+                          className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                          onClick: () => void saveJoinStar(target),
+                        }, busy === `join-star-${target.openid}` ? '保存中…' : '保存本群')))
+                  })),
+              h('p', { className: 'qqf-hint' }, '入群提示文案（占位符：{user} GitHub 用户名、{repo} 项目链接、{group} 群名）：'),
+              h('input', {
+                className: 'qqf-input', value: starTexts?.needUsername ?? '',
+                placeholder: '没填 GitHub username 时的提示',
+                onChange: (event) => setStarTexts({ ...starTexts, needUsername: event.target.value }),
+              }),
+              h('input', {
+                className: 'qqf-input', value: starTexts?.userMissing ?? '',
+                placeholder: 'GitHub 上找不到用户时的提示',
+                onChange: (event) => setStarTexts({ ...starTexts, userMissing: event.target.value }),
+              }),
+              h('input', {
+                className: 'qqf-input', value: starTexts?.needStar ?? '',
+                placeholder: '没给项目点 star 时的提示',
+                onChange: (event) => setStarTexts({ ...starTexts, needStar: event.target.value }),
+              }),
+              h('div', { className: 'qqf-row' },
+                h('button', {
+                  className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                  onClick: () => void saveStarTexts(),
+                }, busy === 'star-texts' ? '保存中…' : '保存入群 Star 提示文案')),
 
               h('div', { className: 'qqf-split' }),
               h('div', { className: 'qqf-row' },
