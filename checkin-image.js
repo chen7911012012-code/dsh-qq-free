@@ -697,7 +697,8 @@ export async function pickCheckinImage(input = {}) {
       const picked = pickFromPool(pool, used)
       if (picked !== null) {
         return {
-          url: `pool://${picked.entry.file}`,
+          // 用 `pool:` 前缀，和 used 里的记录格式保持一致（rememberCheckinImage 记的就是这个串）
+          url: `pool:${picked.entry.file}`,
           width: picked.size.width,
           height: picked.size.height,
           source: 'pool',
