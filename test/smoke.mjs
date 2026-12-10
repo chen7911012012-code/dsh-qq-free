@@ -1635,6 +1635,9 @@ if (ws) {
   const stateRecord = (await call('/qq-free/state')).body.checkins.top.find((entry) => entry.memberOpenid === 'CHECKIN1')
   check('签到记录里存了角色与作品', Boolean(stateRecord) && String(stateRecord.character ?? '').length > 0 && String(stateRecord.work ?? '').length > 0,
     JSON.stringify({ character: stateRecord?.character, work: stateRecord?.work }))
+  // 精选池是「好看」的唯一来源：池里有图时签到必须从池里抽，不许走网络图源
+  check('签到优先从精选池取图（池里有图就不联网找图）', /^池子角色[AB]$/.test(String(stateRecord?.character ?? '')),
+    JSON.stringify({ character: stateRecord?.character }))
   const checkinUpload = sent.find((item) => item.target.endsWith('/v2/media-images/complete'))
   check('签到配图先传成平台素材（不用公网图转存）', Boolean(checkinUpload)
     && /^[a-f0-9]{32}$/.test(String(checkinUpload.body?.md5 ?? '')), JSON.stringify(checkinUpload?.body))
