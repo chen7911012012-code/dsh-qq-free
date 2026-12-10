@@ -690,6 +690,17 @@ export async function apply(ctx, config) {
   state.joinAnswers = state.joinAnswers !== null && typeof state.joinAnswers === 'object' ? state.joinAnswers : {}
   // 每个群独立的「按 QQ 资料卡等级自动同意入群」：{ enabled, minLevel }
   state.joinLevelRules = state.joinLevelRules !== null && typeof state.joinLevelRules === 'object' ? state.joinLevelRules : {}
+  // 每个群独立的「GitHub star 审核」：{ enabled, repoUrl } —— 每个群的 GitHub 项目分开配
+  state.joinStarRules = state.joinStarRules !== null && typeof state.joinStarRules === 'object' ? state.joinStarRules : {}
+  for (const [key, rule] of Object.entries(state.joinStarRules)) {
+    if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) { delete state.joinStarRules[key]; continue }
+    const repoUrl = String(rule.repoUrl ?? '').slice(0, 200)
+    state.joinStarRules[key] = {
+      enabled: rule.enabled === true && parseRepo(repoUrl) !== null,
+      repoUrl,
+      updatedAt: String(rule.updatedAt ?? ''),
+    }
+  }
   for (const [key, rule] of Object.entries(state.joinLevelRules)) {
     if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) { delete state.joinLevelRules[key]; continue }
     state.joinLevelRules[key] = {
@@ -2354,14 +2365,159 @@ export async function apply(ctx, config) {
     return { list: state.joinLevelRules }
   }
 
-  function joinAnswersMatch(rule, entry) {    const expected = normalizeAnswer(rule.answer)
+  // ── GitHub star 入群审核（每群独立：各自的 GitHub 项目）──────────────────
+  /**
+   * 每个群一份规则：{ enabled, repoUrl }。
+   * 开启后，入群申请会先取申请人填的 GitHub username，再核对：
+   *   ① GitHub 上有没有这个人 ② 有没有给这个群配置的项目点 star
+   * 都通过就自动同意入群；否则在群里提示对方（缺 username / 用户不存在 / 没点 star）。
+   */
+  function getJoinStarRule(groupOpenid) {
+    // 入群申请处理没开启时，star 审核也不生效
+    if (!featureEnabled(groupOpenid, 'joinRequest')) return null
+    const rule = state.joinStarRules[groupOpenid]
+    if (!rule || rule.enabled !== true) return null
+    const parsed = parseRepo(rule.repoUrl)
+    if (parsed === null) return null
+    return { enabled: true, repoUrl: String(rule.repoUrl ?? ''), repo: parsed.slug, parsed }
+  }
+
+  function saveJoinStarRule({ groupOpenid, enabled, repoUrl }) {
+    const openid = assertGroupOpenid(groupOpenid)
+    const url = String(repoUrl ?? '').trim().slice(0, 200)
+    if (enabled === true && parseRepo(url) === null) {
+      throw new Error('要开启 star 审核，请填一个合法的 GitHub 项目链接，例如 https://github.com/owner/repo')
+    }
+    const rule = {
+      enabled: enabled === true,
+      repoUrl: url,
+      updatedAt: new Date().toISOString(),
+    }
+    state.joinStarRules[openid] = rule
+    persistState()
+    return rule
+  }
+
+  function handleJoinStar(body) {
+    const action = String(body.action ?? 'save')
+    if (action === 'save') {
+      return { joinStar: saveJoinStarRule({ groupOpenid: body.groupOpenid, enabled: body.enabled, repoUrl: body.repoUrl }) }
+    }
+    if (action === 'test') {
+      const username = extractUsername(String(body.username ?? ''))
+      if (username.length === 0) throw new Error('先填一个 GitHub username 来核对')
+      const parsed = parseRepo(body.repoUrl)
+      if (parsed === null) throw new Error('项目链接格式不对，例如 https://github.com/owner/repo')
+      return { result: { username, repo: parsed.slug } }
+    }
+    return { list: state.joinStarRules, status: githubStar.status() }
+  }
+
+  /** 入群提示文案模板：{user} {repo} {group} */
+  function renderStarText(template, vars) {
+    return String(template ?? '').replace(/\{(\w+)\}/g, (whole, key) => (
+      Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key] ?? '') : whole
+    ))
+  }
+
+  /**
+   * GitHub star 审核：返回 'approved' 表示已自动同意并结束；返回 null 表示继续走原来的流程。
+   * 任何一步异常都不会卡住入群申请——只记录日志，转人工。
+   */
+  async function auditJoinStar(entry, rule) {
+    state.statsGitHub = state.statsGitHub !== null && typeof state.statsGitHub === 'object'
+      ? state.statsGitHub
+      : { checked: 0, approved: 0, warned: 0 }
+    state.statsGitHub.checked += 1
+    // 1. 取申请人填的 GitHub username：问答答案优先，其次验证消息
+    const candidates = [entry.verifyMessage, ...(entry.verifyQa ?? []).map((qa) => qa.answer), ...(entry.verifyQa ?? []).map((qa) => qa.question)]
+    let username = ''
+    for (const text of candidates) {
+      username = extractUsername(text)
+      if (username.length > 0) break
+    }
+    const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name ?? entry.groupOpenid
+    const vars = { user: username, repo: rule.repoUrl, repo_slug: rule.repo, group: groupName }
+
+    const record = (result, message, sent) => {
+      state.lastStarAudit = {
+        at: new Date().toISOString(),
+        groupOpenid: entry.groupOpenid,
+        memberOpenid: entry.memberOpenid,
+        username: entry.username || entry.memberOpenid,
+        result,
+        github: vars.user,
+        repo: rule.repo,
+        message,
+        sent,
+      }
+      persistState()
+    }
+
+    if (username.length === 0) {
+      const message = renderStarText(liveConfig.joinStarTextNeedUsername, vars)
+      const sent = await sendStarNotice(entry, message)
+      state.statsGitHub.warned += 1
+      record('need-username', message, sent)
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
+        text: `${entry.username || entry.memberOpenid} 没填 GitHub username，已提示对方填写`, ok: true, kind: 'join-approval',
+      })
+      logger.info(`qq-free star: ${entry.username || entry.memberOpenid} 未填 GitHub username，已提示`)
+      return 'need-username'
+    }
+
+    const result = await githubStar.verify(username, rule.repoUrl)
+    vars.user = result.username || username
+    if (result.repo) vars.repo_slug = result.repo
+
+    if (result.reason === 'starred') {
+      await autoApproveJoinRequest(entry, `GitHub star 核对通过（${vars.user} → ${rule.repo}）`)
+      state.statsGitHub.approved += 1
+      record('approved', `已自动同意（${vars.user} 已 star ${rule.repo}）`, true)
+      return 'approved'
+    }
+
+    let message
+    if (result.reason === 'user-missing') message = renderStarText(liveConfig.joinStarTextUserMissing, vars)
+    else if (result.reason === 'not-starred') message = renderStarText(liveConfig.joinStarTextNeedStar, vars)
+    else if (result.reason === 'bad-repo') message = '本群的 GitHub 项目链接没配置好，请联系管理员。'
+    else message = `核对 GitHub 时出错：${result.error || '网络异常'}，请稍后再申请。`
+    const sent = await sendStarNotice(entry, message)
+    state.statsGitHub.warned += 1
+    record(result.reason, message, sent)
+    appendLog({
+      at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
+      text: `GitHub star 核对未通过（${result.reason}）：${vars.user || username}`, ok: false, kind: 'join-approval',
+    })
+    logger.info(`qq-free star: 未通过（${result.reason}）${vars.user || username}，已提示对方`)
+    return result.reason
+  }
+
+  /** 在群里发一条 star 审核提示；失败只记日志（不影响入群申请继续转人工）。 */
+  async function sendStarNotice(entry, text) {
+    try {
+      await sendText(
+        { scope: 'group', openid: entry.groupOpenid, name: '入群 Star 审核' },
+        text,
+        { kind: 'join-star', ignoreDailyLimit: true, ignoreBlock: true },
+      )
+      return true
+    } catch (error) {
+      logger.warn(`qq-free star: 群内提示发送失败 ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
+  function joinAnswersMatch(rule, entry) {
+    const expected = normalizeAnswer(rule.answer)
     if (expected.length === 0) return false
     const candidates = [entry.verifyMessage]
     for (const qa of entry.verifyQa ?? []) candidates.push(qa.answer)
     return candidates.some((value) => normalizeAnswer(value) === expected)
   }
 
-  async function autoApproveJoinRequest(entry) {
+  async function autoApproveJoinRequest(entry, reason = '入群问答答案正确') {
     const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
     await groupApi('POST', `${groupPath}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
       op: 'approve',
@@ -2382,11 +2538,11 @@ export async function apply(ctx, config) {
       scope: 'group',
       openid: entry.groupOpenid,
       name: '入群审批',
-      text: `自动通过 ${entry.username || entry.memberOpenid}（入群问答答案正确）`,
+      text: `自动通过 ${entry.username || entry.memberOpenid}（${reason}）`,
       ok: true,
       kind: 'join-approval',
     })
-    logger.info(`qq-free: 入群问答匹配，已自动通过 ${entry.username || entry.memberOpenid}`)
+    logger.info(`qq-free: 已自动通过 ${entry.username || entry.memberOpenid}（${reason}）`)
   }
 
   function queueJoinRequest(entry) {
@@ -2429,6 +2585,18 @@ export async function apply(ctx, config) {
     if (entry.groupOpenid.length === 0 || entry.memberOpenid.length === 0) return
     // 先补 QQ号/资料卡等级：等级门槛和入群问答都要用到
     await enrichJoinRequest(entry).catch(() => {})
+
+    // GitHub star 审核优先：开了就按 star 结果决定（通过自动同意；不通过提示并转人工）
+    const starRule = getJoinStarRule(entry.groupOpenid)
+    if (starRule !== null) {
+      try {
+        const outcome = await auditJoinStar(entry, starRule)
+        if (outcome === 'approved') return
+      } catch (error) {
+        logger.warn(`qq-free star: 审核出错，转人工 ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
     const levelRule = getJoinLevelRule(entry.groupOpenid)
     const answerRule = getJoinAnswerRule(entry.groupOpenid)
     const answerOk = answerRule !== null && joinAnswersMatch(answerRule, entry)
