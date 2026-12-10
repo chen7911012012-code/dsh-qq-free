@@ -415,7 +415,10 @@ export function checkPresentable(tags) {
     return HARD_BLOCK_PREFIXES.some((prefix) => tag.includes(prefix))
   })
   if (blocked.length > 0) return { ok: false, reason: `擦边 tag：${blocked.slice(0, 3).join(',')}` }
-  const garments = list.filter((tag) => tag.split('_').some((part) => GARMENT_TAGS.has(part)))
+  const garments = list.filter((tag) => {
+    const parts = tag.split('_')
+    return parts.some((part) => UPPER_TAGS.has(part)) || parts.some((part) => BOTTOM_TAGS.has(part))
+  })
   if (garments.length === 0) return { ok: false, reason: '看不出穿了什么' }
   return { ok: true, garments }
 }
@@ -437,9 +440,10 @@ export function styleScore(tags) {
 }
 
 /**
- * 完整评估一个候选：擦边闸门 + 构图 + 风险 tag 数量 + 风格分。
+ * 完整评估一个候选：擦边闸门 → 上装/下装/袖子 → 全身或站姿 → 风险 tag → 观感分。
  *
- * 这是「不好看」那一半的闸门 —— 只有一张脸的特写、室内暗调、浓妆油光都过不去。
+ * 这是「不好看」那一半的闸门 —— 只有一张脸的特写、室内暗调、浓妆油光、
+ * 露肩吊带都过不去。用户反馈过两次「有点涩」，所以这里宁可漏掉好图也不放宽。
  *
  * @param {{tags?: string, width?: number, height?: number}} item
  * @returns {{ok: boolean, reason?: string, score: number, garment: string[], composition: string[], risks: string[]}}
@@ -448,7 +452,8 @@ export function assessCandidate(item) {
   const tags = String(item?.tags ?? '')
   const presentable = checkPresentable(tags)
   const list = tagList(tags)
-  const composition = list.filter((tag) => COMPOSITION_TAGS.has(tag))
+  const has = (table) => list.some((tag) => tag.split('_').some((part) => table.has(part)))
+  const composition = list.filter((tag) => FULL_BODY_TAGS.has(tag) || STANDING_TAGS.has(tag))
   const risks = list.filter((tag) => {
     if (tag.split('_').some((part) => SOFT_RISK_SEGMENTS.has(part))) return true
     return SOFT_RISK_PREFIXES.some((prefix) => tag.includes(prefix))
@@ -461,7 +466,12 @@ export function assessCandidate(item) {
     risks,
   }
   if (!presentable.ok) return { ...base, ok: false, reason: presentable.reason }
-  if (composition.length === 0) return { ...base, ok: false, reason: '构图是特写，不是全身/半身' }
+  // 上下装都要有 + 有袖子：挡住吊带、抹胸、露肩、只穿一条裙子的图
+  if (!has(UPPER_TAGS)) return { ...base, ok: false, reason: '没有上装' }
+  if (!has(BOTTOM_TAGS)) return { ...base, ok: false, reason: '没有下装' }
+  if (!has(SLEEVE_TAGS)) return { ...base, ok: false, reason: '没有袖子' }
+  // 构图：全身/牛仔镜头，或者至少在站着 —— 只有一张脸的不算
+  if (!has(FULL_BODY_TAGS) && !has(STANDING_TAGS)) return { ...base, ok: false, reason: '构图是特写，不是全身/站姿' }
   if (risks.length > MAX_SOFT_RISK) return { ...base, ok: false, reason: `擦边风险 tag 太多：${risks.slice(0, 3).join(',')}` }
   if (score < MIN_STYLE_SCORE) return { ...base, ok: false, reason: `观感分太低（${score}）` }
   return { ...base, ok: true }
