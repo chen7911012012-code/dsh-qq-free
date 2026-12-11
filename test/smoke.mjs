@@ -892,7 +892,7 @@ if (ws) {
   })
   await sleep(300)
   check('已 star 自动同意入群', sent.slice(beforeStar).some((item) => item.target.includes('/approval_join_request/STARMEMBER1') && item.body?.op === 'approve'))
-  check('核对走了 GitHub 用户与 star 接口', githubCalls.some((url) => url.includes('/users/octocat')) && githubCalls.some((url) => url.includes('/repos/owner/proj/stargazers/octocat')))
+  check('核对走了 GitHub 用户与 star 接口', githubCalls.some((url) => url.includes('/users/octocat')) && githubCalls.some((url) => url.includes('/users/octocat/starred')))
   // 查无此人 → 群里提示
   const beforeGhost = sent.length
   ws.emit({
