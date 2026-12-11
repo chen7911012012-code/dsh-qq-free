@@ -894,7 +894,8 @@ export async function apply(ctx, config) {
     state.groupWelcomes = {}
     state.groupBlocks = []
     state.featureBlocks = []
-    state.groupPages = []
+    // 🔴 分群网页链接永久不变：换账号清理时保留 groupPages，
+    // 否则 17 个 /g/<token> 链接会全部失效，群友书签作废。
     state.groupManagers = []
     state.groupChangeRequests = []
     state.groupRequestHistory = []
