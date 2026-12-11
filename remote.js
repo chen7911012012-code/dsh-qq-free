@@ -9,7 +9,6 @@
 
 import { createServer } from 'node:http'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 
 const MAX_BODY = 10 * 1024 * 1024
@@ -89,7 +88,7 @@ function html(req, res, status, body, cacheable = true) {
 import { REMOTE_PAGE } from './remote-page.js'
 import { renderGroupPage } from './group-page.js'
 
-export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, groupPage, checkinImage, assets, logger }) {
+export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, groupPage, logger }) {
   let server = null
   let boundPort = null
   let lastError = ''
@@ -106,13 +105,9 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
 
   function fullState() {
     const state = snapshot()
-    // 主网页 = 面板的全部功能：整份下发，字段和 `/qq-free/state` 完全一致，
-    // 前端不用再猜「这个字段主网页有没有」。
-    // 只有 `qa` 要换：面板给的是统计，主网页要的是条目列表；统计挪到 qaStats。
     return {
       ...state,
       qa: api?.qa ? api.qa({ action: 'list' }).list : [],
-      qaStats: state.qa ?? null,
     }
   }
 
@@ -131,60 +126,6 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
         }
       }
       html(req, res, 200, REMOTE_PAGE)
-      return
-    }
-    if (url.pathname.startsWith('/assets/')) {
-      // 插件自带素材（赞助收款图等）：QQ 平台会来拉，不带 token，只放行白名单文件名
-      const name = decodeURIComponent(url.pathname.slice('/assets/'.length))
-      const file = typeof assets?.resolve === 'function' ? assets.resolve(name) : null
-      if (file === null) {
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end('not found')
-        return
-      }
-      try {
-        const buffer = readFileSync(file)
-        const type = file.toLowerCase().endsWith('.png') ? 'image/png'
-          : file.toLowerCase().endsWith('.svg') ? 'image/svg+xml'
-            : file.toLowerCase().endsWith('.webp') ? 'image/webp'
-              : file.toLowerCase().endsWith('.gif') ? 'image/gif' : 'image/jpeg'
-        res.writeHead(200, {
-          'content-type': type,
-          'content-length': buffer.length,
-          'cache-control': 'public, max-age=86400',
-        })
-        res.end(buffer)
-      } catch {
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end('not found')
-      }
-      return
-    }
-    if (url.pathname.startsWith('/checkin/')) {
-      // 签到配图：QQ 平台会来拉这张图，所以不带 token；只允许读 checkin 目录里存在的文件
-      const name = decodeURIComponent(url.pathname.slice('/checkin/'.length))
-      const file = typeof checkinImage?.resolve === 'function' ? checkinImage.resolve(name) : null
-      if (file === null) {
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end('not found')
-        return
-      }
-      try {
-        const buffer = readFileSync(file)
-        const type = file.endsWith('.png') ? 'image/png'
-          : file.endsWith('.webp') ? 'image/webp'
-            : file.endsWith('.gif') ? 'image/gif' : 'image/jpeg'
-        res.writeHead(200, {
-          'content-type': type,
-          'content-length': buffer.length,
-          // 文件名是内容哈希，可以长期缓存
-          'cache-control': 'public, max-age=31536000, immutable',
-        })
-        res.end(buffer)
-      } catch {
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end('not found')
-      }
       return
     }
     if (url.pathname.startsWith('/g/')) {
@@ -268,9 +209,33 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
     requestCount += 1
     try {
       if (url.pathname === '/api/state' && req.method === 'GET') {
-        // 主网页和面板是同一套功能：整份状态直接给，不再按字段挑挑拣拣，
-        // 否则面板新加的字段主网页永远看不到。
-        json(res, 200, fullState())
+        const state = fullState()
+        json(res, 200, {
+          ok: true,
+          chat: state.chat,
+          targets: state.targets,
+          boards: state.boards,
+          members: state.members,
+          auto: state.auto,
+          qa: state.qa,
+          moderation: state.moderation,
+          welcome: state.welcome,
+          pendingJoins: state.pendingJoins,
+          blockedMembers: state.blockedMembers,
+          blockedMentions: state.blockedMentions,
+          fortune: state.fortune,
+          fortunes: state.fortunes,
+          pageAnnouncements: state.pageAnnouncements,
+          groupChangeRequests: state.groupChangeRequests,
+          groupRequestHistory: state.groupRequestHistory,
+          groupFeatureStates: state.groupFeatureStates,
+          joinVerify: state.joinVerify,
+          joinLevelRules: state.joinLevelRules,
+          inactiveCleanup: state.inactiveCleanup,
+          napcat: state.napcat,
+          memberSync: state.memberSync,
+          log: state.log,
+        })
         return
       }
       if (req.method !== 'POST') {
@@ -313,13 +278,7 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       const message = error instanceof Error ? error.message : String(error)
       lastError = message
       logger.warn(`qq-free remote: ${message}`)
-      // 需要二次确认这类业务状态码要原样回给前端，不能一律 400
-      const status = Number(error?.statusCode) || 400
-      json(res, status, {
-        ok: false,
-        error: message,
-        ...(error?.requiresConfirm === true ? { requiresConfirm: true } : {}),
-      })
+      json(res, 400, { ok: false, error: message })
     }
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-qq-free",
-  "version": "1.89.0",
+  "version": "1.78.0",
   "private": true,
   "type": "module",
   "description": "QQ 官方机器人自由发言台：主动消息、DeepSeek 对话、问答库、入群欢迎与群管理，配网页控制台。",
@@ -18,19 +18,6 @@
   "bugs": {
     "url": "https://github.com/chen7911012012-code/dsh-qq-free/issues"
   },
-  "keywords": [
-    "deepseek-harness",
-    "dsh",
-    "dsh-plugin",
-    "qqbot",
-    "qq",
-    "deepseek",
-    "cordis",
-    "im"
-  ],
-  "engines": {
-    "node": ">=20"
-  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -44,27 +31,20 @@
     "remote-page.js",
     "cloud.js",
     "github.js",
-    "github-star.js",
     "tunnel.js",
     "public-url.js",
     "verification-image.js",
-    "checkin-image.js",
-    "media-library.js",
     "group-page.js",
     "client.js",
-    "onebot-login.js",
-    "napcat.js",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "assets",
     "icon.svg",
-    "README.md",
     "LICENSE",
     "NOTICE.md",
     "AUTHORS.md",
     "CHANGELOG.md",
-    "market/index.json"
+    "README.md"
   ],
   "dsh": {
     "bundle": {
