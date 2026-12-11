@@ -108,10 +108,11 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
     const state = snapshot()
     // 主网页 = 面板的全部功能：整份下发，字段和 `/qq-free/state` 完全一致，
     // 前端不用再猜「这个字段主网页有没有」。
-    // 只有 `qa` 要换：面板给的是统计，主网页要的是条目列表；统计挪到 qaStats。
+    // qa 在面板里是统计；主网页问答库要条目列表，所以换成真正的条目数组，统计挪到 qaStats。
+    // 必须走同步回调：api.qa() 是 async，直接 .list 会永远拿到 undefined。
     return {
       ...state,
-      qa: api?.qa ? api.qa({ action: 'list' }).list : [],
+      qa: typeof qaEntries === 'function' ? qaEntries() : [],
       qaStats: state.qa ?? null,
     }
   }
