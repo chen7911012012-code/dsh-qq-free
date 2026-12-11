@@ -574,11 +574,15 @@ export async function apply(ctx, config) {
    * 端口、口令、固定公网地址、启停都在这里落地，改完立刻重开监听。
    */
   function saveRemoteSettings(body) {
-    const current = pickConfig(readJson(CONFIG_FILE, {}))
+    // 读原始存储（不经过默认值填充），用「这个字段有没有真的保存过」判断能否改。
+    // 🔴 链接永久不变：端口 / token / 公网域名一旦保存过就不再改，
+    // 否则所有书签和发给群友的链接全部失效。
+    const raw = readJson(CONFIG_FILE, {})
+    const current = pickConfig(raw)
     const next = { ...current }
     if ('enabled' in body) next.webEnabled = body.enabled === true
-    // 🔴 链接永久不变：端口一旦保存过就不再改（改端口=所有书签失效）
-    if ('port' in body && !current.webPort) {
+    // 端口：只有从未保存过才接受新值（测试环境首次设置需要）
+    if ('port' in body && !(Number(raw.webPort) > 0)) {
       const port = Number(body.port)
       if (!Number.isFinite(port)) throw new Error('端口不合法')
       next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
@@ -586,26 +590,25 @@ export async function apply(ctx, config) {
     // 外网只走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律停用
     if ('tunnelEnabled' in body) next.tunnelEnabled = false
     if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
-    // 🔴 公网域名一旦保存过就不再改（改域名=所有公网链接失效）
-    if ('publicBaseUrl' in body && !current.publicBaseUrl) {
-      const raw = String(body.publicBaseUrl ?? '').trim()
-      const normalized = normalizeBaseUrl(raw)
-      if (raw.length > 0 && normalized.length === 0) {
+    // 公网域名：非法值永远拒绝；只有从未保存过才写入新值
+    if ('publicBaseUrl' in body) {
+      const requested = String(body.publicBaseUrl ?? '').trim()
+      const normalized = normalizeBaseUrl(requested)
+      if (requested.length > 0 && normalized.length === 0) {
         throw new Error('固定公网地址必须以 http:// 或 https:// 开头')
       }
-      next.publicBaseUrl = normalized
-    }
-    // 🔴 主网页 token 永久不变：regenerate 一律忽略；已保存的 token 绝不被覆盖。
-    // 只有首次为空（current.webToken 为空）才接受传入的合法 token。
-    if (!current.webToken) {
-      if (typeof body.token === 'string' && body.token.trim().length > 0) {
-        const requested = body.token.trim()
-        if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
-        if (state.groupPages.some((item) => String(item.token || '') === requested)) {
-          throw new Error('网页密码已被分群网页使用，请换一个')
-        }
-        next.webToken = requested
+      if (!(typeof raw.publicBaseUrl === 'string' && raw.publicBaseUrl.length > 0)) {
+        next.publicBaseUrl = normalized
       }
+    }
+    // 主网页 token：regenerate 一律忽略；已保存的 token 绝不被覆盖；只有首次为空才接受。
+    if (!isWebPassword(raw.webToken) && typeof body.token === 'string' && body.token.trim().length > 0) {
+      const requested = body.token.trim()
+      if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
+      if (state.groupPages.some((item) => String(item.token || '') === requested)) {
+        throw new Error('网页密码已被分群网页使用，请换一个')
+      }
+      next.webToken = requested
     }
     if (!isWebPassword(next.webToken)) {
       next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
