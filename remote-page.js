@@ -584,14 +584,14 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       <div class="card">
         <div class="card-head"><strong>远程发言网页</strong></div>
         <label class="inline"><input type="checkbox" id="remoteEnabled"> <span>启用远程网页</span></label>
+        <div class="muted">🔒 下面的端口、token、公网地址是固定链接，创建后不会再变，也不允许修改或重新生成——否则所有书签和发给群友的链接都会失效。</div>
         <div class="row">
-          <label>端口<input id="remotePort" type="number" min="1024" max="65535"></label>
-          <label>访问 token（6 位）<input id="remoteToken" maxlength="6" placeholder="留空自动生成"></label>
+          <label>端口<input id="remotePort" type="text" readonly></label>
+          <label>访问 token（6 位）<input id="remoteToken" type="text" readonly></label>
         </div>
-        <label>固定公网地址（重启后不变）<input id="remotePublicUrl" placeholder="https://xxx.tail1234.ts.net"></label>
+        <label>固定公网地址（永久不变）<input id="remotePublicUrl" type="text" readonly></label>
         <div class="row">
-          <button id="remoteSave">保存 / 启动</button>
-          <button class="ghost" id="remoteRegen">重新生成 token</button>
+          <button id="remoteSave">启用 / 停止远程网页</button>
         </div>
         <div class="muted" id="remoteStatus"></div>
         <div class="list" id="remoteUrls"></div>
