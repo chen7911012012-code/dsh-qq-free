@@ -11,7 +11,18 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const home = process.env.DSH_PROFILE_DIR || join(homedir(), '.dsh', 'qq-free')
+const DEFAULT_HOME = join(homedir(), '.dsh', 'qq-free')
+// 真实数据固定在这个目录；环境变量指向的是 DSH profile 根目录，不当数据目录用。
+// 只有当环境变量目录里确实存在 config.json 时才用它（测试场景）。
+let home = DEFAULT_HOME
+if (process.env.DSH_PROFILE_DIR) {
+  try {
+    readFileSync(join(process.env.DSH_PROFILE_DIR, 'config.json'))
+    home = process.env.DSH_PROFILE_DIR
+  } catch {
+    home = DEFAULT_HOME
+  }
+}
 const baselinePath = new URL('../.link-baseline.json', import.meta.url)
 
 function snapshot(dir) {
