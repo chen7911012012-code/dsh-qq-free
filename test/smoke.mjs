@@ -2662,6 +2662,79 @@ check('主网页点击后拉取群成员', remoteMembersList.status === 200
 await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP, say: true, expiresAt: '2020-01-01T00:00:00.000Z' })
 const gpExpired = await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)
 check('分群网页过期', gpExpired.status === 410)
+
+// ===== 临时插入：主网页补齐面板功能后的 API 验证 =====
+const rh = { authorization: 'Bearer test12', 'content-type': 'application/json' }
+async function rapi(path, body) {
+  return httpCall(remoteBase + '/api/' + path, { method: 'POST', headers: rh, body: JSON.stringify(body || {}) })
+}
+{
+  const full = await httpCall(remoteBase + "/api/state", { headers: rh })
+  const fb = full.json()
+  check('主网页 /api/state 整份状态（面板全部字段）', full.status === 200
+    && Array.isArray(fb.announcements) && Array.isArray(fb.groupManagers) && Array.isArray(fb.groupBlocks)
+    && fb.cloud && fb.github && fb.limits && Array.isArray(fb.checkins?.top || []),
+    JSON.stringify(Object.keys(fb).slice(0, 40)))
+  check('主网页状态里 qa 是条目列表、qaStats 是统计', Array.isArray(fb.qa) && fb.qaStats && typeof fb.qaStats.count === 'number',
+    JSON.stringify({ qa: Array.isArray(fb.qa), stats: fb.qaStats }))
+
+  const cfgSave = await rapi('config', { dailyLimit: 7 })
+  check('主网页 /api/config 保存生效', cfgSave.status === 200 && cfgSave.json().state.limits.dailyLimit === 7,
+    String(cfgSave.body).slice(0, 200))
+  await call('/qq-free/config', 'POST', { dailyLimit: 4 })
+
+  const badMod = await rapi('config', { moderationEnabled: true, moderationMuteAfter: 9, moderationKickAfter: 2 })
+  check('主网页改违规次数仍做校验', badMod.status === 400 && /大于/.test(String(badMod.json().error || '')), String(badMod.body).slice(0, 200))
+
+  const qaAdd = await rapi('qa', { action: 'add', question: '主网页测试问', answer: '主网页测试答', keywords: '测试' })
+  const qaId = qaAdd.json().entry?.id
+  check('主网页 /api/qa 新增', qaAdd.status === 200 && !!qaId, String(qaAdd.body).slice(0, 200))
+  const qaUpd = await rapi('qa', { action: 'update', id: qaId, question: '主网页测试问', answer: '改过的答案', keywords: '测试' })
+  check('主网页 /api/qa 修改', qaUpd.status === 200 && qaUpd.json().entry.answer === '改过的答案', String(qaUpd.body).slice(0, 200))
+  const qaLook = await rapi('qa', { action: 'lookup', question: '测试' })
+  check('主网页 /api/qa 查找', qaLook.status === 200 && qaLook.json().match, String(qaLook.body).slice(0, 200))
+  await rapi('qa', { action: 'remove', id: qaId })
+
+  const ownerSave = await rapi('owner', { ownerOpenid: 'OWNERMAIN1234' })
+  check('主网页 /api/owner 保存', ownerSave.status === 200 && ownerSave.json().state.ownerOpenid === 'OWNERMAIN1234', String(ownerSave.body).slice(0, 200))
+  const gmSave = await rapi('groupManagers', { action: 'save', groupOpenid: GROUP, memberOpenid: 'GMMAIN123456', name: '主网页代管' })
+  check('主网页 /api/groupManagers 添加', gmSave.status === 200 && (gmSave.json().state.groupManagers || []).some(m => m.memberOpenid === 'GMMAIN123456'), String(gmSave.body).slice(0, 200))
+  await rapi('groupManagers', { action: 'remove', groupOpenid: GROUP, memberOpenid: 'GMMAIN123456' })
+  await call('/qq-free/owner', 'POST', { ownerOpenid: '' })
+
+  const featSave = await rapi('groupBlock', { action: 'save', groupOpenid: GROUP, enabled: ['chat', 'auto'] })
+  check('主网页 /api/groupBlock 保存', featSave.status === 200
+    && (featSave.json().state.groupFeatureStates || []).find(f => f.groupOpenid === GROUP)?.enabled?.length >= 2,
+    String(featSave.body).slice(0, 200))
+
+  const annSave = await rapi('announcements', { action: 'save', name: '主网页公告', time: '09:00', date: '', text: '主网页发的定时公告', groupOpenids: [GROUP] })
+  const annId = annSave.json().entry?.id
+  check('主网页 /api/announcements 保存', annSave.status === 200 && !!annId, String(annSave.body).slice(0, 200))
+  await rapi('announcements', { action: 'remove', id: annId })
+  const paSave = await rapi('pageAnnouncements', { action: 'add', text: '主网页发的分群公告', mode: 'once', groups: [] })
+  check('主网页 /api/pageAnnouncements 发布', paSave.status === 200 && !!paSave.json().entry?.id, String(paSave.body).slice(0, 200))
+  await rapi('pageAnnouncements', { action: 'remove', id: paSave.json().entry.id })
+
+  const clSave = await rapi('cleanupSettings', { enabled: true, groups: [GROUP], mode: 'every', time: '05:10', everyDays: 4, monthDay: 8, days: 6, maxLevel: 2 })
+  check('主网页 /api/cleanupSettings 保存', clSave.status === 200 && clSave.json().inactiveCleanup.everyDays === 4
+    && clSave.json().inactiveCleanup.mode === 'every', String(clSave.body).slice(0, 200))
+  const clRun = await rapi('cleanupRun', {})
+  check('主网页 /api/cleanupRun 立即检查', clRun.status === 200 && Array.isArray(clRun.json().results), String(clRun.body).slice(0, 200))
+  await call('/qq-free/config', 'POST', { inactiveCleanupEnabled: false, inactiveCleanupGroups: [] })
+  const jvc = await rapi('joinVerifyCancel', {})
+  check('主网页 /api/joinVerifyCancel', jvc.status === 200 && typeof jvc.json().cancelled === 'number', String(jvc.body).slice(0, 200))
+
+  const resetNo = await rapi('resetAccount', {})
+  check('主网页 /api/resetAccount 需要确认', resetNo.status === 409 && resetNo.json().requiresConfirm === true, String(resetNo.body).slice(0, 200))
+
+  const upd = await rapi('update', { action: 'check' })
+  check('主网页 /api/update 检查', upd.status === 200 && upd.json().result && typeof upd.json().result === 'object', String(upd.body).slice(0, 200))
+  const cloud = await rapi('cloud', { action: 'status' })
+  check('主网页 /api/cloud 状态', cloud.status === 200 && cloud.json().result && typeof cloud.json().result === 'object', String(cloud.body).slice(0, 200))
+  const gh = await rapi('github', { action: 'status' })
+  check('主网页 /api/github 状态', gh.status === 200 && gh.json().result && typeof gh.json().result === 'object', String(gh.body).slice(0, 200))
+}
+// ===== 临时插入结束 =====
 await call('/qq-free/group-pages', 'POST', { action: 'remove', groupOpenid: GROUP })
 result = await call('/qq-free/remote', 'POST', { enabled: false })
 check('停止远程网页', result.status === 200 && result.body.state.remote.running === false)
