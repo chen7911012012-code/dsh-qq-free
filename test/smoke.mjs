@@ -340,8 +340,11 @@ globalThis.fetch = async (url, init = {}) => {
   if (target.startsWith('https://api.github.com/')) {
     githubCalls.push(target)
     if (target.includes('/users/ghost-user')) return new Response('{}', { status: 404 })
+    // 新版 hasStarred 走 /users/{user}/starred，octocat 对 owner/proj 已 star
+    if (target.includes('/users/octocat/starred')) {
+      return new Response(JSON.stringify([{ full_name: 'owner/proj' }]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     if (target.includes('/users/')) return new Response(JSON.stringify({ login: 'octocat', html_url: 'https://github.com/octocat' }), { status: 200, headers: { 'content-type': 'application/json' } })
-    if (target.includes('/stargazers/') && target.includes('/repos/owner/proj/')) return new Response(null, { status: 204 })
     return new Response('{}', { status: 404 })
   }
   return new Response('not found', { status: 404 })
