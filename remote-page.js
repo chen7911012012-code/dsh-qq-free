@@ -2505,21 +2505,10 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     }, 'chatNotice', '已保存对话设置')
   }
   $('remoteSave').onclick = function () {
+    // 🔒 只切启用/停止；端口/token/公网地址是固定链接，绝不提交修改
     act('/api/remoteSettings', {
       enabled: $('remoteEnabled').checked,
-      port: Number($('remotePort').value) || 8788,
-      token: $('remoteToken').value.trim(),
-      publicBaseUrl: $('remotePublicUrl').value.trim(),
-    }, 'remoteNotice', '已保存远程网页设置')
-  }
-  $('remoteRegen').onclick = function () {
-    if (!confirm('重新生成访问 token？旧链接会立刻失效。')) return
-    act('/api/remoteSettings', {
-      enabled: $('remoteEnabled').checked,
-      port: Number($('remotePort').value) || 8788,
-      regenerate: true,
-      publicBaseUrl: $('remotePublicUrl').value.trim(),
-    }, 'remoteNotice', '已重新生成 token')
+    }, 'remoteNotice', $('remoteEnabled').checked ? '远程网页已启用' : '远程网页已停止')
   }
   $('napcatSave').onclick = function () {
     act('/api/config', {
