@@ -577,7 +577,8 @@ export async function apply(ctx, config) {
     const current = pickConfig(readJson(CONFIG_FILE, {}))
     const next = { ...current }
     if ('enabled' in body) next.webEnabled = body.enabled === true
-    if ('port' in body) {
+    // 🔴 链接永久不变：端口一旦保存过就不再改（改端口=所有书签失效）
+    if ('port' in body && !current.webPort) {
       const port = Number(body.port)
       if (!Number.isFinite(port)) throw new Error('端口不合法')
       next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
@@ -585,7 +586,8 @@ export async function apply(ctx, config) {
     // 外网只走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律停用
     if ('tunnelEnabled' in body) next.tunnelEnabled = false
     if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
-    if ('publicBaseUrl' in body) {
+    // 🔴 公网域名一旦保存过就不再改（改域名=所有公网链接失效）
+    if ('publicBaseUrl' in body && !current.publicBaseUrl) {
       const raw = String(body.publicBaseUrl ?? '').trim()
       const normalized = normalizeBaseUrl(raw)
       if (raw.length > 0 && normalized.length === 0) {
@@ -593,15 +595,17 @@ export async function apply(ctx, config) {
       }
       next.publicBaseUrl = normalized
     }
-    if (body.regenerate === true) {
-      next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
-    } else if (typeof body.token === 'string' && body.token.trim().length > 0) {
-      const requested = body.token.trim()
-      if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
-      if (state.groupPages.some((item) => String(item.token || '') === requested)) {
-        throw new Error('网页密码已被分群网页使用，请换一个')
+    // 🔴 主网页 token 永久不变：regenerate 一律忽略；已保存的 token 绝不被覆盖。
+    // 只有首次为空（current.webToken 为空）才接受传入的合法 token。
+    if (!current.webToken) {
+      if (typeof body.token === 'string' && body.token.trim().length > 0) {
+        const requested = body.token.trim()
+        if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
+        if (state.groupPages.some((item) => String(item.token || '') === requested)) {
+          throw new Error('网页密码已被分群网页使用，请换一个')
+        }
+        next.webToken = requested
       }
-      next.webToken = requested
     }
     if (!isWebPassword(next.webToken)) {
       next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
@@ -988,17 +992,13 @@ export async function apply(ctx, config) {
     usedWebPasswords.add(generated)
     saveConfigPatch({ webToken: generated })
   }
-  let groupPagesChanged = false
+  // 🔴 分群网页 token 永久不变：只登记已有 token 到去重集合，绝不重新生成覆盖。
+  // 历史逻辑在 token 与主 token 冲突/为空时会重置，导致群友的 /g/<token> 链接失效，已废弃。
   for (const page of state.groupPages) {
-    if (typeof page.token === 'string' && page.token.length > 0 && !usedWebPasswords.has(page.token)) {
+    if (typeof page.token === 'string' && page.token.length > 0) {
       usedWebPasswords.add(page.token)
-      continue
     }
-    page.token = uniqueWebPassword(usedWebPasswords)
-    usedWebPasswords.add(page.token)
-    groupPagesChanged = true
   }
-  if (groupPagesChanged) persistState()
 
   /**
    * 启动验证：每次插件启动联网核对最新版本与正版身份。
