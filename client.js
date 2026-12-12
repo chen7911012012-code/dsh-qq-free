@@ -2202,6 +2202,53 @@ window.__ModuleLoader__.load({
                 }, busy === 'star-texts' ? '保存中…' : '保存入群 Star 提示文案')),
 
               h('div', { className: 'qqf-split' }),
+              h('p', { className: 'qqf-hint' }, '名单链接自动同意入群：填一个放 QQ 号的链接（内容随时更新都行，纯文本 / JSON / 网页都认）。申请人的 QQ 号在名单里就直接同意入群；不在名单里不做任何处理，照旧转人工。这里只在面板和主网页里配置，分群网页看不到。'),
+              h('label', { className: 'qqf-row' },
+                h('input', {
+                  type: 'checkbox', checked: wlEnabled === true,
+                  onChange: (event) => setWlEnabled(event.target.checked),
+                }),
+                h('span', null, '启用名单链接自动同意')),
+              h('input', {
+                className: 'qqf-input', value: wlUrl,
+                placeholder: '名单链接，例如 https://example.com/qq-list.txt',
+                onChange: (event) => setWlUrl(event.target.value),
+              }),
+              h('label', { className: 'qqf-row' },
+                h('span', null, '后台刷新间隔（分钟）'),
+                h('input', {
+                  className: 'qqf-input', type: 'number', min: 1, max: 1440, value: wlInterval,
+                  onChange: (event) => setWlInterval(Number(event.target.value) || 5),
+                })),
+              h('div', { className: 'qqf-row' },
+                h('button', {
+                  className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                  onClick: () => void saveJoinWhitelist(),
+                }, busy === 'join-whitelist' ? '保存中…' : '保存名单设置'),
+                h('button', {
+                  className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                  onClick: () => void refreshJoinWhitelist(),
+                }, busy === 'join-whitelist-refresh' ? '刷新中…' : '立即刷新名单')),
+              h('p', { className: 'qqf-hint' },
+                `名单状态：${data.joinWhitelist?.enabled ? '已启用' : '未启用'}`
+                + ` · 名单内 ${Number(data.joinWhitelist?.count) || 0} 个 QQ 号`
+                + (data.joinWhitelist?.fetchedAt ? ` · 上次拉取 ${data.joinWhitelist.fetchedAt}` : '')
+                + (data.joinWhitelist?.error ? ` · 上次错误：${data.joinWhitelist.error}` : '')
+                + (data.joinWhitelist?.last
+                  ? ` · 最近一次：${data.joinWhitelist.last.result === 'approved' ? '已自动同意' : data.joinWhitelist.last.result === 'no-qq' ? '没拿到 QQ 号' : '不在名单里'}（QQ ${data.joinWhitelist.last.qq || '未知'}）`
+                  : '')),
+              h('div', { className: 'qqf-row' },
+                h('input', {
+                  className: 'qqf-input', value: wlTestQq,
+                  placeholder: '输入 QQ 号核对是否在名单里',
+                  onChange: (event) => setWlTestQq(event.target.value),
+                }),
+                h('button', {
+                  className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                  onClick: () => void testJoinWhitelist(),
+                }, busy === 'join-whitelist-test' ? '核对中…' : '核对')),
+
+              h('div', { className: 'qqf-split' }),
               h('div', { className: 'qqf-row' },
                 h('select', {
                   className: 'qqf-select qqf-grow', value: adminGroup, 'aria-label': '管理群',
