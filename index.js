@@ -582,7 +582,11 @@ export async function apply(ctx, config) {
         touchedFeatureKeys.push(feature)
       }
     }
-    if (touchedFeatureKeys.length > 0) syncFeatureBlocksFromGlobalConfig(touchedFeatureKeys)
+    if (touchedFeatureKeys.length > 0) {
+      syncFeatureBlocksFromGlobalConfig(touchedFeatureKeys)
+      // 再把全局 flag / 名单按各群最终开关重算一遍，保证「群管理」里显示的就是实际生效的
+      reconcileFeatureConfig()
+    }
     return { changed: Object.keys(known) }
   }
 
@@ -5882,48 +5886,44 @@ export async function apply(ctx, config) {
       .filter((item) => Object.prototype.hasOwnProperty.call(FEATURE_FLAG_KEYS, item))
     if (features.length === 0) return { changed: false }
     const groups = state.targets.filter((target) => target.scope === 'group').map((target) => target.openid)
+    const globalShouldOn = (feature, openid) => {
+      const flag = liveConfig[FEATURE_FLAG_KEYS[feature]] === true
+      const list = Array.isArray(liveConfig[FEATURE_GROUP_KEYS[feature]]) ? liveConfig[FEATURE_GROUP_KEYS[feature]] : []
+      // 名单为空 = 全部群（统一语义）
+      return flag && (list.length === 0 || list.includes(openid))
+    }
     let changed = false
     for (const openid of groups) {
       const block = getGroupBlock(openid)
-      const current = blockEnabledList(block)
-      const next = new Set(current)
-      for (const feature of features) {
-        const flag = liveConfig[FEATURE_FLAG_KEYS[feature]] === true
-        const list = Array.isArray(liveConfig[FEATURE_GROUP_KEYS[feature]]) ? liveConfig[FEATURE_GROUP_KEYS[feature]] : []
-        // 名单为空 = 全部群（统一语义）
-        const shouldOn = flag && (list.length === 0 || list.includes(openid))
-        if (shouldOn) next.add(feature)
-        else next.delete(feature)
-      }
-      const nextList = GROUP_FEATURES.filter((item) => next.has(item))
-      const same = block !== null && block.all !== true && Array.isArray(block.enabled)
-        && block.enabled.length === nextList.length && nextList.every((item) => block.enabled.includes(item))
-      if (same) continue
-      if (block !== null) {
-        // 全部屏蔽的群也按「最后操作生效」：这边明确打开了功能就解除全部屏蔽
-        writeBlockEnabled(block, nextList)
-      } else {
+      if (block === null) {
         // 没有 block 记录的群，旧行为是「全部允许」（isGroupFeatureBlocked 对无记录返回 false）。
-        // 这里按这个基线来，只关掉全局明确关掉的功能；基线没变化就不建记录，避免悄悄改变它的行为。
-        const legacyList = GROUP_FEATURES.filter((feature) => {
-          for (const touchedFeature of features) {
-            if (touchedFeature !== feature) continue
-            const flag = liveConfig[FEATURE_FLAG_KEYS[feature]] === true
-            const list = Array.isArray(liveConfig[FEATURE_GROUP_KEYS[feature]]) ? liveConfig[FEATURE_GROUP_KEYS[feature]] : []
-            const shouldOn = flag && (list.length === 0 || list.includes(openid))
-            if (!shouldOn) return false
-          }
-          return true
-        })
-        if (legacyList.length === GROUP_FEATURES.length) continue
+        // 这里按这个基线 + 全局设置做一次初始化；和「全部允许」一样就不建记录，避免悄悄改变行为。
+        const init = GROUP_FEATURES.filter((feature) => (
+          touched.includes(feature) ? globalShouldOn(feature, openid) : true
+        ))
+        if (init.length === GROUP_FEATURES.length) continue
         state.groupBlocks.push({
           groupOpenid: openid,
           all: false,
-          enabled: legacyList,
-          features: GROUP_FEATURES.filter((item) => !legacyList.includes(item)),
+          enabled: init,
+          features: GROUP_FEATURES.filter((item) => !init.includes(item)),
           updatedAt: new Date().toISOString(),
         })
+        changed = true
+        continue
       }
+      const current = blockEnabledList(block)
+      const next = new Set(current)
+      for (const feature of features) {
+        if (globalShouldOn(feature, openid)) next.add(feature)
+        else next.delete(feature)
+      }
+      const nextList = GROUP_FEATURES.filter((item) => next.has(item))
+      const same = block.all !== true && Array.isArray(block.enabled)
+        && block.enabled.length === nextList.length && nextList.every((item) => block.enabled.includes(item))
+      if (same) continue
+      // 全部屏蔽的群也按「最后操作生效」：这边明确打开了功能就解除全部屏蔽
+      writeBlockEnabled(block, nextList)
       changed = true
     }
     if (features.includes('joinVerify')) {
