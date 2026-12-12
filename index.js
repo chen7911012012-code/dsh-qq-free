@@ -2779,8 +2779,54 @@ export async function apply(ctx, config) {
     // 群功能「入群申请处理」关着的群：名单没命中就到此为止（不通知、不排队、不审批）
     if (joinRequestBlocked) return
 
-    // GitHub star 审核优先：开了就按 star 结果决定（通过自动同意；不通过提示并转人工）
     const starRule = getJoinStarRule(entry.groupOpenid)
+    const levelRule = getJoinLevelRule(entry.groupOpenid)
+    const answerRule = getJoinAnswerRule(entry.groupOpenid)
+    const answerOk = answerRule !== null && joinAnswersMatch(answerRule, entry)
+    const levelKnown = Number.isFinite(Number(entry.qqLevel)) && Number(entry.qqLevel) > 0
+    const levelOk = levelRule !== null && levelKnown && Number(entry.qqLevel) >= levelRule.minLevel
+
+    /**
+     * 等级审核开着时的规则（按用户要求）：
+     *   - 问答答案对、但等级没到 → 不管（不拒绝、不自动同意，转人工）
+     *   - star 审核同时开着 → 也不管（不拒绝、不去查 star），只按「入群申请通知」开关发通知
+     *   - 等级到位（问答没开，或答案也对）→ 自动同意
+     */
+    if (levelRule !== null) {
+      const name = entry.username || entry.memberOpenid
+      if (starRule !== null) {
+        appendLog({
+          at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
+          text: `${name}：本群同时开了 star 审核和等级审核，不自动处理，转人工`,
+          ok: true, kind: 'join-approval',
+        })
+        logger.info(`qq-free: ${name} 同时开了 star 与等级审核，不处理，转人工`)
+        queueJoinRequest(entry)
+        return
+      }
+      if (answerRule !== null && answerOk && !levelOk) {
+        appendLog({
+          at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
+          text: `${name}：答案正确，但 QQ 等级${levelKnown ? ` Lv ${entry.qqLevel} 未达到 Lv ${levelRule.minLevel}` : '未知'}，不自动同意`,
+          ok: true, kind: 'join-approval',
+        })
+        logger.info(`qq-free: ${name} 答案正确但等级未达标，不自动同意`)
+        queueJoinRequest(entry)
+        return
+      }
+      if (levelOk && (answerRule === null || answerOk)) {
+        try {
+          await autoApproveJoinRequest(entry)
+          return
+        } catch (error) {
+          logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      queueJoinRequest(entry)
+      return
+    }
+
+    // 没开等级审核：GitHub star 审核优先（开了就按 star 结果决定：通过自动同意；不通过提示并转人工）
     if (starRule !== null) {
       try {
         const outcome = await auditJoinStar(entry, starRule)
@@ -2790,18 +2836,8 @@ export async function apply(ctx, config) {
       }
     }
 
-    const levelRule = getJoinLevelRule(entry.groupOpenid)
-    const answerRule = getJoinAnswerRule(entry.groupOpenid)
-    const answerOk = answerRule !== null && joinAnswersMatch(answerRule, entry)
-    const levelOk = levelRule !== null
-      && Number.isFinite(Number(entry.qqLevel)) && Number(entry.qqLevel) > 0
-      && Number(entry.qqLevel) >= levelRule.minLevel
-    // 开了等级门槛：必须先达到等级；如果同时开了问答自动通过，还要答案正确。
-    // 没开等级门槛：保持原来的「答案正确就直接同意」。
-    const autoApprove = levelRule !== null
-      ? (levelOk && (answerRule === null || answerOk))
-      : answerOk
-    if (autoApprove) {
+    // 没开等级审核：问答答案正确就直接同意
+    if (answerOk) {
       try {
         await autoApproveJoinRequest(entry)
         return
