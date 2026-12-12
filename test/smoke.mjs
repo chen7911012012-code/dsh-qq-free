@@ -1699,21 +1699,23 @@ if (ws) {
   await sleep(200)
   const checkinReply = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN1')
   const messageText = (item) => String(item?.body?.markdown?.content ?? item?.body?.content ?? '')
-  const imageOf = (item) => (/!\[[^\]]*\]\(((?:https?|qqbot-media):\/\/[^)]+)\)/.exec(String(item?.body?.markdown?.content ?? '')) || [])[1] ?? ''
   const checkinText = messageText(checkinReply)
   const checkinGain = Number((/今日 \+(\d+) 积分/.exec(checkinText) || [])[1])
   check('发「签到」即可签到并随机加 1~5 积分', Boolean(checkinReply)
     && checkinText.includes('签到成功')
     && Number.isInteger(checkinGain) && checkinGain >= 1 && checkinGain <= 5, checkinText)
   check('签到回复带今日祝语', checkinText.includes('今日祝语：'))
-  const checkinMarkdown = String(checkinReply?.body?.markdown?.content ?? '')
-  const checkinImageUrl = imageOf(checkinReply)
-  check('签到消息里带一张二次元配图（和文字同一条 Markdown）', checkinReply?.body?.msg_type === 2
-    && /^qqbot-media:\/\/image\/v1\//.test(checkinImageUrl)
-    && /!\[签到配图 #\d+px #\d+px\]\(/.test(checkinMarkdown), checkinMarkdown.slice(0, 200))
-  const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinMarkdown)
+  // 回复改成「引用原消息」的纯文本；配图单独一条图片消息（同样引用原消息）
+  check('签到回复引用原消息', checkinReply?.body?.msg_type === 0 && checkinReply?.body?.msg_id === 'EV-CHECKIN1', JSON.stringify(checkinReply?.body))
+  const checkinImageMsg = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 7)
+  check('签到后单独发一张二次元配图', Boolean(checkinImageMsg), JSON.stringify(sent.slice(beforeCheckin).map((item) => item.body?.msg_type)))
+  const stateAfterCheckin = (await call('/qq-free/state')).body.checkins
+  const checkinRec = stateAfterCheckin.top.find((entry) => entry.memberOpenid === 'CHECKIN1') ?? null
+  const checkinImageUrl = String(checkinRec?.imageUrl ?? '')
+  check('签到配图是平台素材地址', /^qqbot-media:\/\/image\/v1\//.test(checkinImageUrl), checkinImageUrl)
+  const checkinSize = checkinRec?.imageSize ?? null
   check('签到配图按原图比例缩放（不是方形 100px）', Boolean(checkinSize)
-    && Number(checkinSize[1]) <= 320 && Number(checkinSize[2]) <= 420 && Number(checkinSize[2]) > Number(checkinSize[1]), String(checkinSize?.[0]))
+    && Number(checkinSize.width) <= 320 && Number(checkinSize.height) <= 420 && Number(checkinSize.height) > Number(checkinSize.width), JSON.stringify(checkinSize))
   check('签到消息带上「出自哪个游戏 / 角色名」', /🎴 出自《[^》]+》· [^\n]+/.test(checkinText), checkinText)
   const stateRecord = (await call('/qq-free/state')).body.checkins.top.find((entry) => entry.memberOpenid === 'CHECKIN1')
   check('签到记录里存了角色与作品', Boolean(stateRecord) && String(stateRecord.character ?? '').length > 0 && String(stateRecord.work ?? '').length > 0,
@@ -1741,21 +1743,21 @@ if (ws) {
   const checkinAgain = sent.slice(beforeCheckinAgain).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN2')
   check('同一天重复签到不再加积分', Boolean(checkinAgain) && messageText(checkinAgain).includes('已经签到过')
     && !messageText(checkinAgain).includes('签到成功'), messageText(checkinAgain))
-  const againImageUrl = imageOf(checkinAgain)
-  check('当天重复签到用同一张图（不换新的）', againImageUrl.length > 0 && againImageUrl === checkinImageUrl,
-    `${checkinImageUrl} vs ${againImageUrl}`)
+  const checkinStateAgain = (await call('/qq-free/state')).body.checkins
+  const againRec = checkinStateAgain.top.find((entry) => entry.memberOpenid === 'CHECKIN1')
+  check('当天重复签到用同一张图（不换新的）', String(againRec?.imageUrl ?? '') === checkinImageUrl,
+    `${checkinImageUrl} vs ${againRec?.imageUrl}`)
   check('重复签到不再重新上传素材', !sent.slice(beforeCheckinAgain).some((item) => item.target.endsWith('/v2/media-images/prepare')),
     JSON.stringify(sent.slice(beforeCheckinAgain).map((item) => item.target)))
-  const checkinStateAgain = (await call('/qq-free/state')).body.checkins
-  check('重复签到不重复消耗新图', checkinStateAgain.top.find((entry) => entry.memberOpenid === 'CHECKIN1')?.imageUrl === checkinImageUrl,
-    JSON.stringify(checkinStateAgain.top.find((entry) => entry.memberOpenid === 'CHECKIN1')?.imageUrl))
   const beforeCheckinMention = sent.length
   ws.emit({ op: 0, s: 48, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN3', content: '<@!BOT> 签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN2', member_nickname: '另一个', member_role: 'member' } } })
   await sleep(200)
   const checkinMention = sent.slice(beforeCheckinMention).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN3')
   check('「@机器人 签到」也能签到', Boolean(checkinMention) && messageText(checkinMention).includes('签到成功'), messageText(checkinMention))
-  const mentionImageUrl = imageOf(checkinMention)
-  check('换个人签到换一张不一样的图', mentionImageUrl.length > 0 && mentionImageUrl !== checkinImageUrl, `${checkinImageUrl} vs ${mentionImageUrl}`)
+  const mentionState = (await call('/qq-free/state')).body.checkins
+  const mentionRec = mentionState.top.find((entry) => entry.memberOpenid === 'CHECKIN2')
+  check('换个人签到换一张不一样的图', String(mentionRec?.imageUrl ?? '').length > 0 && String(mentionRec?.imageUrl) !== checkinImageUrl,
+    `${checkinImageUrl} vs ${mentionRec?.imageUrl}`)
   // 指令前面带 / 也能识别
   const beforeSlashCheckin = sent.length
   ws.emit({ op: 0, s: 49, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-SLASH', content: '<@BOT> /签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN3', member_nickname: '斜杠', member_role: 'member' } } })
