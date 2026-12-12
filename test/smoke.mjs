@@ -9,6 +9,7 @@ import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { qqAvatarUrl } from '../napcat.js'
+import { extractQQNumbers } from '../join-whitelist.js'
 import { assessCandidate, checkPresentable, portraitOk, styleScore } from '../checkin-image.js'
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
@@ -388,7 +389,7 @@ await module.apply(ctx, {
   quietHoursStart: '23:00',
   quietHoursEnd: '08:00',
 })
-check('注册了 44 条 exact 路由', routes.size === 44, [...routes.keys()].join(', '))
+check('注册了 45 条 exact 路由', routes.size === 45, [...routes.keys()].join(', '))
 check('包含权限自检路由', routes.has('/qq-free/permission-check'))
 check('注册了 3 个工具', tools.length === 3)
 const qaGuidance = sections.find((section) => section.name === 'qq-free:qa-guidance')
