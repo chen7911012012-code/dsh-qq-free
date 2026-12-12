@@ -1808,9 +1808,9 @@ if (ws) {
   const beforePrivateSponsor = sent.length
   ws.emit({ op: 0, s: 57, t: 'C2C_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-C2C', content: '赞助', author: { user_openid: 'PRIVATEUSER1' } } })
   await sleep(400)
-  const privateSponsor = sent.slice(beforePrivateSponsor).find((item) => item.target.endsWith('/v2/users/PRIVATEUSER1/messages') && item.body?.msg_id === 'EV-SPONSOR-C2C')
+  const privateSponsor = sent.slice(beforePrivateSponsor).find((item) => item.target.endsWith('/v2/users/PRIVATEUSER1/messages') && item.body?.msg_id === 'EV-SPONSOR-C2C' && item.body?.msg_type === 0)
   check('私聊说「赞助」也回谢并带图（闲聊关了也照常）', Boolean(privateSponsor)
-    && String(privateSponsor.body?.markdown?.content ?? '').includes('谢谢赞助'), String(privateSponsor?.body?.markdown?.content ?? '').slice(0, 160))
+    && String(privateSponsor.body?.content ?? '').includes('谢谢赞助'), String(privateSponsor?.body?.content ?? '').slice(0, 160))
   await call('/qq-free/config', 'POST', { privateChatEnabled: true })
 
   // 回归：群开关是唯一真相——开启功能后立刻生效，不改全局设置也不会被误判成关闭
@@ -1907,8 +1907,9 @@ const beforeHostedCheckin = sent.length
 ws.emit({ op: 0, s: 200, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-HOSTED', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN5', member_nickname: '本机图', member_role: 'member' } } })
 await sleep(400)
 const hostedReply = sent.slice(beforeHostedCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-HOSTED')
-const hostedUrl = (/!\[[^\]]*\]\((https?:\/\/[^)]+)\)/.exec(String(hostedReply?.body?.markdown?.content ?? '')) || [])[1] ?? ''
-check('素材上传失败时退回本机公网地址托管', hostedUrl.startsWith(`${fixedBase}/checkin/`), hostedUrl)
+const hostedImageReply = sent.slice(beforeHostedCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 2)
+const hostedUrl = (/!\[[^\]]*\]\((https?:\/\/[^)]+)\)/.exec(String(hostedImageReply?.body?.markdown?.content ?? '')) || [])[1] ?? ''
+check('素材上传失败时退回本机公网地址托管', Boolean(hostedReply) && hostedUrl.startsWith(`${fixedBase}/checkin/`), hostedUrl)
 const hostedImage = await httpCall(`http://127.0.0.1:${remotePort}${hostedUrl.slice(fixedBase.length)}`)
 check('本机 /checkin/ 能取到图片字节', hostedImage.status === 200
   && String(hostedImage.headers['content-type'] ?? '').startsWith('image/'), JSON.stringify({ status: hostedImage.status, type: hostedImage.headers['content-type'] }))
