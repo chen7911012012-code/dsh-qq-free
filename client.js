@@ -566,6 +566,7 @@ window.__ModuleLoader__.load({
             rows[target.openid] = {
               enabled: rule?.enabled === true,
               url: rule?.url || '',
+              outside: rule?.outside === 'reject' ? 'reject' : 'ignore',
             }
           }
           setJwForms(rows)
@@ -1357,12 +1358,13 @@ window.__ModuleLoader__.load({
 
       // 名单链接自动同意入群（每群一份：保存 / 立即刷新 / 核对某个 QQ 号）
       async function saveJoinWhitelist(target) {
-        const row = jwForms?.[target.openid] ?? { enabled: false, url: '' }
+        const row = jwForms?.[target.openid] ?? { enabled: false, url: '', outside: 'ignore' }
         const result = await run(`join-whitelist-${target.openid}`, () => request('/qq-free/join-whitelist', {
           action: 'save',
           groupOpenid: target.openid,
           enabled: row.enabled === true,
           url: row.url ?? '',
+          outside: row.outside === 'reject' ? 'reject' : 'ignore',
         }))
         if (result !== null) {
           flash('ok', `已保存「${target.name}」的名单设置，名单里现在有 ${Number(result.joinWhitelist?.count) || 0} 个 QQ 号。`)
@@ -2241,6 +2243,14 @@ window.__ModuleLoader__.load({
                           placeholder: '名单链接，例如 https://example.com/qq-list.txt',
                           onChange: (event) => setJwForms({ ...jwForms, [target.openid]: { ...row, url: event.target.value } }),
                         }),
+                        h('label', { className: 'qqf-row' },
+                          h('span', null, '名单外：'),
+                          h('select', {
+                            className: 'qqf-select', value: row.outside === 'reject' ? 'reject' : 'ignore',
+                            onChange: (event) => setJwForms({ ...jwForms, [target.openid]: { ...row, outside: event.target.value } }),
+                          },
+                          h('option', { value: 'ignore' }, '不管（转人工）'),
+                          h('option', { value: 'reject' }, '自动拒绝'))),
                         live.error ? h('span', { className: 'qqf-hint' }, `上次拉取错误：${live.error}`) : null),
                       h('div', { className: 'qqf-row' },
                         h('button', {
