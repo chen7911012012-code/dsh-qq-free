@@ -2064,8 +2064,11 @@ if (napcatSocket) {
   await sleep(500)
   const wlMissCalls = sent.slice(beforeWlMiss)
   check('不在名单里的申请不自动同意', !wlMissCalls.some((item) => item.target.includes('/approval_join_request/WLOUTSIDER1')))
-  check('不在名单里的申请不发任何提示', wlMissCalls.every((item) => !/名单/.test(String(item.body?.content ?? item.body?.markdown?.content ?? ''))),
-    JSON.stringify(wlMissCalls.map((item) => item.body?.content)))
+  // 名单外的申请人照旧走原来的流程：只有一条普通的入群申请通知，不提「名单」这回事
+  const wlMissTexts = wlMissCalls.map((item) => String(item.body?.content ?? item.body?.markdown?.content ?? ''))
+  check('不在名单里的申请不提名单（照旧只发普通申请通知）',
+    wlMissTexts.every((text) => !/名单/.test(text)) && wlMissTexts.some((text) => text.includes('新入群申请')),
+    JSON.stringify(wlMissTexts))
   check('名单外结果记录为 not-in-list', (await call('/qq-free/state')).body.joinWhitelist?.last?.result !== 'approved')
 
   // 链接内容更新（名单里加人）→ 下一次申请按需刷新，立刻生效
