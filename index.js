@@ -204,8 +204,8 @@ const DEFAULT_CONFIG = {
   joinStarTextNeedUsername: '请填写 GitHub username 后再申请入群（在入群申请的问题里填你的 GitHub 用户名，例如 octocat）。',
   joinStarTextUserMissing: '没有在 GitHub 上找到用户 {user}，请确认用户名是否正确后重新申请。',
   joinStarTextNeedStar: '请先给项目点 star：{repo} ，点完后再申请一次入群。',
-  // 名单链接自动同意入群：每个群一份 { enabled, url }，链接里的 QQ 号会随时更新，
-  // 名单里的申请人直接同意，不在名单里的照旧转人工。主网页 / 面板 / 分群网页都能配（分群网页走申请）。
+  // 名单链接自动同意入群：每个群一份 { enabled, url, outside }，链接里的 QQ 号会随时更新。
+  // 名单里的申请人直接同意；名单外怎么处理由 outside 决定：ignore=不管（默认，转人工）/ reject=自动拒绝。
   joinWhitelistIntervalMinutes: 5,
   fortuneEnabled: true,
   fortuneGroups: [],
@@ -795,7 +795,7 @@ export async function apply(ctx, config) {
   state.joinLevelRules = state.joinLevelRules !== null && typeof state.joinLevelRules === 'object' ? state.joinLevelRules : {}
   // 每个群独立的「GitHub star 审核」：{ enabled, repoUrl } —— 每个群的 GitHub 项目分开配
   state.joinStarRules = state.joinStarRules !== null && typeof state.joinStarRules === 'object' ? state.joinStarRules : {}
-  // 每个群独立的「名单链接自动同意入群」：{ enabled, url } —— 链接里的 QQ 号会随时更新
+  // 每个群独立的「名单链接自动同意入群」：{ enabled, url, outside } —— 链接里的 QQ 号会随时更新
   state.joinWhitelistRules = state.joinWhitelistRules !== null && typeof state.joinWhitelistRules === 'object'
     ? state.joinWhitelistRules
     : {}
@@ -808,6 +808,8 @@ export async function apply(ctx, config) {
     state.joinWhitelistRules[key] = {
       enabled: rule.enabled === true && /^https?:\/\//i.test(url),
       url,
+      // 名单外怎么处理：ignore=不管（默认）/ reject=自动拒绝
+      outside: rule.outside === 'reject' ? 'reject' : 'ignore',
       updatedAt: String(rule.updatedAt ?? ''),
     }
   }
@@ -2533,7 +2535,7 @@ export async function apply(ctx, config) {
     return { list: state.joinStarRules, status: githubStar.status() }
   }
 
-  /** 名单链接自动同意入群的规则（每群一份）：{ enabled, url } */
+  /** 名单链接自动同意入群的规则（每群一份）：{ enabled, url, outside } */
   function getJoinWhitelistRule(groupOpenid) {
     // 名单链接是独立开关：不要求本群开启「入群申请处理」，
     // 否则用户在名单里却因为群功能没开而被挡在门外。
@@ -2541,10 +2543,11 @@ export async function apply(ctx, config) {
     if (!rule || rule.enabled !== true) return null
     const url = String(rule.url ?? '').trim()
     if (url.length === 0 || !/^https?:\/\//i.test(url)) return null
-    return { enabled: true, url }
+    // 名单外怎么处理：ignore=不管（默认）/ reject=自动拒绝
+    return { enabled: true, url, outside: rule.outside === 'reject' ? 'reject' : 'ignore' }
   }
 
-  function saveJoinWhitelistRule({ groupOpenid, enabled, url }) {
+  function saveJoinWhitelistRule({ groupOpenid, enabled, url, outside }) {
     const openid = assertGroupOpenid(groupOpenid)
     const target = String(url ?? '').trim().slice(0, 500)
     if (enabled === true && !/^https?:\/\//i.test(target)) {
@@ -2554,6 +2557,10 @@ export async function apply(ctx, config) {
     const rule = {
       enabled: enabled === true,
       url: target,
+      // 没传就沿用上次的选择，默认「不管」
+      outside: outside === undefined
+        ? (previous?.outside === 'reject' ? 'reject' : 'ignore')
+        : (outside === 'reject' ? 'reject' : 'ignore'),
       updatedAt: new Date().toISOString(),
     }
     state.joinWhitelistRules[openid] = rule
