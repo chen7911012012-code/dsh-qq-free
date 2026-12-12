@@ -905,6 +905,8 @@ export async function apply(ctx, config) {
     state.joinAnswers = {}
     state.joinLevelRules = {}
     state.joinStarRules = {}
+    // 名单链接（QQ 号名单）跟机器人账号无关：换账号保留，不用重新填链接
+    state.lastWhitelistAudit = null
     state.groupWelcomes = {}
     state.groupBlocks = []
     state.featureBlocks = []
@@ -2669,7 +2671,12 @@ export async function apply(ctx, config) {
 
   async function recordJoinRequest(data) {
     const groupOpenid = String(data.group_openid ?? '')
-    if (isGroupFeatureBlocked(groupOpenid, 'joinRequest')) return
+    // 名单链接是独立开关：这个群没打开「入群申请处理」也要按名单放行，
+    // 否则用户在名单里却因为群功能没开而被挡在门外。
+    const whitelistOn = joinWhitelist.status().enabled === true
+      && String(liveConfig.joinWhitelistUrl ?? '').trim().length > 0
+    const joinRequestBlocked = isGroupFeatureBlocked(groupOpenid, 'joinRequest')
+    if (joinRequestBlocked && !whitelistOn) return
     const entry = {
       groupOpenid,
       memberOpenid: String(data.member_openid ?? ''),
@@ -2695,7 +2702,7 @@ export async function apply(ctx, config) {
 
     // 名单链接自动同意：申请人 QQ 号在链接给的名单里就直接同意；不在名单里不动，继续走后面的流程。
     // 只在主网页/面板里开启，分群网页没有这一项。
-    if (joinWhitelist.status().enabled === true && String(liveConfig.joinWhitelistUrl ?? '').trim().length > 0) {
+    if (whitelistOn) {
       try {
         const verdict = await joinWhitelist.match(entry.qq)
         if (verdict.matched === true) {
@@ -2726,6 +2733,9 @@ export async function apply(ctx, config) {
         logger.warn(`qq-free whitelist: 名单核对出错，转人工 ${error instanceof Error ? error.message : String(error)}`)
       }
     }
+
+    // 群功能「入群申请处理」关着的群：名单没命中就到此为止（不通知、不排队、不审批）
+    if (joinRequestBlocked) return
 
     // GitHub star 审核优先：开了就按 star 结果决定（通过自动同意；不通过提示并转人工）
     const starRule = getJoinStarRule(entry.groupOpenid)
@@ -8977,8 +8987,8 @@ export async function apply(ctx, config) {
   })
 
   ctx.effect(() => {
-    if (liveConfig.joinWhitelistEnabled !== true) return () => {}
-    safeBackground(joinWhitelist.refresh(), '名单链接首次拉取')
+    // 定时器常驻：主网页里随时开关都能立刻生效，不用重启 DSH
+    if (liveConfig.joinWhitelistEnabled === true) safeBackground(joinWhitelist.refresh(), '名单链接首次拉取')
     return joinWhitelist.startTimer()
   }, 'qq-free.join-whitelist')
 
@@ -10232,6 +10242,18 @@ export async function apply(ctx, config) {
           joinStarTextNeedStar: String(body.needStar ?? liveConfig.joinStarTextNeedStar).slice(0, 500),
         })
         sendJson(res, 200, { ok: true, state: snapshot() })
+      }),
+    }))
+
+    // 名单链接自动同意入群（QQ 号名单随时更新；只在主网页/面板里开）
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/qq-free/join-whitelist',
+      handler: route(async (req, res) => {
+        if (!requirePost(req, res)) return
+        const body = await readJsonBody(req)
+        const result = await remoteApi.joinWhitelist(body)
+        sendJson(res, 200, { ok: true, ...result, state: snapshot() })
       }),
     }))
 
