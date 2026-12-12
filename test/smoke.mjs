@@ -2550,6 +2550,93 @@ if (napcatSocket) {
     && napcatFrames.filter((frame) => frame.action === 'delete_msg').length === beforeStaleDeletes
     && String(staleReply?.body?.content ?? '').includes('撤回失败'), JSON.stringify(staleReply?.body))
 
+  // ── 撤回复述：本人撤回才复述；他人撤回 / 违规广告只提示，不复述内容 ──────────────
+  // 先把群功能里的「撤回复述」打开
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['recall'] })
+  const recallNow = Math.floor(Date.now() / 1000)
+  // ① 本人撤回普通消息 → 复述内容
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-OWN-1',
+    user_id: 3998645939, time: recallNow,
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'member' },
+    message: [{ type: 'text', data: { text: '今天晚饭吃什么' } }],
+    raw_message: '今天晚饭吃什么',
+  })
+  await sleep(120)
+  const beforeRecallOwn = sent.length
+  napcatSocket.emit({
+    post_type: 'notice', notice_type: 'group_recall', group_id: 1107324121,
+    user_id: 3998645939, operator_id: 3998645939, message_id: 'RECALL-OWN-1',
+  })
+  await sleep(350)
+  const recallOwnMsg = sent.slice(beforeRecallOwn).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const recallOwnText = String(recallOwnMsg?.body?.content ?? recallOwnMsg?.body?.markdown?.content ?? '')
+  check('本人撤回普通消息 → 正常复述内容', recallOwnText.includes('对方已撤回') && recallOwnText.includes('今天晚饭吃什么'),
+    JSON.stringify(recallOwnText))
+
+  // ② 管理员撤回别人的消息 → 只提示「有消息被撤回」，不复述内容
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-OTHER-1',
+    user_id: 3998645939, time: recallNow,
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'member' },
+    message: [{ type: 'text', data: { text: '这句话会被管理员撤掉' } }],
+    raw_message: '这句话会被管理员撤掉',
+  })
+  await sleep(120)
+  const beforeRecallOther = sent.length
+  napcatSocket.emit({
+    post_type: 'notice', notice_type: 'group_recall', group_id: 1107324121,
+    user_id: 3998645939, operator_id: 3888888888, message_id: 'RECALL-OTHER-1',
+  })
+  await sleep(350)
+  const recallOtherMsg = sent.slice(beforeRecallOther).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const recallOtherText = String(recallOtherMsg?.body?.content ?? recallOtherMsg?.body?.markdown?.content ?? '')
+  check('他人撤回 → 只提示有消息被撤回', recallOtherText.includes('有消息被撤回'), JSON.stringify(recallOtherText))
+  check('他人撤回 → 不复述原文', !recallOtherText.includes('这句话会被管理员撤掉') && !recallOtherText.includes('对方已撤回'),
+    JSON.stringify(recallOtherText))
+
+  // ③ 本人撤回广告/违规内容 → 只提示，不复述原文
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-AD-1',
+    user_id: 3998645939, time: recallNow,
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'member' },
+    message: [{ type: 'text', data: { text: '兼职赚钱 日赚三百 加群了解 客服微信联系' } }],
+    raw_message: '兼职赚钱 日赚三百 加群了解 客服微信联系',
+  })
+  await sleep(120)
+  const beforeRecallAd = sent.length
+  napcatSocket.emit({
+    post_type: 'notice', notice_type: 'group_recall', group_id: 1107324121,
+    user_id: 3998645939, operator_id: 3998645939, message_id: 'RECALL-AD-1',
+  })
+  await sleep(350)
+  const recallAdMsg = sent.slice(beforeRecallAd).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const recallAdText = String(recallAdMsg?.body?.content ?? recallAdMsg?.body?.markdown?.content ?? '')
+  check('本人撤回广告内容 → 只提示，不复述原文', recallAdText.includes('有消息被撤回') && !recallAdText.includes('日赚三百'),
+    JSON.stringify(recallAdText))
+  check('广告撤回复述提示里说明了原因', /违规|广告/.test(recallAdText), JSON.stringify(recallAdText))
+
+  // ④ 本人撤回带链接的消息 → 只提示，不复述
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-LINK-1',
+    user_id: 3998645939, time: recallNow,
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'member' },
+    message: [{ type: 'text', data: { text: '看这个 https://example.com/abc' } }],
+    raw_message: '看这个 https://example.com/abc',
+  })
+  await sleep(120)
+  const beforeRecallLink = sent.length
+  napcatSocket.emit({
+    post_type: 'notice', notice_type: 'group_recall', group_id: 1107324121,
+    user_id: 3998645939, operator_id: 3998645939, message_id: 'RECALL-LINK-1',
+  })
+  await sleep(350)
+  const recallLinkMsg = sent.slice(beforeRecallLink).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const recallLinkText = String(recallLinkMsg?.body?.content ?? recallLinkMsg?.body?.markdown?.content ?? '')
+  check('本人撤回链接消息 → 只提示，不复述链接', recallLinkText.includes('有消息被撤回') && !recallLinkText.includes('example.com'),
+    JSON.stringify(recallLinkText))
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+
   // 沉默清理的等级用 NapCat 识别：NapCat 本群等级 Lv 3 > 阈值 1，不会被当成「低等级」误踢
   await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupMode: 'daily',
