@@ -79,11 +79,43 @@ function looksLikeStandaloneNumber(text, start, end) {
 }
 
 export function extractQQNumbers(input) {
-  const raw = String(input ?? '')
-  const labeled = new Set()
-  const plain = new Set()
+  // 全角数字 / 全角标点先归一化，不然「１２３４５６７８９」这种会被漏掉
+  const raw = String(input ?? '').normalize('NFKC')
+  const found = new Set()
 
-  // 第一遍：JSON（数组 / 对象 / 数组套对象）
+  // 先把 URL 的「路径段」标出来：路径里的数字是资源编号，不是 QQ 号
+  // （查询串 ?qq=123456789 这种明确标了 qq 的仍然算）
+  const urlRanges = []
+  for (const hit of raw.matchAll(/https?:\/\/[^\s<>"'）)】\]]+/gi)) {
+    const url = hit[0]
+    const start = hit.index ?? 0
+    const queryAt = url.search(/[?#]/)
+    const pathEnd = queryAt === -1 ? url.length : queryAt
+    // 域名本身（scheme://host）也不算
+    const hostMatch = /^https?:\/\/[^/]*/i.exec(url)
+    const hostEnd = hostMatch ? hostMatch[0].length : 0
+    if (pathEnd > hostEnd) urlRanges.push([start + hostEnd, start + pathEnd])
+  }
+  const insideUrlPath = (index, length) => urlRanges.some(([from, to]) => index >= from && index + length <= to)
+
+  const collectFromText = (value) => {
+    const source = String(value ?? '')
+    // 明确标注的 QQ 号：优先采纳
+    for (const hit of source.matchAll(LABELED_QQ)) {
+      if (isValidQQ(hit[1])) found.add(hit[1])
+    }
+    // 裸数字：要求上下文干净
+    for (const hit of source.matchAll(/(?<![A-Za-z0-9])(\d{5,11})(?![A-Za-z0-9])/g)) {
+      const qq = hit[1]
+      if (!isValidQQ(qq)) continue
+      const start = hit.index ?? 0
+      if (insideUrlPath(start, qq.length)) continue
+      if (!looksLikeStandaloneNumber(source, start, start + qq.length)) continue
+      found.add(qq)
+    }
+  }
+
+  // JSON（数组 / 对象 / 数组套对象）
   let parsed = null
   const text = raw.trim()
   if (text.startsWith('{') || text.startsWith('[')) {
@@ -97,41 +129,27 @@ export function extractQQNumbers(input) {
     if (depth > 6 || node === null || node === undefined) return
     if (typeof node === 'number') {
       // 纯数字字段：只接受长度合法的整数（浮点数多半是别的数值）
-      if (Number.isInteger(node) && isValidQQ(String(node))) plain.add(String(node))
+      if (Number.isInteger(node) && isValidQQ(String(node))) found.add(String(node))
       return
     }
     if (typeof node === 'string') {
       const direct = node.trim()
-      if (isValidQQ(direct)) { plain.add(direct); return }
+      if (isValidQQ(direct)) { found.add(direct); return }
       collectFromText(direct)
       return
     }
     if (Array.isArray(node)) { for (const item of node) collectFromValue(item, depth + 1); return }
     if (typeof node === 'object') { for (const value of Object.values(node)) collectFromValue(value, depth + 1) }
   }
-  function collectFromText(value) {
-    const source = String(value ?? '')
-    // 明确标注的 QQ 号：优先采纳
-    for (const hit of source.matchAll(LABELED_QQ)) {
-      if (isValidQQ(hit[1])) labeled.add(hit[1])
-    }
-    // 裸数字：要求上下文干净
-    for (const hit of source.matchAll(/(?<![A-Za-z0-9])(\d{5,11})(?![A-Za-z0-9])/g)) {
-      const qq = hit[1]
-      if (!isValidQQ(qq)) continue
-      const start = hit.index ?? 0
-      if (!looksLikeStandaloneNumber(source, start, start + qq.length)) continue
-      plain.add(qq)
-    }
+
+  if (parsed !== null) {
+    collectFromValue(parsed, 0)
+    // JSON 结构里没捞到就退回全文扫（有些名单是「JSON 里夹一段纯文本」）
+    if (found.size === 0) collectFromText(raw)
+  } else {
+    collectFromText(raw)
   }
-
-  if (parsed !== null) collectFromValue(parsed, 0)
-  else collectFromText(raw)
-  // JSON 里如果既有结构化的号又有文本，也把原文扫一遍兜底
-  if (parsed !== null && labeled.size === 0 && plain.size === 0) collectFromText(raw)
-
-  // 有明确标注的 QQ 号时，只信标注过的：避免把同一份名单里的工号/编号也算进来
-  return labeled.size > 0 ? labeled : plain
+  return found
 }
 
 export function createJoinWhitelist({ getConfig, getRules, logger, fetchImpl }) {
