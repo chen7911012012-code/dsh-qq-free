@@ -102,8 +102,15 @@ section{display:none}section.on{display:block}
           <option value="reject">自动拒绝</option>
         </select>
         <button id="joinWhitelistSave">保存本群名单设置</button>
+        <button class="ghost" id="joinWhitelistRefresh">立即刷新名单</button>
       </div>
       <p class="muted" id="joinWhitelistStatus" style="margin-top:8px"></p>
+      <p class="muted" style="margin-top:8px">识别预览（确认有没有漏 / 有没有认错）：</p>
+      <div class="row" style="margin-top:6px">
+        <input id="joinWhitelistProbe" placeholder="填一个 QQ 号，核对它在不在名单里" style="max-width:280px">
+        <button class="ghost" id="joinWhitelistProbeBtn">核对</button>
+      </div>
+      <p class="muted" id="joinWhitelistProbeResult" style="margin-top:6px"></p>
     </div>
     <div class="card">
       <h2>按 QQ 等级自动同意入群（本群）</h2>
