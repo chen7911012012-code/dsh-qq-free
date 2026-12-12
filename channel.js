@@ -89,6 +89,7 @@ export function createChatChannel(deps) {
   const classifyQuestion = deps.classifyQuestion
   const onMemberAdd = deps.onMemberAdd
   const onMemberRemove = deps.onMemberRemove
+  const onBotRemoved = deps.onBotRemoved
   const onJoinRequest = deps.onJoinRequest
   const onGroupCommand = deps.onGroupCommand
   const onMemberSeen = deps.onMemberSeen
@@ -455,6 +456,13 @@ export function createChatChannel(deps) {
       if (typeof onGroupSeen === 'function' && data.group_openid) {
         // botAdded: 机器人被拉进群 → 主模块会先发「请联系主人开启功能」
         try { onGroupSeen({ groupOpenid: data.group_openid, groupName: data.group_name, defaultBlock: true, botAdded: true }) } catch { /* ignore */ }
+      }
+      return
+    }
+    if (type === 'GROUP_DEL_ROBOT') {
+      status.lastEventAt = new Date().toISOString()
+      if (typeof onBotRemoved === 'function' && data.group_openid) {
+        try { onBotRemoved({ groupOpenid: data.group_openid }) } catch { /* ignore */ }
       }
       return
     }
