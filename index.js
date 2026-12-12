@@ -7956,6 +7956,7 @@ export async function apply(ctx, config) {
           groupOpenid,
           enabled: body.enabled === true,
           url: body.url,
+          outside: body.outside,
         })
         if (body.intervalMinutes !== undefined) {
           saveConfigPatch({ joinWhitelistIntervalMinutes: body.intervalMinutes })
@@ -8589,7 +8590,12 @@ export async function apply(ctx, config) {
         request: createGroupRequest({
           groupOpenid,
           kind: 'joinWhitelist',
-          payload: { enabled: wantsEnable, url },
+          payload: {
+            enabled: wantsEnable,
+            url,
+            // 名单外怎么处理：ignore=不管 / reject=自动拒绝
+            outside: body.outside === 'reject' ? 'reject' : 'ignore',
+          },
         }),
       }
     }
@@ -8884,6 +8890,7 @@ export async function apply(ctx, config) {
         groupOpenid,
         enabled: payload.enabled === true,
         url: payload.url,
+        outside: payload.outside,
       })
       return
     }
@@ -9636,6 +9643,8 @@ export async function apply(ctx, config) {
       joinWhitelistRules: Object.fromEntries(Object.entries(state.joinWhitelistRules).map(([openid, rule]) => [openid, {
         enabled: rule.enabled === true,
         url: String(rule.url ?? ''),
+        // 名单外怎么处理：ignore=不管（默认）/ reject=自动拒绝
+        outside: rule.outside === 'reject' ? 'reject' : 'ignore',
         updatedAt: rule.updatedAt || '',
       }])),
       joinWhitelist: {
