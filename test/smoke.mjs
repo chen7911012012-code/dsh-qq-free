@@ -1504,8 +1504,10 @@ if (ws) {
     && infoMarkdown.includes('本群等级：')
     && infoMarkdown.includes('入群时间：')
     && !/入群时间：\d{4}年-\d{2}月-\d{2}日-/.test(infoMarkdown), JSON.stringify(infoReply?.body))
-  // 回复改成「引用原消息」的纯文本后，头像改走单独一条图片消息（不再图文合并）
-  check('获取信息回复引用原消息', infoReply?.body?.msg_type === 0 && infoReply?.body?.msg_id === 'EV-INFO', JSON.stringify(infoReply?.body))
+  // 带图回复必须图文同一条：头像和文字合并在同一条 Markdown 里
+  check('获取信息和头像在同一条消息里', infoReply?.body?.msg_type === 2
+    && String(infoReply?.body?.markdown?.content ?? '').includes('![头像 #100px #100px](https://example.com/avatar.png)')
+    && String(infoReply?.body?.markdown?.content ?? '').includes('openid：TARGET123456'), JSON.stringify(infoReply?.body).slice(0, 200))
 
   const beforeInfoDenied = sent.length
   ws.emit({
