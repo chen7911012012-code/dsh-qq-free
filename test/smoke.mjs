@@ -892,6 +892,39 @@ if (ws) {
   })
   await sleep(200)
   check('关闭自动通过后不再自动同意', !sent.slice(beforeAutoOff).some((item) => item.target.includes('/approval_join_request/MEMBEROFF1')))
+
+  // ── 组合规则：等级审核开着时，答案对但等级没到不处理；star+等级同时开也不处理 ──
+  await call('/qq-free/join-answer', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, question: '入群暗号是什么', answer: '芝麻开门' })
+  await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, minLevel: 25 })
+  // 本人本地成员记录里的 QQ 等级是 24（低于 25）→ 答案对也不该自动同意
+  const beforeLowLevel = sent.length
+  ws.emit({
+    op: 0, s: 9, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'TARGET123456', join_request_id: 'JOINLOWLV', username: '目标', verify_info: { verify_message: '芝麻开门' } },
+  })
+  await sleep(400)
+  check('等级审核开着：答案对但等级没到 → 不自动同意、也不拒绝',
+    !sent.slice(beforeLowLevel).some((item) => item.target.includes('/approval_join_request/TARGET123456')),
+    JSON.stringify(sent.slice(beforeLowLevel).map((item) => ({ t: item.target, b: item.body }))))
+  // star 审核也打开 → 同时开着两条就不处理，也不去查 star
+  await call('/qq-free/join-star', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, repoUrl: 'https://github.com/owner/proj' })
+  githubCalls.length = 0
+  const beforeBothOn = sent.length
+  ws.emit({
+    op: 0, s: 9, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'MEMBERBOTH1', join_request_id: 'JOINBOTH1', username: '双开的人', verify_info: { verify_message: '芝麻开门' } },
+  })
+  await sleep(400)
+  check('star+等级同时开：不自动同意、也不拒绝',
+    !sent.slice(beforeBothOn).some((item) => item.target.includes('/approval_join_request/MEMBERBOTH1')),
+    JSON.stringify(sent.slice(beforeBothOn).map((item) => ({ t: item.target, b: item.body }))))
+  check('star+等级同时开：不去查 GitHub star', githubCalls.length === 0, JSON.stringify(githubCalls))
+  check('star+等级同时开：申请留在待处理列表（转人工）',
+    (await call('/qq-free/state')).body.pendingJoins.some((entry) => entry.memberOpenid === 'MEMBERBOTH1'))
+  await call('/qq-free/join-star', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, repoUrl: 'https://github.com/owner/proj' })
+  await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, minLevel: 25 })
+  await call('/qq-free/join-answer', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, question: '入群暗号是什么', answer: '芝麻开门' })
+  await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'MEMBERBOTH1' })
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'MEMBERBAD1' })
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'MEMBEROFF1' })
 
