@@ -1707,15 +1707,16 @@ if (ws) {
   check('签到回复带今日祝语', checkinText.includes('今日祝语：'))
   // 回复改成「引用原消息」的纯文本；配图单独一条图片消息（同样引用原消息）
   check('签到回复引用原消息', checkinReply?.body?.msg_type === 0 && checkinReply?.body?.msg_id === 'EV-CHECKIN1', JSON.stringify(checkinReply?.body))
-  const checkinImageMsg = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 7)
+  const checkinImageMsg = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 2 && String(item.body?.markdown?.content ?? '').includes('![签到配图'))
   check('签到后单独发一张二次元配图', Boolean(checkinImageMsg), JSON.stringify(sent.slice(beforeCheckin).map((item) => item.body?.msg_type)))
   const stateAfterCheckin = (await call('/qq-free/state')).body.checkins
   const checkinRec = stateAfterCheckin.top.find((entry) => entry.memberOpenid === 'CHECKIN1') ?? null
   const checkinImageUrl = String(checkinRec?.imageUrl ?? '')
   check('签到配图是平台素材地址', /^qqbot-media:\/\/image\/v1\//.test(checkinImageUrl), checkinImageUrl)
-  const checkinSize = checkinRec?.imageSize ?? null
+  const checkinImageMarkdown = String(checkinImageMsg?.body?.markdown?.content ?? '')
+  const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinImageMarkdown)
   check('签到配图按原图比例缩放（不是方形 100px）', Boolean(checkinSize)
-    && Number(checkinSize.width) <= 320 && Number(checkinSize.height) <= 420 && Number(checkinSize.height) > Number(checkinSize.width), JSON.stringify(checkinSize))
+    && Number(checkinSize[1]) <= 320 && Number(checkinSize[2]) <= 420 && Number(checkinSize[2]) > Number(checkinSize[1]), String(checkinSize?.[0]))
   check('签到消息带上「出自哪个游戏 / 角色名」', /🎴 出自《[^》]+》· [^\n]+/.test(checkinText), checkinText)
   const stateRecord = (await call('/qq-free/state')).body.checkins.top.find((entry) => entry.memberOpenid === 'CHECKIN1')
   check('签到记录里存了角色与作品', Boolean(stateRecord) && String(stateRecord.character ?? '').length > 0 && String(stateRecord.work ?? '').length > 0,
