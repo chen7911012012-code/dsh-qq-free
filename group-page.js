@@ -91,6 +91,21 @@ section{display:none}section.on{display:block}
   <section id="tab-join">
     <div class="card"><h2>入群申请</h2><ul class="list" id="joinList"></ul><p class="muted" id="joinEmpty">暂无待处理申请</p></div>
     <div class="card">
+      <h2>名单链接自动同意入群（本群独立）</h2>
+      <p class="muted">填一个放 QQ 号的名单链接（内容随时更新都行）。申请人的 QQ 号在名单里就自动同意入群；不在名单里按下面的设置处理。开了多个审核（名单 / 问答 / 等级 / star）时，必须全部通过才会自动同意。这里填的链接只对本群生效。打开与修改都需要申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
+      <label class="check"><input type="checkbox" id="joinWhitelistOn"> 启用本群名单自动同意</label>
+      <input id="joinWhitelistUrl" placeholder="名单链接，例如 https://example.com/qq-list.txt" style="margin-top:8px">
+      <div class="row" style="margin-top:8px">
+        <span class="muted">名单外：</span>
+        <select id="joinWhitelistOutside" style="max-width:200px">
+          <option value="ignore">不管（转人工）</option>
+          <option value="reject">自动拒绝</option>
+        </select>
+        <button id="joinWhitelistSave">保存本群名单设置</button>
+      </div>
+      <p class="muted" id="joinWhitelistStatus" style="margin-top:8px"></p>
+    </div>
+    <div class="card">
       <h2>按 QQ 等级自动同意入群（本群）</h2>
       <p class="muted">申请人 QQ 资料卡等级 ≥ 设置值就自动同意；如果本群同时开了入群问答，还必须答案正确。打开与修改都需要申请，管理员同意后生效。</p>
       <label class="check"><input type="checkbox" id="joinLevelOn2"> 启用本群等级自动同意</label>
