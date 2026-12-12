@@ -872,29 +872,32 @@ export function createChatChannel(deps) {
       const fallbackPrefix = index === 0 && mention.length > 0 && options.mentionName
         ? `@${options.mentionName} `
         : ''
-      // 引用了原消息（QQ 客户端显示「回复」样式）时只能用纯文本：
-      // Markdown 消息（msg_type 2）在客户端不渲染引用气泡，会把「回复谁」丢掉。
+      // 引用了原消息（QQ 客户端显示「回复」样式）时用纯文本；
+      // 但**带图（头像/配图）的回复必须图文同一条**：这时走 Markdown 图文合并，
+      // 宁可少一个引用气泡，也不能把图和字拆成两条消息。
       if (options.quote === true) {
-        const textBody = await apiRequest(token, 'POST', path, {
-          ...base,
-          content: `${fallbackPrefix}${chunks[index]}`,
-          msg_type: 0,
-        })
-        sent += 1
-        // 带头像/配图的回复（签到、赞助等）：文字先引用发出，再补一条图片消息
         if (index === 0 && avatar.length > 0) {
+          const merged = `${fallbackPrefix}${chunks[index]}`
           try {
             await apiRequest(token, 'POST', path, {
+              ...base,
+              msg_type: 2,
+              markdown: { content: avatarMarkdown(merged, avatar, avatarImage), force_verify_image_resource: true },
+            })
+            sent += 1
+            continue
+          } catch (error) {
+            logger.warn(`qq-free channel: 图文合并消息被拒，改走「文字 + 引用图片」: ${error instanceof Error ? error.message : String(error)}`)
+            const textBody = await apiRequest(token, 'POST', path, {
               msg_id: msgId,
               msg_seq: nextSeq(),
-              msg_type: 2,
-              markdown: { content: avatarMarkdown('', avatar, avatarImage), force_verify_image_resource: true },
+              content: merged,
+              msg_type: 0,
             })
-          } catch (error) {
-            logger.warn(`qq-free channel: 配图消息被拒，尝试上传后重发: ${error instanceof Error ? error.message : String(error)}`)
-            const textId = textBody && typeof textBody.id === 'string' ? textBody.id : ''
+            sent += 1
             if (typeof uploadMedia === 'function') {
               try {
+                const textId = textBody && typeof textBody.id === 'string' ? textBody.id : ''
                 const fileInfo = String(await uploadMedia(openid, String(options.avatarFile ?? '').length > 0 ? { path: String(options.avatarFile) } : avatar) ?? '')
                 if (fileInfo.length > 0) {
                   await apiRequest(token, 'POST', path, {
@@ -906,11 +909,18 @@ export function createChatChannel(deps) {
                   })
                 }
               } catch (uploadError) {
-                logger.warn(`qq-free channel: 配图发送失败，文字已发出: ${uploadError instanceof Error ? uploadError.message : String(uploadError)}`)
+                logger.warn(`qq-free channel: 配图上传失败，只发了文字: ${uploadError instanceof Error ? uploadError.message : String(uploadError)}`)
               }
             }
+            continue
           }
         }
+        await apiRequest(token, 'POST', path, {
+          ...base,
+          content: `${fallbackPrefix}${chunks[index]}`,
+          msg_type: 0,
+        })
+        sent += 1
         continue
       }
       if (index === 0 && avatar.length > 0) {
