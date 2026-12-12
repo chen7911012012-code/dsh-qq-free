@@ -2613,16 +2613,13 @@ export async function apply(ctx, config) {
     }
 
     if (username.length === 0) {
-      const message = renderStarText(liveConfig.joinStarTextNeedUsername, vars)
-      const sent = await sendStarNotice(entry, message)
-      state.statsGitHub.warned += 1
-      record('need-username', message, sent)
+      record('need-username', '', false)
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
-        text: `${entry.username || entry.memberOpenid} 没填 GitHub username，已提示对方填写`, ok: true, kind: 'join-approval',
+        text: `${entry.username || entry.memberOpenid} 没填 GitHub username`, ok: true, kind: 'join-approval',
       })
-      logger.info(`qq-free star: ${entry.username || entry.memberOpenid} 未填 GitHub username，已提示`)
-      return 'need-username'
+      logger.info(`qq-free star: ${entry.username || entry.memberOpenid} 未填 GitHub username`)
+      return { ok: false, reason: 'need-username', vars }
     }
 
     const result = await githubStar.verify(username, rule.repoUrl)
@@ -2630,26 +2627,29 @@ export async function apply(ctx, config) {
     if (result.repo) vars.repo_slug = result.repo
 
     if (result.reason === 'starred') {
-      await autoApproveJoinRequest(entry, `GitHub star 核对通过（${vars.user} → ${rule.repo}）`)
-      state.statsGitHub.approved += 1
-      record('approved', `已自动同意（${vars.user} 已 star ${rule.repo}）`, true)
-      return 'approved'
+      record('starred', '', false)
+      return { ok: true, reason: 'starred', vars }
     }
 
-    let message
-    if (result.reason === 'user-missing') message = renderStarText(liveConfig.joinStarTextUserMissing, vars)
-    else if (result.reason === 'not-starred') message = renderStarText(liveConfig.joinStarTextNeedStar, vars)
-    else if (result.reason === 'bad-repo') message = '本群的 GitHub 项目链接没配置好，请联系管理员。'
-    else message = `核对 GitHub 时出错：${result.error || '网络异常'}，请稍后再申请。`
-    const sent = await sendStarNotice(entry, message)
-    state.statsGitHub.warned += 1
-    record(result.reason, message, sent)
+    record(result.reason, '', false)
     appendLog({
       at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
       text: `GitHub star 核对未通过（${result.reason}）：${vars.user || username}`, ok: false, kind: 'join-approval',
     })
-    logger.info(`qq-free star: 未通过（${result.reason}）${vars.user || username}，已提示对方`)
-    return result.reason
+    logger.info(`qq-free star: 未通过（${result.reason}）${vars.user || username}`)
+    return { ok: false, reason: result.reason, vars }
+  }
+
+  /** GitHub star 未通过时在群里给对方提示（只在最终判定不入群时才发，避免和其它条件冲突）。 */
+  async function sendStarFailNotice(entry, starResult) {
+    const vars = starResult?.vars ?? {}
+    let message
+    if (starResult?.reason === 'need-username') message = renderStarText(liveConfig.joinStarTextNeedUsername, vars)
+    else if (starResult?.reason === 'user-missing') message = renderStarText(liveConfig.joinStarTextUserMissing, vars)
+    else if (starResult?.reason === 'not-starred') message = renderStarText(liveConfig.joinStarTextNeedStar, vars)
+    else if (starResult?.reason === 'bad-repo') message = '本群的 GitHub 项目链接没配置好，请联系管理员。'
+    else message = `核对 GitHub 时出错：${starResult?.error || '网络异常'}，请稍后再申请。`
+    return sendStarNotice(entry, message)
   }
 
   /** 在群里发一条 star 审核提示；失败只记日志（不影响入群申请继续转人工）。 */
@@ -2703,6 +2703,45 @@ export async function apply(ctx, config) {
     logger.info(`qq-free: 已自动通过 ${entry.username || entry.memberOpenid}（${reason}）`)
   }
 
+  /**
+   * 名单制「名单外自动拒绝」。
+   * @returns {Promise<boolean>} 是否真的拒绝了（false = 调用失败，已转人工）
+   */
+  async function autoRejectJoinRequest(entry, reason = '不在名单内') {
+    const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
+    try {
+      await groupApi('POST', `${groupPath}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
+        op: 'decline',
+        ...(entry.joinRequestId ? { join_request_id: entry.joinRequestId } : {}),
+        reject_reason: String(reason).slice(0, 200),
+      })
+    } catch (error) {
+      logger.warn(`qq-free: 自动拒绝入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+    state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+    state.lastApproval = {
+      at: new Date().toISOString(),
+      operator: '名单制',
+      action: 'decline',
+      memberOpenid: entry.memberOpenid,
+      username: entry.username,
+      groupOpenid: entry.groupOpenid,
+    }
+    persistState()
+    appendLog({
+      at: new Date().toISOString(),
+      scope: 'group',
+      openid: entry.groupOpenid,
+      name: '入群审批',
+      text: `自动拒绝 ${entry.username || entry.memberOpenid}（${reason}）`,
+      ok: true,
+      kind: 'join-approval',
+    })
+    logger.info(`qq-free: 已自动拒绝 ${entry.username || entry.memberOpenid}（${reason}）`)
+    return true
+  }
+
   function queueJoinRequest(entry) {
     // 有新的入群申请时，旧的直接作废，只保留这一条
     state.pendingJoins = [entry]
@@ -2748,44 +2787,7 @@ export async function apply(ctx, config) {
     // 先补 QQ号/资料卡等级：等级门槛和入群问答都要用到
     await enrichJoinRequest(entry).catch(() => {})
 
-    // 名单链接自动同意：申请人 QQ 号在这个群的名单里就直接同意；不在名单里不动，继续走后面的流程。
-    if (whitelistRule !== null) {
-      try {
-        const verdict = await joinWhitelist.match(entry.groupOpenid, entry.qq)
-        if (verdict.matched === true) {
-          await autoApproveJoinRequest(entry, `名单链接命中（QQ ${entry.qq}）`)
-          // 记下这个人：他入群时不要再让人机验证拦一道（超时还会被禁言/踢出）
-          rememberWhitelistApproval(entry.groupOpenid, entry.memberOpenid)
-          state.lastWhitelistAudit = {
-            at: new Date().toISOString(),
-            groupOpenid: entry.groupOpenid,
-            memberOpenid: entry.memberOpenid,
-            username: entry.username || '',
-            qq: entry.qq,
-            result: 'approved',
-            count: verdict.count,
-          }
-          persistState()
-          return
-        }
-        state.lastWhitelistAudit = {
-          at: new Date().toISOString(),
-          groupOpenid: entry.groupOpenid,
-          memberOpenid: entry.memberOpenid,
-          username: entry.username || '',
-          qq: entry.qq,
-          result: verdict.reason === 'no-qq' ? 'no-qq' : 'not-in-list',
-          count: verdict.count,
-        }
-        persistState()
-      } catch (error) {
-        logger.warn(`qq-free whitelist: 名单核对出错，转人工 ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-
-    // 群功能「入群申请处理」关着的群：名单没命中就到此为止（不通知、不排队、不审批）
-    if (joinRequestBlocked) return
-
+    // 先把所有开了的审核条件都算出来，**全部通过才自动同意**。
     const starRule = getJoinStarRule(entry.groupOpenid)
     const levelRule = getJoinLevelRule(entry.groupOpenid)
     const answerRule = getJoinAnswerRule(entry.groupOpenid)
@@ -2793,65 +2795,106 @@ export async function apply(ctx, config) {
     const levelKnown = Number.isFinite(Number(entry.qqLevel)) && Number(entry.qqLevel) > 0
     const levelOk = levelRule !== null && levelKnown && Number(entry.qqLevel) >= levelRule.minLevel
 
-    /**
-     * 等级审核开着时的规则（按用户要求）：
-     *   - 问答答案对、但等级没到 → 不管（不拒绝、不自动同意，转人工）
-     *   - star 审核同时开着 → 也不管（不拒绝、不去查 star），只按「入群申请通知」开关发通知
-     *   - 等级到位（问答没开，或答案也对）→ 自动同意
-     */
-    if (levelRule !== null) {
-      const name = entry.username || entry.memberOpenid
-      if (starRule !== null) {
-        appendLog({
-          at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
-          text: `${name}：本群同时开了 star 审核和等级审核，不自动处理，转人工`,
-          ok: true, kind: 'join-approval',
-        })
-        logger.info(`qq-free: ${name} 同时开了 star 与等级审核，不处理，转人工`)
-        queueJoinRequest(entry)
-        return
-      }
-      if (answerRule !== null && answerOk && !levelOk) {
-        appendLog({
-          at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
-          text: `${name}：答案正确，但 QQ 等级${levelKnown ? ` Lv ${entry.qqLevel} 未达到 Lv ${levelRule.minLevel}` : '未知'}，不自动同意`,
-          ok: true, kind: 'join-approval',
-        })
-        logger.info(`qq-free: ${name} 答案正确但等级未达标，不自动同意`)
-        queueJoinRequest(entry)
-        return
-      }
-      if (levelOk && (answerRule === null || answerOk)) {
-        try {
-          await autoApproveJoinRequest(entry)
-          return
-        } catch (error) {
-          logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
+    // 名单制判定：名单命中 / 名单外（命中时 inList=true）
+    let inList = false
+    let whitelistChecked = false
+    let whitelistError = ''
+    if (whitelistRule !== null) {
+      whitelistChecked = true
+      try {
+        const verdict = await joinWhitelist.match(entry.groupOpenid, entry.qq)
+        inList = verdict.matched === true
+        state.lastWhitelistAudit = {
+          at: new Date().toISOString(),
+          groupOpenid: entry.groupOpenid,
+          memberOpenid: entry.memberOpenid,
+          username: entry.username || '',
+          qq: entry.qq,
+          result: verdict.matched ? 'in-list' : (verdict.reason === 'no-qq' ? 'no-qq' : 'not-in-list'),
+          count: verdict.count,
         }
+        persistState()
+      } catch (error) {
+        // 名单拉不到：不能当成「名单外」把人拒了，按「不管」处理
+        whitelistError = error instanceof Error ? error.message : String(error)
+        logger.warn(`qq-free whitelist: 名单核对出错，转人工 ${whitelistError}`)
       }
+    }
+
+    const name = entry.username || entry.memberOpenid
+    const logDecision = (text) => {
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
+        text, ok: true, kind: 'join-approval',
+      })
+    }
+
+    /**
+     * 判定顺序（按用户要求）：
+     *   1. 名单制开着：名单外 → 按群设置处理（ignore=不管 / reject=自动拒绝），不再看其它条件
+     *   2. 名单外但名单拉取失败 → 不管（不能因为链接挂了把所有人都拒了）
+     *   3. 所有开了的审核条件（名单 / 问答 / 等级 / star）**全部通过** → 自动同意
+     *   4. 任一条件没通过 → 不拒绝、不自动同意，转人工
+     */
+    if (whitelistChecked && !inList && whitelistError.length === 0) {
+      if (whitelistRule.outside === 'reject') {
+        const rejected = await autoRejectJoinRequest(entry, '不在名单内')
+        state.lastWhitelistAudit.result = rejected ? 'rejected' : 'reject-failed'
+        persistState()
+        if (rejected) return
+        // 拒绝接口失败：不要把申请扔掉，转人工
+        queueJoinRequest(entry)
+        return
+      }
+      logDecision(`${name} 不在名单内，按群设置「不管」，转人工`)
+      logger.info(`qq-free: ${name} 不在名单内（不管），转人工`)
       queueJoinRequest(entry)
       return
     }
 
-    // 没开等级审核：GitHub star 审核优先（开了就按 star 结果决定：通过自动同意；不通过提示并转人工）
+    // star 审核：开着就去核对（结果参与「全部通过」判断，这里不自己同意、也不发提示）
+    let starOk = true
+    let starResult = null
     if (starRule !== null) {
       try {
-        const outcome = await auditJoinStar(entry, starRule)
-        if (outcome === 'approved') return
+        starResult = await auditJoinStar(entry, starRule)
+        starOk = starResult?.ok === true
+        if (starOk) state.statsGitHub.approved += 1
+        else state.statsGitHub.warned += 1
+        persistState()
       } catch (error) {
         logger.warn(`qq-free star: 审核出错，转人工 ${error instanceof Error ? error.message : String(error)}`)
+        starOk = false
+        starResult = { ok: false, reason: 'error' }
       }
     }
 
-    // 没开等级审核：问答答案正确就直接同意
-    if (answerOk) {
+    const conditions = []
+    if (whitelistChecked && whitelistError.length === 0) conditions.push({ key: '名单', ok: inList })
+    if (answerRule !== null) conditions.push({ key: '入群问答', ok: answerOk })
+    if (levelRule !== null) conditions.push({ key: 'QQ 等级', ok: levelOk })
+    if (starRule !== null) conditions.push({ key: 'GitHub star', ok: starOk })
+    const failed = conditions.filter((item) => item.ok !== true)
+    const allOk = failed.length === 0
+
+    if (allOk) {
+      const reason = conditions.map((item) => item.key).join(' + ') || '无额外条件'
       try {
-        await autoApproveJoinRequest(entry)
+        await autoApproveJoinRequest(entry, `全部条件通过（${reason}）`)
+        if (whitelistChecked) rememberWhitelistApproval(entry.groupOpenid, entry.memberOpenid)
+        persistState()
         return
       } catch (error) {
         logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
+        queueJoinRequest(entry)
+        return
       }
     }
+
+    // 有没通过的条件：不拒绝、转人工。star 没过就在群里按文案提示对方一次。
+    if (starRule !== null && starOk !== true) await sendStarFailNotice(entry, starResult)
+    logDecision(`${name} 未通过：${failed.map((item) => item.key).join('、')}，不自动同意，转人工`)
+    logger.info(`qq-free: ${name} 未通过 ${failed.map((item) => item.key).join('、')}，转人工`)
     queueJoinRequest(entry)
   }
 
