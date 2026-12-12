@@ -1791,11 +1791,13 @@ if (ws) {
   const beforeSponsor = sent.length
   ws.emit({ op: 0, s: 55, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR', content: '<@BOT> 赞助', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
   await sleep(400)
-  const sponsorReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-SPONSOR')
-  const sponsorMarkdown = String(sponsorReply?.body?.markdown?.content ?? '')
-  check('群里 @机器人 说「赞助」会回谢并带收款图', Boolean(sponsorReply) && sponsorMarkdown.includes('谢谢赞助')
-    && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorMarkdown), sponsorMarkdown.slice(0, 200))
-  check('赞助回应不受群功能开关影响', sponsorReply?.body?.msg_type === 2)
+  const sponsorReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-SPONSOR' && item.body?.msg_type === 0)
+  const sponsorImageReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 2)
+  const sponsorImageMarkdown = String(sponsorImageReply?.body?.markdown?.content ?? '')
+  check('群里 @机器人 说「赞助」会回谢并带收款图', Boolean(sponsorReply) && String(sponsorReply?.body?.content ?? '').includes('谢谢赞助')
+    && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorImageMarkdown),
+    JSON.stringify({ text: sponsorReply?.body?.content, image: sponsorImageMarkdown.slice(0, 120) }))
+  check('赞助回应引用原消息', sponsorReply?.body?.msg_id === 'EV-SPONSOR', JSON.stringify(sponsorReply?.body))
   const beforeSponsorPlain = sent.length
   ws.emit({ op: 0, s: 56, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-PLAIN', content: '赞助', group_openid: GROUP, mentions: [], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
   await sleep(300)
