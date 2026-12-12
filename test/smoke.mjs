@@ -1808,6 +1808,36 @@ if (ws) {
   }
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
 
+  // 双向同步：群功能开关 ↔ 群管理全局设置（以前只写反了字段，两边看起来永远对不上）
+  // A. 群功能里开「违禁词」→ 群管理「违禁词生效群」立刻出现这个群
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat', 'moderation'] })
+  let syncState = (await call('/qq-free/state')).body
+  check('群功能开启违禁词后，群管理生效群立刻同步', (syncState.moderation?.groups ?? []).includes(GROUP),
+    JSON.stringify(syncState.moderation))
+  // B. 群功能里关「违禁词」→ 群管理生效群同步移除
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat'] })
+  syncState = (await call('/qq-free/state')).body
+  check('群功能关闭违禁词后，群管理生效群同步移除', !(syncState.moderation?.groups ?? []).includes(GROUP),
+    JSON.stringify(syncState.moderation))
+  // C. 群管理里开「入群欢迎」→ 群功能开关立刻跟着打开
+  await call('/qq-free/config', 'POST', { welcomeEnabled: true, welcomeGroups: [GROUP], welcomeText: '欢迎' })
+  syncState = (await call('/qq-free/state')).body
+  let syncRow = syncState.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
+  check('群管理开启入群欢迎后，群功能开关立刻同步', (syncRow?.enabled ?? []).includes('welcome'), JSON.stringify(syncRow))
+  // D. 群管理里关掉入群欢迎 → 群功能开关也跟着关
+  await call('/qq-free/config', 'POST', { welcomeEnabled: false })
+  syncState = (await call('/qq-free/state')).body
+  syncRow = syncState.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
+  check('群管理关闭入群欢迎后，群功能开关立刻同步', !(syncRow?.enabled ?? []).includes('welcome'), JSON.stringify(syncRow))
+  // E. 保存无关配置不会冲掉用户手动配好的群开关
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat', 'moderation'] })
+  await call('/qq-free/config', 'POST', { joinBannerText: '请加主人3645411938开启功能' })
+  syncState = (await call('/qq-free/state')).body
+  syncRow = syncState.groupFeatureStates.find((item) => item.groupOpenid === GROUP)
+  check('保存无关配置不改动群功能开关', (syncRow?.enabled ?? []).join(',') === 'chat,moderation', JSON.stringify(syncRow?.enabled))
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+  await call('/qq-free/config', 'POST', { welcomeEnabled: false, welcomeGroups: [], moderationEnabled: false, moderationGroups: [] })
+
   result = await call('/qq-free/config', 'POST', {
     inactiveCleanupEnabled: true, inactiveCleanupGroups: [GROUP], inactiveCleanupTime: '03:00', inactiveCleanupDays: 1, inactiveCleanupMaxLevel: 1,
   })
