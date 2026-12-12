@@ -526,7 +526,7 @@ function fmtJoinTime(value) {
       + (joinWhitelist.fetchedAt ? ' · 上次拉取 ' + joinWhitelist.fetchedAt : '')
       + (joinWhitelist.error ? ' · 上次错误：' + joinWhitelist.error : '')
     : (joinWhitelist.url ? '未启用（保存后需要管理员同意）' : '还没有配置本群的名单链接');
-  for (const id of ['joinWhitelistOn', 'joinWhitelistUrl', 'joinWhitelistOutside', 'joinWhitelistSave']) {
+  for (const id of ['joinWhitelistOn', 'joinWhitelistUrl', 'joinWhitelistOutside', 'joinWhitelistSave', 'joinWhitelistRefresh', 'joinWhitelistProbe', 'joinWhitelistProbeBtn']) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
@@ -822,6 +822,33 @@ $('joinWhitelistSave').onclick = () => act('join-whitelist-save', {
   url: $('joinWhitelistUrl').value.trim(),
   outside: $('joinWhitelistOutside').value === 'reject' ? 'reject' : 'ignore',
 });
+$('joinWhitelistRefresh').onclick = async () => {
+  $('joinWhitelistRefresh').disabled = true;
+  try {
+    const result = await act('join-whitelist-refresh', {});
+    const info = (result && result.joinWhitelist) || {};
+    $('joinWhitelistStatus').textContent = '已刷新 · 名单里现在有 ' + (Number(info.count) || 0) + ' 个 QQ 号'
+      + (info.fetchedAt ? ' · ' + info.fetchedAt : '')
+      + (info.error ? ' · 错误：' + info.error : '');
+  } finally {
+    $('joinWhitelistRefresh').disabled = false;
+  }
+};
+$('joinWhitelistProbeBtn').onclick = async () => {
+  const qq = $('joinWhitelistProbe').value.trim();
+  if (!/^\d{5,11}$/.test(qq)) { $('joinWhitelistProbeResult').textContent = '请输入 5–11 位数字的 QQ 号'; return; }
+  $('joinWhitelistProbeBtn').disabled = true;
+  try {
+    const result = await act('join-whitelist-check', { qq });
+    const info = (result && result.joinWhitelist) || {};
+    const label = info.matched ? '在名单里（会据此自动同意）' : '不在名单里';
+    $('joinWhitelistProbeResult').textContent = 'QQ ' + qq + '：' + label + ' · 名单共 ' + (Number(info.count) || 0) + ' 个号';
+  } catch {
+    // act 已经提示错误
+  } finally {
+    $('joinWhitelistProbeBtn').disabled = false;
+  }
+};
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
 $('verifyFailSave').onclick = () => act('join-verify-fail-save', {
   failAction: $('verifyFailAction').value === 'mute' ? 'mute' : 'kick',
