@@ -42,6 +42,23 @@ check('名单解析：HTML 页面里夹着 QQ 号', extractQQNumbers('<tr><td>12
 check('名单解析：13 位以上的长数字不算 QQ 号（避免时间戳误判）',
   extractQQNumbers('1734567890123').size === 0 && extractQQNumbers('qq: 1234567890').size === 1)
 check('名单解析：空内容返回空集合', extractQQNumbers('').size === 0 && extractQQNumbers('没有号码').size === 0)
+// 严格识别：不能把订单号 / 手机号 / 日期 / 版本号 / 哈希 / URL 路径段当成 QQ 号
+check('名单解析：订单号不当 QQ 号', extractQQNumbers('订单号：1234567890123 编号 55555').size === 0)
+check('名单解析：手机号不当 QQ 号', extractQQNumbers('手机号 13812345678').size === 0)
+check('名单解析：日期时间不当 QQ 号', extractQQNumbers('2026-12-12 10:30').size === 0)
+check('名单解析：版本号不当 QQ 号', extractQQNumbers('v1.2.34567').size === 0)
+check('名单解析：哈希里的数字不当 QQ 号', extractQQNumbers('abc123456789def').size === 0)
+check('名单解析：URL 路径段不当 QQ 号', extractQQNumbers('https://example.com/2026/123456789').size === 0
+  && extractQQNumbers('https://a.com/?qq=123456789').size === 1)
+check('名单解析：0 开头不当 QQ 号', extractQQNumbers('0123456').size === 0)
+check('名单解析：11 位 QQ 号能认', extractQQNumbers('QQ 12345678901').size === 1)
+check('名单解析：全角数字能认', extractQQNumbers('１２３４５６７８９').size === 1)
+check('名单解析：CSV / 表格 / 竖线都能认',
+  extractQQNumbers('name,qq\n张三,123456789\n李四,987654321').size === 2
+  && extractQQNumbers('| 张三 | 123456789 |\n| 李四 | 987654321 |').size === 2)
+check('名单解析：中文句子里两个 QQ 都认',
+  extractQQNumbers('我的QQ是123456789，他的是987654321。').size === 2)
+check('名单解析：混合名单里工号不被误认', extractQQNumbers('QQ:123456789 工号:55555555').size === 1)
 
 // 签到配图筛选：用户反馈「图片有点色」——擦边必须拦住，正常穿着要放行
 check('签到配图：泳装/内衣类复合 tag 一律拦下（frilled_swimsuit 这类漏网就靠这里）',
