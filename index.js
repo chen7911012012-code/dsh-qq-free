@@ -6760,27 +6760,30 @@ export async function apply(ctx, config) {
     const senderId = String(event?.user_id ?? '')
     const operatorId = String(event?.operator_id ?? event?.user_id ?? '')
     if (groupId.length === 0 || senderId.length === 0) return
-    if (operatorId.length > 0 && operatorId !== senderId) {
-      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是被 ${operatorId} 撤回的，不复述`)
-      return
-    }
     const selfId = String(napcatClient.status().loginUser ?? '')
     if (selfId.length > 0 && senderId === selfId) return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'recall')) return
+    // 别人 / 管理员撤回的：只提示「有消息被撤回」，绝不复述内容
+    const recalledByOther = operatorId.length > 0 && operatorId !== senderId
     const cached = findCachedNapcatMessage(groupId, messageId) ?? findLatestCachedMessageFrom(groupId, senderId)
     let senderName = String(cached?.nickname ?? '').trim()
     let text = String(cached?.text ?? '').trim()
     let link = cached?.link === true
     if (messageId.length === 0 && cached !== null) messageId = String(cached.messageId ?? '')
-    // 同一个 message_id 只复述一次（保留 10 分钟；没有 message_id 时按分钟去重）
+    // 同一个 message_id 只处理一次（保留 10 分钟；没有 message_id 时按分钟去重）
     const dedupeKey = `${groupId}:${messageId || `${senderId}:${Math.floor(Date.now() / 60_000)}`}`
     const seen = recallHandled.get(dedupeKey)
     if (typeof seen === 'number' && Date.now() - seen < 10 * 60_000) return
     recallHandled.set(dedupeKey, Date.now())
     for (const [key, at] of recallHandled) {
       if (Date.now() - at > 10 * 60_000) recallHandled.delete(key)
+    }
+    if (recalledByOther) {
+      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是被 ${operatorId} 撤回的，仅提示不复述`)
+      await sendRecallNotice(target, senderName, 'other')
+      return
     }
     // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次
     if (text.length === 0 || senderName.length === 0) {
@@ -6802,16 +6805,8 @@ export async function apply(ctx, config) {
     const displayName = senderName || record?.name || senderId
     // 链接 / 卡片类消息不复述
     if (link || isLinkOrCardMessage(null, '', text)) {
-      appendLog({
-        at: new Date().toISOString(),
-        scope: 'group',
-        openid: target.openid,
-        name: '撤回复述',
-        text: `${displayName} 撤回的是链接/卡片消息，已跳过复述`,
-        ok: true,
-        kind: 'recall-echo',
-      })
       logger.info('qq-free: 撤回的是链接/卡片消息，未复述')
+      await sendRecallNotice(target, displayName, 'link')
       return
     }
     if (text.length === 0) {
@@ -6827,17 +6822,23 @@ export async function apply(ctx, config) {
       return
     }
     if (text.length > 300) text = `${text.slice(0, 300)}…`
-    if (containsRecallProhibitedWord(text)) {
+    // 违规 / 广告检测：用户违禁词 + 内置违规词 + 色情/引流/广告/外挂/社工词库 + 违规链接
+    const compactText = text.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+    const violation = findContentViolation(compactText, (value) => String(value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ''))
+    const suspiciousLink = findSuspiciousLink(text)
+    if (containsRecallProhibitedWord(text) || violation !== null || suspiciousLink.length > 0) {
+      const why = violation?.reason ?? (suspiciousLink.length > 0 ? 'ad' : '')
       appendLog({
         at: new Date().toISOString(),
         scope: 'group',
         openid: target.openid,
         name: '撤回复述',
-        text: `${displayName} 撤回的消息里检测到违规词，已跳过复述`,
+        text: `${displayName} 撤回的消息疑似${why === 'sex' ? '色情' : why === 'drain' ? '引流' : '违规/广告'}（${violation?.word ?? suspiciousLink ?? '违禁词'}），已跳过复述`,
         ok: true,
         kind: 'recall-echo',
       })
-      logger.info('qq-free: 撤回消息里检测到违规词，未复述')
+      logger.info(`qq-free: 撤回消息疑似违规/广告，未复述：${violation?.reason ?? 'link'}`)
+      await sendRecallNotice(target, displayName, 'violation')
       return
     }
     const mentionOpenid = record !== null ? String(record.openid ?? '') : ''
