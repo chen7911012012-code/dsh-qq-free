@@ -8679,6 +8679,24 @@ export async function apply(ctx, config) {
         }),
       }
     }
+    if (action === 'join-whitelist-refresh') {
+      // 分群网页「立即刷新名单」：拉一次最新名单，返回识别到多少个 QQ 号
+      return { joinWhitelist: await joinWhitelist.refreshGroup(groupOpenid) }
+    }
+    if (action === 'join-whitelist-check') {
+      // 分群网页「核对某个 QQ 号」：确认名单识别对不对（不触发任何审批动作）
+      const qq = String(body.qq ?? '').trim()
+      if (!/^\d{5,11}$/.test(qq)) throw new Error('请输入 5–11 位数字的 QQ 号')
+      const verdict = await joinWhitelist.match(groupOpenid, qq)
+      return {
+        joinWhitelist: {
+          qq,
+          matched: verdict.matched === true,
+          reason: verdict.reason,
+          count: verdict.count,
+        },
+      }
+    }
     if (action === 'join-verify-cancel') {
       let count = 0
       for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
