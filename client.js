@@ -297,10 +297,9 @@ window.__ModuleLoader__.load({
       const [jsForms, setJsForms] = useState(null)
       // GitHub star 审核的三段提示文案（全局共用）
       const [starTexts, setStarTexts] = useState(null)
-      // 名单链接自动同意入群（QQ 号名单随时更新；只在面板/主网页里配置，分群网页不显示）
-      const [wlEnabled, setWlEnabled] = useState(null)
-      const [wlUrl, setWlUrl] = useState('')
-      const [wlInterval, setWlInterval] = useState(5)
+      // 每个群的「名单链接自动同意入群」（链接里的 QQ 号随时更新）
+      const [jwForms, setJwForms] = useState(null)
+      const [wlInterval, setWlInterval] = useState(null)
       const [wlTestQq, setWlTestQq] = useState('')
       const [ownerId, setOwnerId] = useState(null)
       const [gmGroup, setGmGroup] = useState('')
@@ -560,17 +559,24 @@ window.__ModuleLoader__.load({
           setJsForms(rows)
         }
         if (starTexts === null && data.joinStar?.texts) setStarTexts(data.joinStar.texts)
-        if (wlEnabled === null && data.joinWhitelist) {
-          setWlEnabled(data.joinWhitelist.enabled === true)
-          setWlUrl(data.joinWhitelist.url || '')
-          setWlInterval(Number(data.joinWhitelist.intervalMinutes) || 5)
+        if (jwForms === null && data.joinWhitelistRules) {
+          const rows = {}
+          for (const target of (data.targets || []).filter((item) => item.scope === 'group')) {
+            const rule = data.joinWhitelistRules[target.openid]
+            rows[target.openid] = {
+              enabled: rule?.enabled === true,
+              url: rule?.url || '',
+            }
+          }
+          setJwForms(rows)
         }
+        if (wlInterval === null && data.joinWhitelist) setWlInterval(Number(data.joinWhitelist.intervalMinutes) || 5)
         if (adminGroup === '') {
           const firstGroup = (data.targets || []).find((target) => target.scope === 'group')
           if (firstGroup) setAdminGroup(firstGroup.openid)
         }
         if (replyLogFile === null) setReplyLogFile(data.replyLogFile || 'qq-replies.md')
-      }, [data, form, autoForm, channelPersona, welcomeForm, adminGroup, replyLogFile, wlEnabled])
+      }, [data, form, autoForm, channelPersona, welcomeForm, adminGroup, replyLogFile, jwForms])
 
       useEffect(() => {
         if (data === null || autoForm === null) return
@@ -1349,34 +1355,45 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', '入群 Star 提示文案已保存。')
       }
 
-      // 名单链接自动同意入群（保存 / 立即刷新 / 核对某个 QQ 号）
-      async function saveJoinWhitelist() {
-        const result = await run('join-whitelist', () => request('/qq-free/join-whitelist', {
+      // 名单链接自动同意入群（每群一份：保存 / 立即刷新 / 核对某个 QQ 号）
+      async function saveJoinWhitelist(target) {
+        const row = jwForms?.[target.openid] ?? { enabled: false, url: '' }
+        const result = await run(`join-whitelist-${target.openid}`, () => request('/qq-free/join-whitelist', {
           action: 'save',
-          enabled: wlEnabled === true,
-          url: wlUrl,
-          intervalMinutes: Number(wlInterval) || 5,
+          groupOpenid: target.openid,
+          enabled: row.enabled === true,
+          url: row.url ?? '',
         }))
         if (result !== null) {
-          const info = result.joinWhitelist ?? {}
-          flash('ok', `名单链接设置已保存，名单里现在有 ${Number(info.count) || 0} 个 QQ 号。`)
+          flash('ok', `已保存「${target.name}」的名单设置，名单里现在有 ${Number(result.joinWhitelist?.count) || 0} 个 QQ 号。`)
         }
       }
 
-      async function refreshJoinWhitelist() {
-        const result = await run('join-whitelist-refresh', () => request('/qq-free/join-whitelist', { action: 'refresh' }))
-        if (result !== null) flash('ok', `名单已刷新，共 ${Number(result.joinWhitelist?.count) || 0} 个 QQ 号。`)
+      async function refreshJoinWhitelist(target) {
+        const result = await run(`join-whitelist-refresh-${target.openid}`, () => request('/qq-free/join-whitelist', {
+          action: 'refresh', groupOpenid: target.openid,
+        }))
+        if (result !== null) flash('ok', `「${target.name}」的名单已刷新，共 ${Number(result.joinWhitelist?.count) || 0} 个 QQ 号。`)
       }
 
-      async function testJoinWhitelist() {
+      async function testJoinWhitelist(target) {
         const qq = String(wlTestQq).trim()
         if (!/^\d{5,12}$/.test(qq)) { flash('err', '先填一个 QQ 号来核对'); return }
-        const result = await run('join-whitelist-test', () => request('/qq-free/join-whitelist', { action: 'test', qq }))
+        const result = await run(`join-whitelist-test-${target.openid}`, () => request('/qq-free/join-whitelist', {
+          action: 'test', groupOpenid: target.openid, qq,
+        }))
         if (result === null) return
         const matched = result.result?.matched === true
         flash(matched ? 'ok' : 'err', matched
-          ? `QQ ${qq} 在名单里（共 ${Number(result.result?.count) || 0} 个）`
-          : `QQ ${qq} 不在名单里（${result.result?.reason === 'no-qq' ? 'QQ 号格式不对' : `共 ${Number(result.result?.count) || 0} 个`}）`)
+          ? `QQ ${qq} 在「${target.name}」的名单里（共 ${Number(result.result?.count) || 0} 个）`
+          : `QQ ${qq} 不在「${target.name}」的名单里（${result.result?.reason === 'no-qq' ? 'QQ 号格式不对' : `共 ${Number(result.result?.count) || 0} 个`}）`)
+      }
+
+      async function saveJoinWhitelistInterval() {
+        const result = await run('join-whitelist-interval', () => request('/qq-free/join-whitelist', {
+          action: 'save-interval', intervalMinutes: Number(wlInterval) || 5,
+        }))
+        if (result !== null) flash('ok', '名单刷新间隔已保存。')
       }
 
       async function saveGroupWelcome(target) {
@@ -2202,51 +2219,63 @@ window.__ModuleLoader__.load({
                 }, busy === 'star-texts' ? '保存中…' : '保存入群 Star 提示文案')),
 
               h('div', { className: 'qqf-split' }),
-              h('p', { className: 'qqf-hint' }, '名单链接自动同意入群：填一个放 QQ 号的链接（内容随时更新都行，纯文本 / JSON / 网页都认）。申请人的 QQ 号在名单里就直接同意入群；不在名单里不做任何处理，照旧转人工。这里只在面板和主网页里配置，分群网页看不到。'),
-              h('label', { className: 'qqf-row' },
-                h('input', {
-                  type: 'checkbox', checked: wlEnabled === true,
-                  onChange: (event) => setWlEnabled(event.target.checked),
-                }),
-                h('span', null, '启用名单链接自动同意')),
-              h('input', {
-                className: 'qqf-input', value: wlUrl,
-                placeholder: '名单链接，例如 https://example.com/qq-list.txt',
-                onChange: (event) => setWlUrl(event.target.value),
-              }),
-              h('label', { className: 'qqf-row' },
+              h('p', { className: 'qqf-hint' }, '名单链接自动同意入群（每群独立）：填一个放 QQ 号的链接（内容随时更新都行，纯文本 / JSON / 网页都认）。申请人的 QQ 号在名单里就直接同意入群；不在名单里不做任何处理，照旧转人工。每个群的链接分开配，分群网页也能配（那边要申请，你同意后生效）。'),
+              groupTargets.length === 0
+                ? h('p', { className: 'qqf-empty' }, '还没有群目标。')
+                : h('ul', { className: 'qqf-targets' },
+                  groupTargets.map((target) => {
+                    const row = jwForms?.[target.openid] ?? { enabled: false, url: '' }
+                    const live = data.joinWhitelist?.perGroup?.[target.openid] ?? {}
+                    return h('li', { key: `wl-${target.id}`, className: 'qqf-target' },
+                      h('div', { className: 'qqf-target-main' },
+                        h('span', { className: 'qqf-target-name' },
+                          `${target.name}${row.enabled ? ` · 名单 ${Number(live.count) || 0} 个` : ''}`),
+                        h('label', { className: 'qqf-row' },
+                          h('input', {
+                            type: 'checkbox', checked: row.enabled === true,
+                            onChange: (event) => setJwForms({ ...jwForms, [target.openid]: { ...row, enabled: event.target.checked } }),
+                          }),
+                          h('span', null, '启用本群名单自动同意')),
+                        h('input', {
+                          className: 'qqf-input', value: row.url ?? '',
+                          placeholder: '名单链接，例如 https://example.com/qq-list.txt',
+                          onChange: (event) => setJwForms({ ...jwForms, [target.openid]: { ...row, url: event.target.value } }),
+                        }),
+                        live.error ? h('span', { className: 'qqf-hint' }, `上次拉取错误：${live.error}`) : null),
+                      h('div', { className: 'qqf-row' },
+                        h('button', {
+                          className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                          onClick: () => void saveJoinWhitelist(target),
+                        }, busy === `join-whitelist-${target.openid}` ? '保存中…' : '保存本群'),
+                        h('button', {
+                          className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                          onClick: () => void refreshJoinWhitelist(target),
+                        }, busy === `join-whitelist-refresh-${target.openid}` ? '刷新中…' : '刷新名单'),
+                        h('button', {
+                          className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                          onClick: () => void testJoinWhitelist(target),
+                        }, busy === `join-whitelist-test-${target.openid}` ? '核对中…' : '核对 QQ')))
+                  })),
+              h('div', { className: 'qqf-row' },
                 h('span', null, '后台刷新间隔（分钟）'),
                 h('input', {
-                  className: 'qqf-input', type: 'number', min: 1, max: 1440, value: wlInterval,
+                  className: 'qqf-input', type: 'number', min: 1, max: 1440, value: wlInterval ?? 5,
                   onChange: (event) => setWlInterval(Number(event.target.value) || 5),
-                })),
-              h('div', { className: 'qqf-row' },
-                h('button', {
-                  className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
-                  onClick: () => void saveJoinWhitelist(),
-                }, busy === 'join-whitelist' ? '保存中…' : '保存名单设置'),
-                h('button', {
-                  className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
-                  onClick: () => void refreshJoinWhitelist(),
-                }, busy === 'join-whitelist-refresh' ? '刷新中…' : '立即刷新名单')),
-              h('p', { className: 'qqf-hint' },
-                `名单状态：${data.joinWhitelist?.enabled ? '已启用' : '未启用'}`
-                + ` · 名单内 ${Number(data.joinWhitelist?.count) || 0} 个 QQ 号`
-                + (data.joinWhitelist?.fetchedAt ? ` · 上次拉取 ${data.joinWhitelist.fetchedAt}` : '')
-                + (data.joinWhitelist?.error ? ` · 上次错误：${data.joinWhitelist.error}` : '')
-                + (data.joinWhitelist?.last
-                  ? ` · 最近一次：${data.joinWhitelist.last.result === 'approved' ? '已自动同意' : data.joinWhitelist.last.result === 'no-qq' ? '没拿到 QQ 号' : '不在名单里'}（QQ ${data.joinWhitelist.last.qq || '未知'}）`
-                  : '')),
-              h('div', { className: 'qqf-row' },
-                h('input', {
-                  className: 'qqf-input', value: wlTestQq,
-                  placeholder: '输入 QQ 号核对是否在名单里',
-                  onChange: (event) => setWlTestQq(event.target.value),
                 }),
                 h('button', {
                   className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
-                  onClick: () => void testJoinWhitelist(),
-                }, busy === 'join-whitelist-test' ? '核对中…' : '核对')),
+                  onClick: () => void saveJoinWhitelistInterval(),
+                }, busy === 'join-whitelist-interval' ? '保存中…' : '保存间隔')),
+              h('input', {
+                className: 'qqf-input', value: wlTestQq,
+                placeholder: '输入 QQ 号，点某个群的「核对 QQ」检查是否在名单里',
+                onChange: (event) => setWlTestQq(event.target.value),
+              }),
+              h('p', { className: 'qqf-hint' },
+                `名单机制：后台每隔 ${Number(data.joinWhitelist?.intervalMinutes) || 5} 分钟预热一次；每次入群申请都会拉最新名单。`
+                + (data.joinWhitelist?.last
+                  ? ` 最近一次：${data.joinWhitelist.last.result === 'approved' ? '已自动同意' : data.joinWhitelist.last.result === 'no-qq' ? '没拿到 QQ 号' : '不在名单里'}（QQ ${data.joinWhitelist.last.qq || '未知'}）`
+                  : '')),
 
               h('div', { className: 'qqf-split' }),
               h('div', { className: 'qqf-row' },
