@@ -13,14 +13,13 @@ import { join } from 'node:path'
 
 const ROOT_FILES = [
   'index.js', 'channel.js', 'remote.js', 'remote-page.js', 'client.js', 'cloud.js', 'github.js', 'tunnel.js',
-  'verification-image.js', 'group-page.js', 'napcat.js', 'public-url.js', 'onebot-login.js', 'checkin-image.js',
-  'media-library.js', 'github-star.js', 'join-whitelist.js',
+  'verification-image.js', 'group-page.js', 'napcat.js', 'public-url.js',
   'package.json', 'cordis.patch.yml', 'icon.svg', 'README.md', 'LICENSE', 'NOTICE.md', 'AUTHORS.md', 'CHANGELOG.md',
   'index.html', '.gitignore',
 ]
-const ROOT_DIRS = ['docs', 'locale', 'tools', 'test', 'market', '.github', 'assets']
+const ROOT_DIRS = ['docs', 'locale', 'tools', 'test', 'market', '.github']
 const IGNORE = new Set(['node_modules', '.git', 'publish', '.DS_Store'])
-const ALLOWED = /^(index\.js|channel\.js|remote\.js|remote-page\.js|client\.js|cloud\.js|github\.js|tunnel\.js|verification-image\.js|group-page\.js|napcat\.js|public-url\.js|onebot-login\.js|checkin-image\.js|media-library\.js|github-star\.js|join-whitelist\.js|package\.json|cordis\.patch\.yml|icon\.svg|README\.md|LICENSE|NOTICE\.md|AUTHORS\.md|CHANGELOG\.md|index\.html|\.gitignore|docs\/|locale\/|tools\/|test\/|market\/|assets\/|\.github\/)/
+const ALLOWED = /^(index\.js|channel\.js|remote\.js|remote-page\.js|client\.js|cloud\.js|github\.js|tunnel\.js|verification-image\.js|group-page\.js|napcat\.js|public-url\.js|package\.json|cordis\.patch\.yml|icon\.svg|README\.md|LICENSE|NOTICE\.md|AUTHORS\.md|CHANGELOG\.md|index\.html|\.gitignore|docs\/|locale\/|tools\/|test\/|market\/|\.github\/)/
 
 function collect(pluginDir) {
   const files = []
@@ -98,7 +97,7 @@ export function createGitHubSync({ pluginDir, getConfig, logger }) {
     const buffer = readFileSync(join(pluginDir, path))
     const url = `${apiBase()}/${path.split('/').map(encodeURIComponent).join('/')}`
     let sha = ''
-    const existing = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(60_000) })
+    const existing = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(20_000) })
     if (existing.ok) {
       const data = await existing.json()
       sha = String(data.sha || '')
@@ -117,7 +116,7 @@ export function createGitHubSync({ pluginDir, getConfig, logger }) {
         committer: { name: '都有文明每天', email: '3645411938@qq.com' },
         author: { name: '都有文明每天', email: '3645411938@qq.com' },
       }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) {
       const text = await response.text().catch(() => '')
