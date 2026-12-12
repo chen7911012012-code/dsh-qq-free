@@ -98,7 +98,7 @@ export function createGitHubSync({ pluginDir, getConfig, logger }) {
     const buffer = readFileSync(join(pluginDir, path))
     const url = `${apiBase()}/${path.split('/').map(encodeURIComponent).join('/')}`
     let sha = ''
-    const existing = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(20_000) })
+    const existing = await fetch(url, { headers: headers(), signal: AbortSignal.timeout(60_000) })
     if (existing.ok) {
       const data = await existing.json()
       sha = String(data.sha || '')
@@ -117,7 +117,7 @@ export function createGitHubSync({ pluginDir, getConfig, logger }) {
         committer: { name: '都有文明每天', email: '3645411938@qq.com' },
         author: { name: '都有文明每天', email: '3645411938@qq.com' },
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(120_000),
     })
     if (!response.ok) {
       const text = await response.text().catch(() => '')
