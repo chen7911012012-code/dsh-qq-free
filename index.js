@@ -2762,8 +2762,8 @@ export async function apply(ctx, config) {
     // 名单链接是独立开关：这个群没打开「入群申请处理」也要按名单放行，
     // 否则用户在名单里却因为群功能没开而被挡在门外。
     const whitelistRule = getJoinWhitelistRule(groupOpenid)
+    // 群功能「入群申请处理」关着、又没开名单制：不自动批，但「入群申请通知」和人工审批照常走
     const joinRequestBlocked = isGroupFeatureBlocked(groupOpenid, 'joinRequest')
-    if (joinRequestBlocked && whitelistRule === null) return
     const entry = {
       groupOpenid,
       memberOpenid: String(data.member_openid ?? ''),
@@ -2788,9 +2788,11 @@ export async function apply(ctx, config) {
     await enrichJoinRequest(entry).catch(() => {})
 
     // 先把所有开了的审核条件都算出来，**全部通过才自动同意**。
-    const starRule = getJoinStarRule(entry.groupOpenid)
-    const levelRule = getJoinLevelRule(entry.groupOpenid)
-    const answerRule = getJoinAnswerRule(entry.groupOpenid)
+    // 群功能「入群申请处理」关着、也没开名单制 → 不做任何自动判定，只走通知 + 人工。
+    const autoAuditOn = joinRequestBlocked !== true || whitelistRule !== null
+    const starRule = autoAuditOn ? getJoinStarRule(entry.groupOpenid) : null
+    const levelRule = autoAuditOn ? getJoinLevelRule(entry.groupOpenid) : null
+    const answerRule = autoAuditOn ? getJoinAnswerRule(entry.groupOpenid) : null
     const answerOk = answerRule !== null && joinAnswersMatch(answerRule, entry)
     const levelKnown = Number.isFinite(Number(entry.qqLevel)) && Number(entry.qqLevel) > 0
     const levelOk = levelRule !== null && levelKnown && Number(entry.qqLevel) >= levelRule.minLevel
@@ -2875,7 +2877,8 @@ export async function apply(ctx, config) {
     if (levelRule !== null) conditions.push({ key: 'QQ 等级', ok: levelOk })
     if (starRule !== null) conditions.push({ key: 'GitHub star', ok: starOk })
     const failed = conditions.filter((item) => item.ok !== true)
-    const allOk = failed.length === 0
+    // 没有任何审核条件：不自动批，转人工（否则会变成「什么都同意」）
+    const allOk = conditions.length > 0 && failed.length === 0
 
     if (allOk) {
       const reason = conditions.map((item) => item.key).join(' + ') || '无额外条件'
