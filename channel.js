@@ -869,12 +869,30 @@ export function createChatChannel(deps) {
       // 引用了原消息（QQ 客户端显示「回复」样式）时只能用纯文本：
       // Markdown 消息（msg_type 2）在客户端不渲染引用气泡，会把「回复谁」丢掉。
       if (options.quote === true) {
-        await apiRequest(token, 'POST', path, {
+        const textBody = await apiRequest(token, 'POST', path, {
           ...base,
           content: `${fallbackPrefix}${chunks[index]}`,
           msg_type: 0,
         })
         sent += 1
+        // 带头像/配图的回复（签到、赞助等）：文字先引用发出，再补一条图片消息（同样引用原消息）
+        if (index === 0 && avatar.length > 0 && typeof uploadMedia === 'function') {
+          const textId = textBody && typeof textBody.id === 'string' ? textBody.id : ''
+          try {
+            const fileInfo = String(await uploadMedia(openid, String(options.avatarFile ?? '').length > 0 ? { path: String(options.avatarFile) } : avatar) ?? '')
+            if (fileInfo.length > 0) {
+              await apiRequest(token, 'POST', path, {
+                msg_id: msgId,
+                msg_seq: nextSeq(),
+                msg_type: 7,
+                media: { file_info: fileInfo },
+                ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
+              })
+            }
+          } catch (error) {
+            logger.warn(`qq-free channel: 配图发送失败，文字已发出: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
         continue
       }
       if (index === 0 && avatar.length > 0) {
