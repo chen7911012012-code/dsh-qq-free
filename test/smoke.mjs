@@ -2302,6 +2302,34 @@ if (napcatSocket) {
   check('名单外且设置为「自动拒绝」→ 自动拒绝', rejectCall?.body?.op === 'decline', JSON.stringify(sent.slice(beforeWlReject).map((item) => ({ t: item.target, b: item.body }))))
   check('自动拒绝后从待处理列表移除', !(await call('/qq-free/state')).body.pendingJoins.some((entry) => entry.memberOpenid === 'WLREJECT01'))
 
+  // ②.4 分群网页的「立即刷新名单」与「核对某个 QQ 号」两个接口（走 HTTP，和真实分群网页同一条路）
+  whitelistText = '3998645939'
+  await sleep(2200)
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, url: WL })
+  const wlPageToken = (await call('/qq-free/group-pages', 'POST', { action: 'save', groupOpenid: GROUP })).body.page?.token ?? ''
+  check('分群网页拿到名单 token', wlPageToken.length > 0, wlPageToken)
+  if (wlPageToken.length > 0) {
+    const gpAction = async (payload) => {
+      const res = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(wlPageToken)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: payload,
+      })
+      let parsed = {}
+      try { parsed = res.json() } catch { parsed = {} }
+      return { status: res.status, body: parsed }
+    }
+    const gpRefresh = await gpAction({ action: 'join-whitelist-refresh' })
+    check('分群网页能立即刷新名单', gpRefresh.body.ok === true && gpRefresh.body.joinWhitelist?.ok === true
+      && Number(gpRefresh.body.joinWhitelist?.count) >= 1, JSON.stringify(gpRefresh.body).slice(0, 300))
+    const gpCheckIn = await gpAction({ action: 'join-whitelist-check', qq: '3998645939' })
+    check('分群网页能核对名单内的 QQ 号', gpCheckIn.body.joinWhitelist?.matched === true, JSON.stringify(gpCheckIn.body).slice(0, 300))
+    const gpCheckOut = await gpAction({ action: 'join-whitelist-check', qq: '123123123' })
+    check('分群网页能核对名单外的 QQ 号', gpCheckOut.body.joinWhitelist?.matched === false, JSON.stringify(gpCheckOut.body).slice(0, 300))
+    const gpCheckBad = await gpAction({ action: 'join-whitelist-check', qq: 'abc' })
+    check('分群网页核对时拒绝非法 QQ 号', gpCheckBad.body.ok === false, JSON.stringify(gpCheckBad.body).slice(0, 200))
+  }
+
   // 复原设置
   await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, url: WL, outside: 'ignore' })
   await call('/qq-free/join-answer', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, question: '暗号', answer: '开门' })
