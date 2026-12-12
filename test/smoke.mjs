@@ -33,6 +33,16 @@ check('QQ 头像直链按 QQ 号生成，非法 QQ 号返回空', qqAvatarUrl(12
   && qqAvatarUrl('') === ''
   && qqAvatarUrl('abc') === '', qqAvatarUrl(123456))
 
+// 名单链接解析：纯文本 / 逗号 / JSON / HTML 都要能捞到 QQ 号，且不能把长数字串切断
+check('名单解析：纯文本每行一个', extractQQNumbers('123456789\n987654321').size === 2)
+check('名单解析：逗号空格混排', extractQQNumbers('123456789, 987654321；555555').size === 3)
+check('名单解析：JSON 数组/对象', extractQQNumbers('{"list":[{"qq":"123456789"},{"uin":987654321}]}').size === 2
+  && extractQQNumbers('[123456789,"987654321"]').size === 2)
+check('名单解析：HTML 页面里夹着 QQ 号', extractQQNumbers('<tr><td>123456789</td><td>nick</td></tr>').size === 1)
+check('名单解析：13 位以上的长数字不算 QQ 号（避免时间戳误判）',
+  extractQQNumbers('1734567890123').size === 0 && extractQQNumbers('qq: 1234567890').size === 1)
+check('名单解析：空内容返回空集合', extractQQNumbers('').size === 0 && extractQQNumbers('没有号码').size === 0)
+
 // 签到配图筛选：用户反馈「图片有点色」——擦边必须拦住，正常穿着要放行
 check('签到配图：泳装/内衣类复合 tag 一律拦下（frilled_swimsuit 这类漏网就靠这里）',
   !checkPresentable('1girl sailor_uniform frilled_swimsuit').ok
@@ -190,6 +200,10 @@ const ctx = {
 
 const sent = []
 const githubCalls = []
+/** 名单链接的模拟：内容随时能改，模拟「链接里的 QQ 号会随时更新」 */
+const whitelistFetches = []
+let whitelistText = '3998645939\n111111111'
+let whitelistBroken = false
 /** 签到配图的假图源：每次请求返回一批不同的直链，图片是能被 readImageSize 解析的假 PNG 头 */
 /** 模拟平台素材库上传失败（配额满 / 网络问题），验证本机托管兜底 */
 let mediaUploadBroken = false
@@ -206,6 +220,12 @@ function fakePng(width, height) {
 }
 globalThis.fetch = async (url, init = {}) => {
   const target = String(url)
+  // 名单链接（QQ 号随时更新）：测试里用一个可变的内容模拟远程名单
+  if (target.startsWith('https://list.example.com/')) {
+    whitelistFetches.push(target)
+    if (whitelistBroken) return new Response('boom', { status: 500 })
+    return new Response(whitelistText, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+  }
   // 签到图源：一次给 6 张新图，模拟「每次都能找到没用过的图」
   if (target.startsWith('https://nekos.best/api/v2/neko?amount=')) {
     imageSeq += 1
@@ -921,6 +941,83 @@ if (ws) {
   await call('/qq-free/join-star', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, repoUrl: 'https://github.com/owner/proj' })
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'STARMEMBER2' })
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'STARMEMBER3' })
+
+  // ── 名单链接自动同意入群（QQ 号名单随时更新）────────────────────────────
+  const wlSave = await call('/qq-free/join-whitelist', 'POST', {
+    action: 'save', enabled: true, url: 'https://list.example.com/qq.txt', intervalMinutes: 5,
+  })
+  check('保存名单链接设置并立刻拉一次名单', wlSave.status === 200
+    && wlSave.body.state.joinWhitelist?.enabled === true
+    && wlSave.body.state.joinWhitelist?.count === 2
+    && whitelistFetches.length > 0, JSON.stringify(wlSave.body.state?.joinWhitelist))
+  const wlNoUrl = await call('/qq-free/join-whitelist', 'POST', { action: 'save', enabled: true, url: '' })
+  check('开启名单自动同意必须先填链接', wlNoUrl.status !== 200, JSON.stringify(wlNoUrl.body))
+  const wlBadUrl = await call('/qq-free/join-whitelist', 'POST', { action: 'save', enabled: true, url: 'ftp://x/y' })
+  check('名单链接必须是 http(s)', wlBadUrl.status !== 200, JSON.stringify(wlBadUrl.body))
+  // 名单里的人在申请时被自动同意（QQ 号来自 NapCat 申请列表：3998645939）
+  const beforeWlHit = sent.length
+  ws.emit({
+    op: 0, s: 94, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'WLMEMBER1', join_request_id: 'JOINWL1', username: '目标' },
+  })
+  await sleep(400)
+  check('名单里的 QQ 号自动同意入群', sent.slice(beforeWlHit).some((item) => item.target.includes('/approval_join_request/WLMEMBER1') && item.body?.op === 'approve'),
+    JSON.stringify(sent.slice(beforeWlHit).map((item) => ({ t: item.target, b: item.body }))))
+  check('名单命中记录进状态', (await call('/qq-free/state')).body.joinWhitelist?.last?.result === 'approved')
+  // 名单外的人：什么都不做（不自动同意、也不发提示）
+  const beforeWlMiss = sent.length
+  ws.emit({
+    op: 0, s: 95, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'WLMEMBER2', join_request_id: 'JOINWL2', username: '名单外的人' },
+  })
+  await sleep(400)
+  const wlMissCalls = sent.slice(beforeWlMiss)
+  check('不在名单里的申请不自动同意', !wlMissCalls.some((item) => item.target.includes('/approval_join_request/WLMEMBER2')))
+  check('不在名单里的申请不额外发提示', wlMissCalls.every((item) => !/名单|白名单/.test(String(item.body?.content ?? item.body?.markdown?.content ?? ''))),
+    JSON.stringify(wlMissCalls.map((item) => item.body?.content)))
+  check('名单外记录为 not-in-list', (await call('/qq-free/state')).body.joinWhitelist?.last?.result === 'not-in-list')
+  // 链接内容更新后（名单里加了新人）按需刷新，立刻生效
+  whitelistText = '3998645939\n3888888888'
+  const beforeWlNew = sent.length
+  ws.emit({
+    op: 0, s: 96, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'WLMEMBER3', join_request_id: 'JOINWL3', username: '新申请人' },
+  })
+  await sleep(400)
+  check('链接里新增的 QQ 号（3888888888）立刻自动同意', sent.slice(beforeWlNew).some((item) => item.target.includes('/approval_join_request/WLMEMBER3') && item.body?.op === 'approve'),
+    JSON.stringify(sent.slice(beforeWlNew).map((item) => ({ t: item.target, b: item.body }))))
+  // 手动刷新 / 核对接口
+  whitelistText = '3998645939'
+  const wlRefresh = await call('/qq-free/join-whitelist', 'POST', { action: 'refresh' })
+  check('手动刷新名单', wlRefresh.status === 200 && wlRefresh.body.joinWhitelist?.count === 1, JSON.stringify(wlRefresh.body))
+  const wlTestIn = await call('/qq-free/join-whitelist', 'POST', { action: 'test', qq: '3998645939' })
+  check('核对：名单里的 QQ 号返回命中', wlTestIn.status === 200 && wlTestIn.body.result?.matched === true, JSON.stringify(wlTestIn.body))
+  const wlTestOut = await call('/qq-free/join-whitelist', 'POST', { action: 'test', qq: '123123123' })
+  check('核对：名单外的 QQ 号返回未命中', wlTestOut.status === 200 && wlTestOut.body.result?.matched === false
+    && wlTestOut.body.result?.reason === 'not-in-list', JSON.stringify(wlTestOut.body))
+  // 链接挂了：保留上一次的名单，不能因此把所有人放进来
+  whitelistBroken = true
+  const beforeWlBroken = sent.length
+  ws.emit({
+    op: 0, s: 97, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'WLMEMBER4', join_request_id: 'JOINWL4', username: '目标（链接挂了）' },
+  })
+  await sleep(400)
+  check('名单链接挂掉时仍然用上一次的名单判断', sent.slice(beforeWlBroken).some((item) => item.target.includes('/approval_join_request/WLMEMBER4') && item.body?.op === 'approve'),
+    JSON.stringify(sent.slice(beforeWlBroken).map((item) => ({ t: item.target, b: item.body }))))
+  whitelistBroken = false
+  // 关掉开关后不再自动同意
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', enabled: false, url: 'https://list.example.com/qq.txt' })
+  const beforeWlOff = sent.length
+  ws.emit({
+    op: 0, s: 98, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'WLMEMBER5', join_request_id: 'JOINWL5', username: '目标（开关关了）' },
+  })
+  await sleep(400)
+  check('关闭名单自动同意后不再自动通过', !sent.slice(beforeWlOff).some((item) => item.target.includes('/approval_join_request/WLMEMBER5')))
+  for (const member of ['WLMEMBER1', 'WLMEMBER2', 'WLMEMBER3', 'WLMEMBER4', 'WLMEMBER5']) {
+    await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: member })
+  }
 
   result = await call('/qq-free/group-admin', 'POST', { action: 'mute', groupOpenid: GROUP, memberOpenid: 'MEMBERREQ1', minutes: 30 })
   const muteCall = sent.filter((item) => item.target.includes('/restrict_chat_setting')).at(-1)
