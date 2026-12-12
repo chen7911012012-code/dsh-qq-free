@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const STYLE_ID = 'qq-free-panel-styles'
     const MAIN_PANEL_ID = 'qq-free'
     const PACKAGE_NAME = '@local/dsh-qq-free'
-    // 群功能开关：不含获取信息（它始终开启，不可关闭）
+    // 群功能开关：不含获取信息、群管理（两者始终开启，不可关闭，也不在这里显示）
     const QQ_FEATURE_LABELS = {
       chat: 'AI 聊天',
       auto: '自主发言',
@@ -28,7 +28,6 @@ window.__ModuleLoader__.load({
       joinRequest: '入群申请处理',
       joinVerify: '入群人机验证',
       fortune: '今日运势',
-      commands: '群管理命令',
       moderation: '违禁词',
       linkFilter: '自动撤回链接',
       abuseFilter: '自动撤回脏话',
@@ -294,6 +293,15 @@ window.__ModuleLoader__.load({
       const [jaForms, setJaForms] = useState(null)
       // 每个群的「按 QQ 等级自动同意」
       const [jlForms, setJlForms] = useState(null)
+      // 每个群的「GitHub star 入群审核」（项目链接各自独立）
+      const [jsForms, setJsForms] = useState(null)
+      // GitHub star 审核的三段提示文案（全局共用）
+      const [starTexts, setStarTexts] = useState(null)
+      // 名单链接自动同意入群（QQ 号名单随时更新；只在面板/主网页里配置，分群网页不显示）
+      const [wlEnabled, setWlEnabled] = useState(null)
+      const [wlUrl, setWlUrl] = useState('')
+      const [wlInterval, setWlInterval] = useState(5)
+      const [wlTestQq, setWlTestQq] = useState('')
       const [ownerId, setOwnerId] = useState(null)
       const [gmGroup, setGmGroup] = useState('')
       const [gmMember, setGmMember] = useState('')
@@ -306,6 +314,9 @@ window.__ModuleLoader__.load({
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
       const [joinDetectSource, setJoinDetectSource] = useState('official')
+      const [permCheckGroup, setPermCheckGroup] = useState('')
+      const [permCheckText, setPermCheckText] = useState('')
+      const [qaTriggerMode, setQaTriggerMode] = useState('both')
       const [napcatRosterGroup, setNapcatRosterGroup] = useState('')
       const [napcatRoster, setNapcatRoster] = useState([])
       const [napcatRosterBusy, setNapcatRosterBusy] = useState(false)
@@ -467,6 +478,7 @@ window.__ModuleLoader__.load({
           setNapcatUrl(String(data.napcat.wsUrl || data.napcat.url || 'ws://127.0.0.1:3001'))
         }
         if (data.joinDetect) setJoinDetectSource(data.joinDetect.source === 'onebot' ? 'onebot' : 'official')
+        if (data.qaTriggerMode) setQaTriggerMode(['keyword', 'at', 'both'].includes(data.qaTriggerMode) ? data.qaTriggerMode : 'both')
         if (cleanupForm === null && data.inactiveCleanup) {
           setCleanupForm({
             enabled: data.inactiveCleanup.enabled === true,
@@ -536,12 +548,29 @@ window.__ModuleLoader__.load({
           }
           setJlForms(rows)
         }
+        if (jsForms === null && data.joinStarRules) {
+          const rows = {}
+          for (const target of (data.targets || []).filter((item) => item.scope === 'group')) {
+            const rule = data.joinStarRules[target.openid]
+            rows[target.openid] = {
+              enabled: rule?.enabled === true,
+              repoUrl: rule?.repoUrl || '',
+            }
+          }
+          setJsForms(rows)
+        }
+        if (starTexts === null && data.joinStar?.texts) setStarTexts(data.joinStar.texts)
+        if (wlEnabled === null && data.joinWhitelist) {
+          setWlEnabled(data.joinWhitelist.enabled === true)
+          setWlUrl(data.joinWhitelist.url || '')
+          setWlInterval(Number(data.joinWhitelist.intervalMinutes) || 5)
+        }
         if (adminGroup === '') {
           const firstGroup = (data.targets || []).find((target) => target.scope === 'group')
           if (firstGroup) setAdminGroup(firstGroup.openid)
         }
         if (replyLogFile === null) setReplyLogFile(data.replyLogFile || 'qq-replies.md')
-      }, [data, form, autoForm, channelPersona, welcomeForm, adminGroup, replyLogFile])
+      }, [data, form, autoForm, channelPersona, welcomeForm, adminGroup, replyLogFile, wlEnabled])
 
       useEffect(() => {
         if (data === null || autoForm === null) return
@@ -932,7 +961,7 @@ window.__ModuleLoader__.load({
           enabled,
         }))
         if (result !== null) {
-          if (enabled.length === 0) flash('ok', '已关闭该群所有功能（获取信息仍然可用）。')
+          if (enabled.length === 0) flash('ok', '已关闭该群所有功能（获取信息 / 群管理仍然可用）。')
           else flash('ok', `已开启：${enabled.map((key) => QQ_FEATURE_LABELS[key] || key).join('、')}`)
         }
       }
@@ -1106,8 +1135,19 @@ window.__ModuleLoader__.load({
         if (result !== null) flash('ok', 'NapCat 同步设置已保存。')
       }
 
-      async function saveJoinDetect() {
-        const result = await run('join-detect', () => request('/qq-free/config', {
+      async function saveQaTrigger() {
+        const result = await run('qa-trigger', () => request('/qq-free/qa', { action: 'trigger-mode', mode: qaTriggerMode }))
+        if (result !== null) flash('ok', '问答库触发方式已保存。')
+      }
+
+      async function runPermissionCheck() {        const result = await run('perm-check', () => request('/qq-free/permission-check', { groupOpenid: permCheckGroup }))
+        if (result === null) return
+        const info = result.result ?? result
+        setPermCheckText(String(info.text ?? '（没有返回内容）'))
+        flash(info.ok === true ? 'ok' : 'error', info.ok === true ? '该群权限正常。' : '发现缺失权限，见下方清单。')
+      }
+
+      async function saveJoinDetect() {        const result = await run('join-detect', () => request('/qq-free/config', {
           joinDetectSource,
         }))
         if (result !== null) flash('ok', '入群检测来源已保存。')
@@ -1287,6 +1327,56 @@ window.__ModuleLoader__.load({
           minLevel: Number(row.minLevel) || 30,
         }))
         if (result !== null) flash('ok', `已保存「${target.name}」的等级自动同意设置。`)
+      }
+
+      async function saveJoinStar(target) {
+        const row = jsForms?.[target.openid] ?? { enabled: false, repoUrl: '' }
+        const result = await run(`join-star-${target.openid}`, () => request('/qq-free/join-star', {
+          action: 'save',
+          groupOpenid: target.openid,
+          enabled: row.enabled === true,
+          repoUrl: row.repoUrl ?? '',
+        }))
+        if (result !== null) flash('ok', `已保存「${target.name}」的 GitHub star 审核设置。`)
+      }
+
+      async function saveStarTexts() {
+        const result = await run('star-texts', () => request('/qq-free/join-star-texts', {
+          needUsername: starTexts.needUsername,
+          userMissing: starTexts.userMissing,
+          needStar: starTexts.needStar,
+        }))
+        if (result !== null) flash('ok', '入群 Star 提示文案已保存。')
+      }
+
+      // 名单链接自动同意入群（保存 / 立即刷新 / 核对某个 QQ 号）
+      async function saveJoinWhitelist() {
+        const result = await run('join-whitelist', () => request('/qq-free/join-whitelist', {
+          action: 'save',
+          enabled: wlEnabled === true,
+          url: wlUrl,
+          intervalMinutes: Number(wlInterval) || 5,
+        }))
+        if (result !== null) {
+          const info = result.joinWhitelist ?? {}
+          flash('ok', `名单链接设置已保存，名单里现在有 ${Number(info.count) || 0} 个 QQ 号。`)
+        }
+      }
+
+      async function refreshJoinWhitelist() {
+        const result = await run('join-whitelist-refresh', () => request('/qq-free/join-whitelist', { action: 'refresh' }))
+        if (result !== null) flash('ok', `名单已刷新，共 ${Number(result.joinWhitelist?.count) || 0} 个 QQ 号。`)
+      }
+
+      async function testJoinWhitelist() {
+        const qq = String(wlTestQq).trim()
+        if (!/^\d{5,12}$/.test(qq)) { flash('err', '先填一个 QQ 号来核对'); return }
+        const result = await run('join-whitelist-test', () => request('/qq-free/join-whitelist', { action: 'test', qq }))
+        if (result === null) return
+        const matched = result.result?.matched === true
+        flash(matched ? 'ok' : 'err', matched
+          ? `QQ ${qq} 在名单里（共 ${Number(result.result?.count) || 0} 个）`
+          : `QQ ${qq} 不在名单里（${result.result?.reason === 'no-qq' ? 'QQ 号格式不对' : `共 ${Number(result.result?.count) || 0} 个`}）`)
       }
 
       async function saveGroupWelcome(target) {
@@ -1673,10 +1763,30 @@ window.__ModuleLoader__.load({
               })()),
 
             h(Card, {
+              title: '问答库触发方式',
+              wide: true,
+              hint: '「只认关键词」：只有整句正好是问题原文或关键词才用库答案，闲聊里带个词不会误触发；'
+                + '「只认 @机器人」：只有 @ 机器人提问才查库；「两者都认」：@ 时宽松匹配，未 @ 只认关键词。',
+            },
+              h('div', { className: 'qqf-row' },
+                h('select', {
+                  className: 'qqf-select',
+                  value: qaTriggerMode,
+                  onChange: (event) => setQaTriggerMode(event.target.value),
+                },
+                  h('option', { value: 'keyword' }, '只认关键词（整句命中）'),
+                  h('option', { value: 'at' }, '只认 @机器人 时的提问'),
+                  h('option', { value: 'both' }, '两者都认')),
+                h('button', {
+                  className: 'qqf-btn',
+                  disabled: busy !== '',
+                  onClick: () => void saveQaTrigger(),
+                }, busy === 'qa-trigger' ? '保存中…' : '保存触发方式'))),
+
+            h(Card, {
               title: '问答库',
               wide: true,
-              hint: '群友 @ 机器人提问时，它会先查这里的答案，再决定怎么回；网页里也能查，并可一键发到 QQ。'
-                + '注意：官方只把 @ 机器人的群消息下发给机器人，普通群消息里的关键词触发做不到。',
+              hint: '群友 @ 机器人提问时，它会先查这里的答案，再决定怎么回；网页里也能查，并可一键发到 QQ。',
               actions: h('span', { className: 'qqf-hint' }, `共 ${qa.stats.count} 条 · 命中 ${qa.stats.hits} 次`),
             },
               h('div', { className: 'qqf-row' },
@@ -2042,6 +2152,56 @@ window.__ModuleLoader__.load({
                   })),
 
               h('div', { className: 'qqf-split' }),
+              h('p', { className: 'qqf-hint' }, 'GitHub star 入群审核（每群独立）：开启后，入群申请会先取申请人填的 GitHub username，确认 GitHub 上有这个人、且他给下面这个项目点过 star，才自动同意入群。没有 username / 查无此人 / 没点 star 都会在群里提示对方。每个群的项目分开配，不会混。'),
+              groupTargets.length === 0
+                ? h('p', { className: 'qqf-empty' }, '还没有群目标。')
+                : h('ul', { className: 'qqf-targets' },
+                  groupTargets.map((target) => {
+                    const row = jsForms?.[target.openid] ?? { enabled: false, repoUrl: '' }
+                    const slug = data.joinStarRules?.[target.openid]?.repoSlug ?? ''
+                    return h('li', { key: target.id, className: 'qqf-target' },
+                      h('div', { className: 'qqf-target-main' },
+                        h('span', { className: 'qqf-target-name' }, `${target.name}${slug ? ` · ${slug}` : ''}`),
+                        h('label', { className: 'qqf-row' },
+                          h('input', {
+                            type: 'checkbox', checked: row.enabled === true,
+                            onChange: (event) => setJsForms({ ...jsForms, [target.openid]: { ...row, enabled: event.target.checked } }),
+                          }),
+                          h('span', null, '启用本群 star 审核')),
+                        h('input', {
+                          className: 'qqf-input', value: row.repoUrl ?? '',
+                          placeholder: 'GitHub 项目链接，例如 https://github.com/owner/repo',
+                          onChange: (event) => setJsForms({ ...jsForms, [target.openid]: { ...row, repoUrl: event.target.value } }),
+                        })),
+                      h('div', { className: 'qqf-row' },
+                        h('button', {
+                          className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                          onClick: () => void saveJoinStar(target),
+                        }, busy === `join-star-${target.openid}` ? '保存中…' : '保存本群')))
+                  })),
+              h('p', { className: 'qqf-hint' }, '入群提示文案（占位符：{user} GitHub 用户名、{repo} 项目链接、{group} 群名）：'),
+              h('input', {
+                className: 'qqf-input', value: starTexts?.needUsername ?? '',
+                placeholder: '没填 GitHub username 时的提示',
+                onChange: (event) => setStarTexts({ ...starTexts, needUsername: event.target.value }),
+              }),
+              h('input', {
+                className: 'qqf-input', value: starTexts?.userMissing ?? '',
+                placeholder: 'GitHub 上找不到用户时的提示',
+                onChange: (event) => setStarTexts({ ...starTexts, userMissing: event.target.value }),
+              }),
+              h('input', {
+                className: 'qqf-input', value: starTexts?.needStar ?? '',
+                placeholder: '没给项目点 star 时的提示',
+                onChange: (event) => setStarTexts({ ...starTexts, needStar: event.target.value }),
+              }),
+              h('div', { className: 'qqf-row' },
+                h('button', {
+                  className: 'qqf-btn qqf-btn--sm', disabled: busy !== '',
+                  onClick: () => void saveStarTexts(),
+                }, busy === 'star-texts' ? '保存中…' : '保存入群 Star 提示文案')),
+
+              h('div', { className: 'qqf-split' }),
               h('div', { className: 'qqf-row' },
                 h('select', {
                   className: 'qqf-select qqf-grow', value: adminGroup, 'aria-label': '管理群',
@@ -2132,7 +2292,7 @@ window.__ModuleLoader__.load({
                       joinRequest: '入群申请处理',
                       joinVerify: '入群人机验证',
                       fortune: '今日运势',
-                      commands: '群管理命令',
+                      commands: '群管理',
                       moderation: '违禁词',
                       linkFilter: '自动撤回链接',
                       abuseFilter: '自动撤回脏话',
@@ -2807,6 +2967,27 @@ window.__ModuleLoader__.load({
                   : '当前：OneBot 事件（只有 QQ 号，能识别入群/退群；新成员拿不到官方 openid，入群验证可能不生效）')),
 
             h(Card, {
+              title: '权限完整性自检',
+              wide: true,
+              hint: '自动测试本群需要的能力（读群信息、成员资料、成员列表、禁言、入群申请、OneBot 连接）是否可用，并列出缺什么权限。',
+            },
+              h('div', { className: 'qqf-row' },
+                h('select', {
+                  className: 'qqf-select',
+                  value: permCheckGroup,
+                  onChange: (event) => setPermCheckGroup(event.target.value),
+                },
+                  ...groupTargets.map((target) => h('option', { key: target.openid, value: target.openid }, target.name || target.openid))),
+                h('button', {
+                  className: 'qqf-btn',
+                  disabled: busy !== '' || permCheckGroup.length === 0,
+                  onClick: () => void runPermissionCheck(),
+                }, busy === 'perm-check' ? '检测中…' : '测试本群权限')),
+              permCheckText.length > 0
+                ? h('pre', { className: 'qqf-hint', style: { whiteSpace: 'pre-wrap', margin: 0 } }, permCheckText)
+                : h('p', { className: 'qqf-empty' }, '选择群后点「测试本群权限」。')),
+
+            h(Card, {
               title: '沉默低等级成员清理',
               wide: true,
               hint: '指定群、指定时间清理长时间未发言且群聊等级低于阈值的成员；群主/管理员/主人/代管不会清理。等级以 NapCat 识别到的「本群等级」为准（每次清理时拉一次群名单，先按 QQ 号、再按入群时间/昵称匹配）；NapCat 也取不到等级时才用本地发言次数估算，并会在日志里注明。',
@@ -3001,7 +3182,7 @@ window.__ModuleLoader__.load({
             h(Card, {
               title: '群功能开关',
               wide: true,
-              hint: '新进群默认全部功能关闭（「获取信息」始终开启，不可关闭）。勾选并保存即开启：这里直接生效；分群网页里的开启会提交申请，管理员同意后生效。',
+              hint: '新进群默认全部功能关闭（「获取信息」「群管理」始终开启，不可关闭，也不在这里显示）。勾选并保存即开启：这里直接生效；分群网页里的开启会提交申请，管理员同意后生效。',
             },
               h('div', { className: 'qqf-row' },
                 h('select', {
@@ -3010,7 +3191,7 @@ window.__ModuleLoader__.load({
                 },
                   h('option', { value: '' }, '选择群聊…'),
                   groupTargets.map((target) => h('option', { key: target.id, value: target.openid }, target.name)))),
-              h('p', { className: 'qqf-hint' }, '常开：获取信息（群主/管理员在群里 @某人 获取信息），任何群都不受功能开关影响。'),
+              h('p', { className: 'qqf-hint' }, '常开（不进开关列表、不可关闭）：获取信息（@某人 获取信息）、群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用消息后 @机器人 发「撤回」）。'),
               gbGroup === ''
                 ? h('p', { className: 'qqf-empty' }, '先选一个群聊，再勾选要开启的功能。')
                 : h('div', { className: 'qqf-row' },
@@ -3035,7 +3216,7 @@ window.__ModuleLoader__.load({
                 ? h('ul', { className: 'qqf-targets' },
                   data.groupFeatureStates.map((entry) => {
                     const enabledLabels = (entry.enabled || []).map((key) => QQ_FEATURE_LABELS[key] || key)
-                    const summary = enabledLabels.length > 0 ? `已开启：${enabledLabels.join('、')}` : '全部功能关闭（获取信息可用）'
+                    const summary = enabledLabels.length > 0 ? `已开启：${enabledLabels.join('、')}` : '全部功能关闭（获取信息 / 群管理可用）'
                     return h('li', { key: entry.groupOpenid, className: 'qqf-target' },
                       h('div', { className: 'qqf-target-main' },
                         h('span', { className: 'qqf-target-name' }, entry.groupName || entry.groupOpenid),
