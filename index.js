@@ -6703,6 +6703,54 @@ export async function apply(ctx, config) {
   }
 
   /**
+   * 只提示「有消息被撤回」，不复述内容。
+   * 用在三种情况：别人/管理员撤回的、内容疑似违规或广告的、链接卡片消息。
+   */
+  async function sendRecallNotice(target, displayName, reason) {
+    const name = String(displayName ?? '').trim()
+    let notice
+    if (reason === 'other') {
+      notice = name.length > 0
+        ? `〔有消息被撤回〕${name} 的这条消息已被撤回，内容不复述`
+        : '〔有消息被撤回〕内容不复述'
+    } else if (reason === 'violation') {
+      notice = name.length > 0
+        ? `〔有消息被撤回〕${name} 撤回的内容疑似违规/广告，已跳过复述`
+        : '〔有消息被撤回〕内容疑似违规/广告，已跳过复述'
+    } else if (reason === 'link') {
+      notice = name.length > 0
+        ? `〔有消息被撤回〕${name} 撤回的是链接/卡片消息，就不复述了`
+        : '〔有消息被撤回〕链接/卡片消息不复述'
+    } else {
+      notice = '〔有消息被撤回〕'
+    }
+    try {
+      await sendText(target, notice, { ignoreDailyLimit: true, kind: 'recall-echo' })
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: notice,
+        ok: true,
+        kind: 'recall-echo',
+      })
+    } catch (error) {
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: '撤回提示发送失败',
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        kind: 'recall-echo',
+      })
+      logger.warn(`qq-free: 撤回提示发送失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
    * 撤回消息复述：只有「本人撤回自己发的消息」才复述（被管理员/群主/别人撤回的不复述），
    * 复述前先做违规词检测，命中就不复述；复述时 @ 原发送人。
    */
