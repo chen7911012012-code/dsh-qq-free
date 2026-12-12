@@ -2031,18 +2031,19 @@ if (napcatSocket) {
     && newApplicantText.includes('本群等级：未入群')
     && newApplicantText.includes('QQ号：3888888888'), newApplicantText)
 
-  // ── 名单链接自动同意入群（QQ 号名单随时更新，只在主网页/面板里开）──────────
+  // ── 名单链接自动同意入群（QQ 号名单随时更新，每群一份）────────────────────
+  const WL = 'https://list.example.com/qq.txt'
   const wlSave = await call('/qq-free/join-whitelist', 'POST', {
-    action: 'save', enabled: true, url: 'https://list.example.com/qq.txt', intervalMinutes: 5,
+    action: 'save', groupOpenid: GROUP, enabled: true, url: WL, intervalMinutes: 5,
   })
-  check('保存名单链接设置并立刻拉一次名单', wlSave.status === 200
-    && wlSave.body.state.joinWhitelist?.enabled === true
-    && wlSave.body.state.joinWhitelist?.count === 2
-    && whitelistFetches.length > 0, JSON.stringify(wlSave.body.state?.joinWhitelist))
+  check('保存本群名单链接并立刻拉一次名单', wlSave.status === 200
+    && wlSave.body.state.joinWhitelistRules?.[GROUP]?.enabled === true
+    && wlSave.body.joinWhitelist?.count === 2
+    && whitelistFetches.length > 0, JSON.stringify(wlSave.body.joinWhitelist))
   check('开启名单自动同意必须先填链接',
-    (await call('/qq-free/join-whitelist', 'POST', { action: 'save', enabled: true, url: '' })).status !== 200)
+    (await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, url: '' })).status !== 200)
   check('名单链接必须是 http(s)',
-    (await call('/qq-free/join-whitelist', 'POST', { action: 'save', enabled: true, url: 'ftp://x/y' })).status !== 200)
+    (await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, url: 'ftp://x/y' })).status !== 200)
 
   // 名单里的 QQ 号（3998645939，来自本地成员记录）→ 自动同意
   const beforeWlHit = sent.length
@@ -2089,11 +2090,11 @@ if (napcatSocket) {
   // 手动刷新 / 核对接口
   await sleep(2200)
   whitelistText = '3998645939'
-  const wlRefresh = await call('/qq-free/join-whitelist', 'POST', { action: 'refresh' })
+  const wlRefresh = await call('/qq-free/join-whitelist', 'POST', { action: 'refresh', groupOpenid: GROUP })
   check('手动刷新名单', wlRefresh.status === 200 && wlRefresh.body.joinWhitelist?.count === 1, JSON.stringify(wlRefresh.body))
-  const wlTestIn = await call('/qq-free/join-whitelist', 'POST', { action: 'test', qq: '3998645939' })
+  const wlTestIn = await call('/qq-free/join-whitelist', 'POST', { action: 'test', groupOpenid: GROUP, qq: '3998645939' })
   check('核对：名单里的 QQ 号返回命中', wlTestIn.status === 200 && wlTestIn.body.result?.matched === true, JSON.stringify(wlTestIn.body))
-  const wlTestOut = await call('/qq-free/join-whitelist', 'POST', { action: 'test', qq: '123123123' })
+  const wlTestOut = await call('/qq-free/join-whitelist', 'POST', { action: 'test', groupOpenid: GROUP, qq: '123123123' })
   check('核对：名单外的 QQ 号返回未命中', wlTestOut.status === 200 && wlTestOut.body.result?.matched === false
     && wlTestOut.body.result?.reason === 'not-in-list', JSON.stringify(wlTestOut.body))
 
@@ -2110,7 +2111,7 @@ if (napcatSocket) {
   whitelistBroken = false
 
   // 关掉开关后不再自动同意
-  await call('/qq-free/join-whitelist', 'POST', { action: 'save', enabled: false, url: 'https://list.example.com/qq.txt' })
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, url: WL })
   const beforeWlOff = sent.length
   ws.emit({
     op: 0, s: 98, t: 'GROUP_JOIN_REQUEST',
@@ -2118,7 +2119,66 @@ if (napcatSocket) {
   })
   await sleep(500)
   check('关闭名单自动同意后不再自动通过', !sent.slice(beforeWlOff).some((item) => item.target.includes('/approval_join_request/TARGET123456')))
+
+  // 名单开关是独立的：这个群没开「入群申请处理」也要按名单放行
+  await sleep(2200)
+  whitelistText = '3998645939'
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, url: WL })
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['welcome', 'joinNotice'] })
+  const beforeWlNoJoinRequest = sent.length
+  ws.emit({
+    op: 0, s: 99, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'TARGET123456', join_request_id: 'JOINWL6', username: '目标（群功能没开）' },
+  })
+  await sleep(500)
+  check('群没开「入群申请处理」时名单内仍然自动放行',
+    sent.slice(beforeWlNoJoinRequest).some((item) => item.target.includes('/approval_join_request/TARGET123456') && item.body?.op === 'approve'),
+    JSON.stringify(sent.slice(beforeWlNoJoinRequest).map((item) => ({ t: item.target, b: item.body }))))
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, url: WL })
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['joinRequest'] })
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'REQNEW0001' })
+
+  // ── 名单与其它入群功能不打架 ──────────────────────────────────────────────
+  // ① 名单放行的人不再走人机验证（否则名单里的人也超时被禁言/踢出，白名单就白写了）
+  await sleep(2200)
+  whitelistText = '3998645939'
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, url: WL })
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['joinRequest', 'joinVerify'] })
+  const beforeWlVerify = sent.length
+  ws.emit({
+    op: 0, s: 100, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'TARGET123456', join_request_id: 'JOINWL7', username: '目标' },
+  })
+  await sleep(500)
+  check('名单放行后入群申请被自动同意', sent.slice(beforeWlVerify).some((item) => item.target.includes('/approval_join_request/TARGET123456') && item.body?.op === 'approve'))
+  const beforeWlJoin = sent.length
+  ws.emit({ op: 0, s: 101, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'TARGET123456', username: '目标' } })
+  await sleep(400)
+  const wlJoinCalls = sent.slice(beforeWlJoin)
+  check('名单放行的人入群时不发验证码', !wlJoinCalls.some((item) => /验证码|分钟内 @机器人/.test(String(item.body?.content ?? item.body?.markdown?.content ?? ''))),
+    JSON.stringify(wlJoinCalls.map((item) => item.body?.content)))
+  check('名单放行的人入群时不进验证队列', !((await call('/qq-free/state')).body.joinVerifications || [])
+    .some((item) => item.memberOpenid === 'TARGET123456'))
+
+  // ② 名单没命中时，原来的问答 / 等级 / star 审核照常工作（白名单只是加了一道，不改原流程）
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, url: WL })
+  await sleep(2200)
+  whitelistText = '111111111'
+  await call('/qq-free/join-answer', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, question: '暗号', answer: '开门' })
+  const beforeWlAnswer = sent.length
+  ws.emit({
+    op: 0, s: 102, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'WLANSWER01', join_request_id: 'JOINWL8', username: '名单外但答对', verify_info: { verify_message: '开门' } },
+  })
+  await sleep(500)
+  check('名单外的人仍然可以靠入群问答自动通过', sent.slice(beforeWlAnswer).some((item) => item.target.includes('/approval_join_request/WLANSWER01') && item.body?.op === 'approve'),
+    JSON.stringify(sent.slice(beforeWlAnswer).map((item) => ({ t: item.target, b: item.body }))))
+  await call('/qq-free/join-answer', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, question: '暗号', answer: '开门' })
+  await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, url: WL })
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['joinRequest'] })
+  for (const member of ['WLANSWER01', 'TARGET123456']) {
+    await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: member })
+  }
 
   // 合并转发：官方事件只有 <forward>，文字让 NapCat 展开后再按违规内容判断
   await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['contentFilter'] })
@@ -2593,6 +2653,34 @@ check('同意后等级自动同意生效', gpJoinLevelApprove.status === 200
   && gpJoinLevelApprove.body.state.joinLevelRules[GROUP]?.enabled === true
   && gpJoinLevelApprove.body.state.joinLevelRules[GROUP]?.minLevel === 22)
 check('分群网页有等级自动同意设置', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('id="joinLevelOn"'))
+
+// 分群网页：名单链接自动同意入群，打开同样要申请，管理员同意后生效
+const gpWlSave = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: { action: 'join-whitelist-save', enabled: true, url: 'https://list.example.com/qq.txt' },
+})
+check('分群网页名单自动同意要申请', Boolean(gpWlSave.json().request)
+  && gpWlSave.json().request.kind === 'joinWhitelist'
+  && gpWlSave.json().request.payload.url === 'https://list.example.com/qq.txt', String(gpWlSave.body))
+const gpWlBadUrl = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: { action: 'join-whitelist-save', enabled: true, url: 'ftp://x/y' },
+})
+check('分群网页名单链接必须是 http(s)', gpWlBadUrl.status === 400 && !gpWlBadUrl.json().request, String(gpWlBadUrl.body))
+const gpWlApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpWlSave.json().request.id })
+check('同意后本群名单自动同意生效', gpWlApprove.status === 200
+  && gpWlApprove.body.state.joinWhitelistRules[GROUP]?.enabled === true
+  && gpWlApprove.body.state.joinWhitelistRules[GROUP]?.url === 'https://list.example.com/qq.txt',
+  JSON.stringify(gpWlApprove.body.state?.joinWhitelistRules))
+const gpWlPage = (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text
+check('分群网页有名单链接设置', gpWlPage.includes('id="joinWhitelistOn"')
+  && gpWlPage.includes('id="joinWhitelistUrl"') && gpWlPage.includes('id="joinWhitelistSave"'))
+const gpWlOverview = await httpCall(`${remoteBase}/gapi/overview?token=${encodeURIComponent(groupToken)}`)
+check('分群网页能读到本群名单状态', gpWlOverview.json().joinWhitelist?.enabled === true
+  && gpWlOverview.json().joinWhitelist?.url === 'https://list.example.com/qq.txt',
+  JSON.stringify(gpWlOverview.json().joinWhitelist))
+// 关掉，避免影响后面的用例
+await call('/qq-free/join-whitelist', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, url: 'https://list.example.com/qq.txt' })
 
 // 人机验证：打开要申请，关闭立即生效
 // 注：群功能开关和入群验证现在会联动（开启「群功能开关」里的入群人机验证会同步加进验证名单），
