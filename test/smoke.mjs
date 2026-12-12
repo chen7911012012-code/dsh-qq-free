@@ -1817,13 +1817,12 @@ if (ws) {
   const beforeSponsor = sent.length
   ws.emit({ op: 0, s: 55, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR', content: '<@BOT> 赞助', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
   await sleep(400)
-  const sponsorReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-SPONSOR' && item.body?.msg_type === 0)
-  const sponsorImageReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 2)
-  const sponsorImageMarkdown = String(sponsorImageReply?.body?.markdown?.content ?? '')
-  check('群里 @机器人 说「赞助」会回谢并带收款图', Boolean(sponsorReply) && String(sponsorReply?.body?.content ?? '').includes('谢谢赞助')
-    && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorImageMarkdown),
-    JSON.stringify({ text: sponsorReply?.body?.content, image: sponsorImageMarkdown.slice(0, 120) }))
-  check('赞助回应引用原消息', sponsorReply?.body?.msg_id === 'EV-SPONSOR', JSON.stringify(sponsorReply?.body))
+  const sponsorReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-SPONSOR')
+  const sponsorMarkdown = String(sponsorReply?.body?.markdown?.content ?? '')
+  check('群里 @机器人 说「赞助」会回谢并带收款图（图文同一条）', Boolean(sponsorReply) && sponsorReply?.body?.msg_type === 2
+    && sponsorMarkdown.includes('谢谢赞助')
+    && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorMarkdown),
+    JSON.stringify({ type: sponsorReply?.body?.msg_type, md: sponsorMarkdown.slice(0, 160) }))
   const beforeSponsorPlain = sent.length
   ws.emit({ op: 0, s: 56, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-PLAIN', content: '赞助', group_openid: GROUP, mentions: [], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
   await sleep(300)
@@ -1834,9 +1833,11 @@ if (ws) {
   const beforePrivateSponsor = sent.length
   ws.emit({ op: 0, s: 57, t: 'C2C_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-C2C', content: '赞助', author: { user_openid: 'PRIVATEUSER1' } } })
   await sleep(400)
-  const privateSponsor = sent.slice(beforePrivateSponsor).find((item) => item.target.endsWith('/v2/users/PRIVATEUSER1/messages') && item.body?.msg_id === 'EV-SPONSOR-C2C' && item.body?.msg_type === 0)
-  check('私聊说「赞助」也回谢并带图（闲聊关了也照常）', Boolean(privateSponsor)
-    && String(privateSponsor.body?.content ?? '').includes('谢谢赞助'), String(privateSponsor?.body?.content ?? '').slice(0, 160))
+  const privateSponsor = sent.slice(beforePrivateSponsor).find((item) => item.target.endsWith('/v2/users/PRIVATEUSER1/messages') && item.body?.msg_id === 'EV-SPONSOR-C2C')
+  check('私聊说「赞助」也回谢并带图（图文同一条）', Boolean(privateSponsor)
+    && privateSponsor?.body?.msg_type === 2
+    && String(privateSponsor.body?.markdown?.content ?? '').includes('谢谢赞助'),
+    JSON.stringify({ type: privateSponsor?.body?.msg_type, md: String(privateSponsor?.body?.markdown?.content ?? '').slice(0, 120) }))
   await call('/qq-free/config', 'POST', { privateChatEnabled: true })
 
   // 回归：群开关是唯一真相——开启功能后立刻生效，不改全局设置也不会被误判成关闭
@@ -2122,8 +2123,10 @@ if (napcatSocket) {
   const napcatInfoMarkdown = String(napcatInfoImage?.body?.markdown?.content ?? '')
   const napcatInfoText = String(napcatInfoReply?.body?.content ?? '')
   check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoMarkdown.includes('![头像 #100px #100px](https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640)') && !napcatInfoMarkdown.includes('example.com'), napcatInfoMarkdown)
-  check('NapCat 头像和获取信息分两条发出', napcatInfoReply?.body?.msg_type === 0
-    && napcatInfoText.includes('QQ号：3998645939') && Boolean(napcatInfoImage), JSON.stringify({ text: napcatInfoText.slice(0, 80), hasImage: Boolean(napcatInfoImage) }))
+  check('NapCat 头像和获取信息在同一条消息里', napcatInfoReply?.body?.msg_type === 2
+    && String(napcatInfoReply?.body?.markdown?.content ?? '').includes('QQ号：3998645939')
+    && String(napcatInfoReply?.body?.markdown?.content ?? '').includes('![头像 #100px #100px]'),
+    JSON.stringify({ type: napcatInfoReply?.body?.msg_type, md: String(napcatInfoReply?.body?.markdown?.content ?? '').slice(0, 120) }))
 
   // 情况一：QQ 号来自本地成员记录（NapCat 申请列表里没有这个人）→ 也要查一次资料卡
   const beforeJoinLevel = sent.length
