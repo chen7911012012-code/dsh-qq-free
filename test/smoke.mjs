@@ -2574,7 +2574,7 @@ if (napcatSocket) {
   check('本人撤回普通消息 → 正常复述内容', recallOwnText.includes('对方已撤回') && recallOwnText.includes('今天晚饭吃什么'),
     JSON.stringify(recallOwnText))
 
-  // ② 管理员撤回别人的消息 → 只提示「有消息被撤回」，不复述内容
+  // ② 管理员撤回别人的消息 → 完全不管（不复述、也不提示）
   napcatSocket.emit({
     post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-OTHER-1',
     user_id: 3998645939, time: recallNow,
@@ -2589,11 +2589,11 @@ if (napcatSocket) {
     user_id: 3998645939, operator_id: 3888888888, message_id: 'RECALL-OTHER-1',
   })
   await sleep(350)
-  const recallOtherMsg = sent.slice(beforeRecallOther).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
-  const recallOtherText = String(recallOtherMsg?.body?.content ?? recallOtherMsg?.body?.markdown?.content ?? '')
-  check('他人撤回 → 只提示有消息被撤回', recallOtherText.includes('有消息被撤回'), JSON.stringify(recallOtherText))
-  check('他人撤回 → 不复述原文', !recallOtherText.includes('这句话会被管理员撤掉') && !recallOtherText.includes('对方已撤回'),
-    JSON.stringify(recallOtherText))
+  const recallOtherReplies = sent.slice(beforeRecallOther).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  check('他人撤回（撤回别人消息）→ 群里完全没反应', recallOtherReplies.length === 0,
+    JSON.stringify(recallOtherReplies.map((item) => item.body?.content)))
+  check('他人撤回 → 不复述原文', !recallOtherReplies.some((item) => String(item.body?.content ?? '').includes('这句话会被管理员撤掉')),
+    JSON.stringify(recallOtherReplies.map((item) => item.body?.content)))
 
   // ③ 本人撤回广告/违规内容 → 只提示，不复述原文
   napcatSocket.emit({
