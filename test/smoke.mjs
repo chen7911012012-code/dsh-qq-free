@@ -491,6 +491,28 @@ result = await call('/qq-free/send', 'POST', { targetId, text: '带@的发言', 
 const mentionCall = sent.filter((item) => item.target.endsWith('/messages')).at(-1)
 check('自由发言可 @ 群成员', result.status === 200 && mentionCall?.body?.msg_type === 2 && mentionCall?.body?.markdown?.content.includes('<qqbot-at-user id="MENTION123456"/>'), JSON.stringify(mentionCall?.body))
 
+// 超过平台单条上限（1500 字）自动分段发送，不报错、不丢内容
+{
+  const beforeLong = sent.length
+  const longText = '这是一段很长的内容，用来验证自动分段。'.repeat(120) // 约 2400 字
+  const longResult = await call('/qq-free/send', 'POST', { targetId, text: longText })
+  const longCalls = sent.slice(beforeLong).filter((item) => item.target.endsWith('/messages'))
+  check('超长消息自动分段发送（不报错）', longResult.status === 200 && longCalls.length >= 2,
+    JSON.stringify({ status: longResult.status, calls: longCalls.length, error: longResult.body?.error }))
+  const joined = longCalls.map((item) => String(item.body?.content ?? '')).join('')
+  check('分段后内容完整不丢字', joined.replace(/\s/g, '') === longText.replace(/\s/g, ''),
+    JSON.stringify({ expected: longText.length, got: joined.length }))
+  check('每段都不超过 1500 字', longCalls.every((item) => String(item.body?.content ?? '').length <= 1500),
+    JSON.stringify(longCalls.map((item) => String(item.body?.content ?? '').length)))
+  // 分段时 @ 只挂在第一段，避免重复提醒
+  const beforeLongMention = sent.length
+  await call('/qq-free/send', 'POST', { targetId, text: '分段@测试。'.repeat(250), mention: 'MENTION123456' })
+  const longMentionCalls = sent.slice(beforeLongMention).filter((item) => item.target.endsWith('/messages'))
+  const mentionCount = longMentionCalls.filter((item) => JSON.stringify(item.body).includes('MENTION123456')).length
+  check('分段发送时 @ 只出现在第一段', longMentionCalls.length >= 2 && mentionCount === 1,
+    JSON.stringify({ calls: longMentionCalls.length, mentionCount }))
+}
+
 const mediaUploadsBefore = sent.length
 result = await call('/qq-free/send-media', 'POST', { targetId, type: 1, url: 'https://example.com/sticker.gif' })
 const mediaUpload = sent.slice(mediaUploadsBefore).find((item) => item.target.endsWith('/files'))
@@ -2091,11 +2113,13 @@ if (napcatSocket) {
   })
   await sleep(500)
   const napcatInfoCalls = sent.slice(beforeNapcatInfo)
-  const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT')
-  const napcatInfoMarkdown = String(napcatInfoReply?.body?.markdown?.content ?? '')
+  const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT' && item.body?.msg_type === 0)
+  const napcatInfoImage = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 2)
+  const napcatInfoMarkdown = String(napcatInfoImage?.body?.markdown?.content ?? '')
+  const napcatInfoText = String(napcatInfoReply?.body?.content ?? '')
   check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoMarkdown.includes('![头像 #100px #100px](https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640)') && !napcatInfoMarkdown.includes('example.com'), napcatInfoMarkdown)
-  check('NapCat 头像和获取信息合并在一条消息里', napcatInfoReply?.body?.msg_type === 2
-    && napcatInfoMarkdown.includes('QQ号：3998645939'), JSON.stringify(napcatInfoReply?.body))
+  check('NapCat 头像和获取信息分两条发出', napcatInfoReply?.body?.msg_type === 0
+    && napcatInfoText.includes('QQ号：3998645939') && Boolean(napcatInfoImage), JSON.stringify({ text: napcatInfoText.slice(0, 80), hasImage: Boolean(napcatInfoImage) }))
 
   // 情况一：QQ 号来自本地成员记录（NapCat 申请列表里没有这个人）→ 也要查一次资料卡
   const beforeJoinLevel = sent.length
