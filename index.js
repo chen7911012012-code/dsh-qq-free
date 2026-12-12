@@ -5675,16 +5675,18 @@ export async function apply(ctx, config) {
    *   2. 全局 flag 只作为「功能总开关」，reconcile 会按群开关自动置为 true
    *   3. 全局名单不再参与判断，只由 reconcile 派生维护，供界面展示
    */
-  // 全局 flag 键（功能总开关）：只包含「群功能开关」里有的功能
+  // 全局 flag 键（功能总开关）：群管理卡片上有全局开关的功能
   const FEATURE_FLAG_KEYS = {
     welcome: 'welcomeEnabled',
+    joinNotice: 'joinNoticeEnabled',
     joinVerify: 'joinVerifyEnabled',
     fortune: 'fortuneEnabled',
     moderation: 'moderationEnabled',
   }
-  // 全局名单键（派生数据，只用于界面展示）
+  // 全局名单键（派生数据，只用于界面展示；null = 这个功能没有按群名单）
   const FEATURE_GROUP_KEYS = {
     welcome: 'welcomeGroups',
+    joinNotice: null,
     joinVerify: 'joinVerifyGroups',
     fortune: 'fortuneGroups',
     moderation: 'moderationGroups',
