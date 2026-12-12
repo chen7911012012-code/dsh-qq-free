@@ -881,22 +881,34 @@ export function createChatChannel(deps) {
           msg_type: 0,
         })
         sent += 1
-        // 带头像/配图的回复（签到、赞助等）：文字先引用发出，再补一条图片消息（同样引用原消息）
-        if (index === 0 && avatar.length > 0 && typeof uploadMedia === 'function') {
-          const textId = textBody && typeof textBody.id === 'string' ? textBody.id : ''
+        // 带头像/配图的回复（签到、赞助等）：文字先引用发出，再补一条图片消息
+        if (index === 0 && avatar.length > 0) {
           try {
-            const fileInfo = String(await uploadMedia(openid, String(options.avatarFile ?? '').length > 0 ? { path: String(options.avatarFile) } : avatar) ?? '')
-            if (fileInfo.length > 0) {
-              await apiRequest(token, 'POST', path, {
-                msg_id: msgId,
-                msg_seq: nextSeq(),
-                msg_type: 7,
-                media: { file_info: fileInfo },
-                ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
-              })
-            }
+            await apiRequest(token, 'POST', path, {
+              msg_id: msgId,
+              msg_seq: nextSeq(),
+              msg_type: 2,
+              markdown: { content: avatarMarkdown('', avatar, avatarImage), force_verify_image_resource: true },
+            })
           } catch (error) {
-            logger.warn(`qq-free channel: 配图发送失败，文字已发出: ${error instanceof Error ? error.message : String(error)}`)
+            logger.warn(`qq-free channel: 配图消息被拒，尝试上传后重发: ${error instanceof Error ? error.message : String(error)}`)
+            const textId = textBody && typeof textBody.id === 'string' ? textBody.id : ''
+            if (typeof uploadMedia === 'function') {
+              try {
+                const fileInfo = String(await uploadMedia(openid, String(options.avatarFile ?? '').length > 0 ? { path: String(options.avatarFile) } : avatar) ?? '')
+                if (fileInfo.length > 0) {
+                  await apiRequest(token, 'POST', path, {
+                    msg_id: msgId,
+                    msg_seq: nextSeq(),
+                    msg_type: 7,
+                    media: { file_info: fileInfo },
+                    ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
+                  })
+                }
+              } catch (uploadError) {
+                logger.warn(`qq-free channel: 配图发送失败，文字已发出: ${uploadError instanceof Error ? uploadError.message : String(uploadError)}`)
+              }
+            }
           }
         }
         continue
