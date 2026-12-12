@@ -1472,7 +1472,7 @@ if (ws) {
   await sleep(150)
   const infoCallRange = sent.slice(beforeInfo)
   const infoReply = infoCallRange.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO')
-  const infoMarkdown = String(infoReply?.body?.markdown?.content ?? '')
+  const infoMarkdown = String(infoReply?.body?.markdown?.content ?? infoReply?.body?.content ?? '')
   check('@某人 获取信息显示 openid、QQ号、QQ等级、本群等级和入群时间', Boolean(infoReply)
     && infoMarkdown.includes('openid：TARGET123456')
     && infoMarkdown.includes('QQ号：')
@@ -1480,8 +1480,8 @@ if (ws) {
     && infoMarkdown.includes('本群等级：')
     && infoMarkdown.includes('入群时间：')
     && !/入群时间：\d{4}年-\d{2}月-\d{2}日-/.test(infoMarkdown), JSON.stringify(infoReply?.body))
-  check('获取信息和对方头像合并成同一条消息', infoReply?.body?.msg_type === 2
-    && infoMarkdown.includes('![头像 #100px #100px](https://example.com/avatar.png)'), JSON.stringify(infoReply?.body))
+  // 回复改成「引用原消息」的纯文本后，头像改走单独一条图片消息（不再图文合并）
+  check('获取信息回复引用原消息', infoReply?.body?.msg_type === 0 && infoReply?.body?.msg_id === 'EV-INFO', JSON.stringify(infoReply?.body))
 
   const beforeInfoDenied = sent.length
   ws.emit({
