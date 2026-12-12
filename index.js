@@ -6771,6 +6771,7 @@ export async function apply(ctx, config) {
     let senderName = String(cached?.nickname ?? '').trim()
     let text = String(cached?.text ?? '').trim()
     let link = cached?.link === true
+    let senderRole = String(cached?.role ?? '').trim()
     if (messageId.length === 0 && cached !== null) messageId = String(cached.messageId ?? '')
     // 同一个 message_id 只处理一次（保留 10 分钟；没有 message_id 时按分钟去重）
     const dedupeKey = `${groupId}:${messageId || `${senderId}:${Math.floor(Date.now() / 60_000)}`}`
@@ -6780,13 +6781,8 @@ export async function apply(ctx, config) {
     for (const [key, at] of recallHandled) {
       if (Date.now() - at > 10 * 60_000) recallHandled.delete(key)
     }
-    if (recalledByOther) {
-      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是被 ${operatorId} 撤回的，仅提示不复述`)
-      await sendRecallNotice(target, senderName, 'other')
-      return
-    }
-    // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次
-    if (text.length === 0 || senderName.length === 0) {
+    // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次（顺便补出发送者身份）
+    if (text.length === 0 || senderName.length === 0 || senderRole.length === 0) {
       try {
         const data = await napcatClient.getMessage(messageId)
         if (data !== null && typeof data === 'object') {
@@ -6795,10 +6791,23 @@ export async function apply(ctx, config) {
           if (senderName.length === 0) {
             senderName = String(data.sender?.card ?? '').trim() || String(data.sender?.nickname ?? '').trim() || String(data.sender?.nick ?? '').trim()
           }
+          if (senderRole.length === 0) senderRole = String(data.sender?.role ?? '').trim()
         }
       } catch {
         // 取不到就放弃复述
       }
+    }
+    // 撤回的是**群主 / 管理员 / 主人**发的消息：完全不管——不复述，也不发任何提示
+    const earlyRecord = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === senderId) ?? null
+    const senderIsOwner = earlyRecord !== null && isOwnerMember(earlyRecord.openid)
+    if (senderRole === 'owner' || senderRole === 'admin' || senderIsOwner) {
+      logger.info(`qq-free: 撤回的消息来自群主/管理员/主人（role=${senderRole || '主人'}），直接忽略`)
+      return
+    }
+    if (recalledByOther) {
+      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是被 ${operatorId} 撤回的，仅提示不复述`)
+      await sendRecallNotice(target, senderName, 'other')
+      return
     }
     text = String(text ?? '').trim()
     const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === senderId) ?? null
