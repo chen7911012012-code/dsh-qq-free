@@ -2055,23 +2055,27 @@ if (napcatSocket) {
     JSON.stringify(sent.slice(beforeWlHit).map((item) => ({ t: item.target, b: item.body }))))
   check('名单命中结果写进状态', (await call('/qq-free/state')).body.joinWhitelist?.last?.result === 'approved')
 
-  // 名单外的人：什么都不做（不自动同意、也不在群里发任何提示）
+  // 名单外的 QQ 号（把名单换掉，3998645939 就不在名单里了）→ 什么都不做，照旧走原流程
+  await sleep(2200)
+  whitelistText = '111111111\n222222222'
   const beforeWlMiss = sent.length
   ws.emit({
     op: 0, s: 95, t: 'GROUP_JOIN_REQUEST',
-    d: { group_openid: GROUP, member_openid: 'WLOUTSIDER1', join_request_id: 'JOINWL2', username: '名单外的人' },
+    d: { group_openid: GROUP, member_openid: 'TARGET123456', join_request_id: 'JOINWL2', username: '目标' },
   })
   await sleep(500)
   const wlMissCalls = sent.slice(beforeWlMiss)
-  check('不在名单里的申请不自动同意', !wlMissCalls.some((item) => item.target.includes('/approval_join_request/WLOUTSIDER1')))
+  check('不在名单里的申请不自动同意', !wlMissCalls.some((item) => item.target.includes('/approval_join_request/TARGET123456')))
   // 名单外的申请人照旧走原来的流程：只有一条普通的入群申请通知，不提「名单」这回事
   const wlMissTexts = wlMissCalls.map((item) => String(item.body?.content ?? item.body?.markdown?.content ?? ''))
   check('不在名单里的申请不提名单（照旧只发普通申请通知）',
     wlMissTexts.every((text) => !/名单/.test(text)) && wlMissTexts.some((text) => text.includes('新入群申请')),
     JSON.stringify(wlMissTexts))
-  check('名单外结果记录为 not-in-list', (await call('/qq-free/state')).body.joinWhitelist?.last?.result !== 'approved')
+  check('名单外结果记录为 not-in-list', (await call('/qq-free/state')).body.joinWhitelist?.last?.result === 'not-in-list')
 
   // 链接内容更新（名单里加人）→ 下一次申请按需刷新，立刻生效
+  // （每次申请都会拉最新名单，只做 2 秒合并，所以这里等一下再改链接）
+  await sleep(2200)
   whitelistText = '3998645939\n3888888888'
   const beforeWlNew = sent.length
   ws.emit({
@@ -2083,6 +2087,7 @@ if (napcatSocket) {
     JSON.stringify(sent.slice(beforeWlNew).map((item) => ({ t: item.target, b: item.body }))))
 
   // 手动刷新 / 核对接口
+  await sleep(2200)
   whitelistText = '3998645939'
   const wlRefresh = await call('/qq-free/join-whitelist', 'POST', { action: 'refresh' })
   check('手动刷新名单', wlRefresh.status === 200 && wlRefresh.body.joinWhitelist?.count === 1, JSON.stringify(wlRefresh.body))
