@@ -45,8 +45,8 @@ const QQ_MIN_LEN = 5
 const QQ_MAX_LEN = 11
 /** 明确标注 QQ 的写法：qq:123456 / QQ号：123456 / qq 123456 / 扣扣123456 */
 const LABELED_QQ = /(?:qq|扣扣|企鹅号|腾讯qq)\s*(?:号|号码|是|为|[:：=#\-—\s])*\s*(\d{5,11})(?!\d)/gi
-/** 明显不是 QQ 号的上下文：编号 / 订单 / 单号 / ID / 工号 / 学号 / 手机 / 电话 */
-const NOT_QQ_LABEL = /(?:编号|订单|单号|工号|学号|卡号|流水号|手机号?|电话|身份证|id|no\.?)\s*[:：=#\-—]?\s*$/i
+/** 明显不是 QQ 号的上下文：编号 / 订单 / 单号 / 工号 / 学号 / 手机 / 电话 */
+const NOT_QQ_LABEL = /(?:编号|订单|单号|工号|学号|卡号|流水号|手机号?|电话|身份证)\s*[:：=#\-—]?\s*$/i
 
 function isValidQQ(value) {
   const qq = String(value ?? '').trim()
@@ -64,16 +64,14 @@ function looksLikeStandaloneNumber(text, start, end) {
   // 前后紧挨字母数字：是更长标识符的一部分
   if (/[A-Za-z0-9]/.test(text[start - 1] ?? '')) return false
   if (/[A-Za-z0-9]/.test(text[end] ?? '')) return false
-  // 版本号 / 小数：前面或后面紧跟 . 或 ,
-  if (/[.,]$/.test(before)) return false
-  if (/^[.,]/.test(after)) return false
-  // 日期 2026-12-12 / 时间 10:30：前后是 - 或 :
+  // 小数：前面或后面紧跟点（逗号是名单分隔符，不算）
+  if (before.endsWith('.')) return false
+  if (after.startsWith('.')) return false
+  // 日期 2026-12-12 / 时间 10:30：前后都是 - 或 :
   if (/[-:：]$/.test(before) && /^[-:：]/.test(after)) return false
-  if (/[-–—]$/.test(before) || /^[-–—]/.test(after)) {
-    // 单纯破折号连接也可能是「QQ-123456」，只有两边都是数字才排除
-    if (/\d[-–—]$/.test(before) || /^[-–—]\d/.test(after)) return false
-  }
-  // 前面是「编号/订单/工号/ID」这类标注：不是 QQ 号
+  // 连字符连接两个数字（2026-12-12 的片段）：排除
+  if (/\d[-–—]$/.test(before) || /^[-–—]\d/.test(after)) return false
+  // 前面是「编号/订单/工号/手机/电话」这类标注：不是 QQ 号
   if (NOT_QQ_LABEL.test(before)) return false
   // 前面是 # 或 No：通常是序号
   if (/(?:#|№)\s*$/.test(before)) return false
