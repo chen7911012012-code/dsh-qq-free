@@ -2693,6 +2693,40 @@ export async function apply(ctx, config) {
     // 先补 QQ号/资料卡等级：等级门槛和入群问答都要用到
     await enrichJoinRequest(entry).catch(() => {})
 
+    // 名单链接自动同意：申请人 QQ 号在链接给的名单里就直接同意；不在名单里不动，继续走后面的流程。
+    // 只在主网页/面板里开启，分群网页没有这一项。
+    if (joinWhitelist.status().enabled === true && String(liveConfig.joinWhitelistUrl ?? '').trim().length > 0) {
+      try {
+        const verdict = await joinWhitelist.match(entry.qq)
+        if (verdict.matched === true) {
+          await autoApproveJoinRequest(entry, `名单链接命中（QQ ${entry.qq}）`)
+          state.lastWhitelistAudit = {
+            at: new Date().toISOString(),
+            groupOpenid: entry.groupOpenid,
+            memberOpenid: entry.memberOpenid,
+            username: entry.username || '',
+            qq: entry.qq,
+            result: 'approved',
+            count: verdict.count,
+          }
+          persistState()
+          return
+        }
+        state.lastWhitelistAudit = {
+          at: new Date().toISOString(),
+          groupOpenid: entry.groupOpenid,
+          memberOpenid: entry.memberOpenid,
+          username: entry.username || '',
+          qq: entry.qq,
+          result: verdict.reason === 'no-qq' ? 'no-qq' : 'not-in-list',
+          count: verdict.count,
+        }
+        persistState()
+      } catch (error) {
+        logger.warn(`qq-free whitelist: 名单核对出错，转人工 ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
     // GitHub star 审核优先：开了就按 star 结果决定（通过自动同意；不通过提示并转人工）
     const starRule = getJoinStarRule(entry.groupOpenid)
     if (starRule !== null) {
@@ -7746,6 +7780,36 @@ export async function apply(ctx, config) {
       })
       return { saved: true }
     },
+    // 名单链接自动同意入群：save / refresh / test（只在主网页/面板里用）
+    async joinWhitelist(body) {
+      const action = String(body.action ?? 'save')
+      if (action === 'save') {
+        const url = String(body.url ?? '').trim().slice(0, 500)
+        const enabled = body.enabled === true
+        if (enabled && url.length === 0) throw new Error('开启前请先填名单链接')
+        if (url.length > 0 && !/^https?:\/\//i.test(url)) throw new Error('名单链接必须以 http:// 或 https:// 开头')
+        const patch = { joinWhitelistEnabled: enabled, joinWhitelistUrl: url }
+        if (body.intervalMinutes !== undefined) patch.joinWhitelistIntervalMinutes = body.intervalMinutes
+        saveConfigPatch(patch)
+        // 保存后立刻拉一次，界面上马上能看到「名单里有多少个 QQ 号」
+        if (url.length > 0) {
+          try {
+            await joinWhitelist.refresh()
+          } catch {
+            // 拉取失败不影响保存，状态里会显示错误
+          }
+        }
+        return { saved: true, joinWhitelist: joinWhitelist.status() }
+      }
+      if (action === 'refresh') return { joinWhitelist: await joinWhitelist.refresh() }
+      if (action === 'test') {
+        const qq = String(body.qq ?? '').trim()
+        if (!/^\d{5,12}$/.test(qq)) throw new Error('填一个 QQ 号来核对')
+        const verdict = await joinWhitelist.match(qq)
+        return { result: { qq, ...verdict } }
+      }
+      return { joinWhitelist: joinWhitelist.status() }
+    },
     joinVerifySkip(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
       const memberOpenid = String(body.memberOpenid ?? '').trim()
@@ -8906,6 +8970,18 @@ export async function apply(ctx, config) {
     logger,
   })
 
+  // 名单链接（QQ 号会随时更新）：定时刷新 + 入群申请到来时按需刷新
+  const joinWhitelist = createJoinWhitelist({
+    getConfig: () => liveConfig,
+    logger,
+  })
+
+  ctx.effect(() => {
+    if (liveConfig.joinWhitelistEnabled !== true) return () => {}
+    safeBackground(joinWhitelist.refresh(), '名单链接首次拉取')
+    return joinWhitelist.startTimer()
+  }, 'qq-free.join-whitelist')
+
   const oneBotLogin = createOneBotLogin({ logger })
 
   const cloud = createCloudSync({
@@ -9347,6 +9423,11 @@ export async function apply(ctx, config) {
         stats: state.statsGitHub ?? { checked: 0, approved: 0, warned: 0 },
         last: state.lastStarAudit ?? null,
         github: githubStar.status(),
+      },
+      // 名单链接自动同意入群（只在主网页/面板里配置，分群网页不显示）
+      joinWhitelist: {
+        ...joinWhitelist.status(),
+        last: state.lastWhitelistAudit ?? null,
       },
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true,
