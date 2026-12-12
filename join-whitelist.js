@@ -27,15 +27,65 @@ const MIN_REFRESH_GAP_MS = 2_000
 /** 缓存里最多留多少个不同链接（群很多、链接又常改时防止无限增长） */
 const MAX_CACHE_ENTRIES = 200
 
-/** 从任意文本里捞出 QQ 号（5–12 位数字，前后不能紧挨数字）。 */
-export function extractQQNumbers(input) {
-  const found = new Set()
-  const push = (value) => {
-    const qq = String(value ?? '').trim()
-    if (/^\d{5,12}$/.test(qq)) found.add(qq)
+/**
+ * 从任意文本里捞出 QQ 号。
+ *
+ * 严格规则（宁缺毋滥，绝不把别处的数字当 QQ 号）：
+ *   1. QQ 号是 5–11 位数字（12 位已超出现行 QQ 号长度）。
+ *   2. 前后不能紧挨数字或英文字母（避免从 20 位订单号 / 哈希里截一段）。
+ *   3. 不能是「明显是别的编号」的数字：
+ *      - 前后紧邻 . , 小数点、版本号（v1.2.3）、日期（2026-12-12）、时间（10:30）
+ *      - 纯 13 位以上（手机号/身份证/时间戳）已被长度排除
+ *      - 前面是 # / No. / 编号 / ID / 订单 等标注的编号
+ *   4. 带前缀的（qq:123 / QQ号 123 / 用户123）是明确标注的 QQ 号，直接采纳。
+ *   5. 如果文本里存在明确标注的 QQ 号，就只信标注过的那些，不再把裸数字当 QQ 号
+ *      （例如一份表格里既有 QQ 又有工号，标了 QQ 的才认）。
+ */
+const QQ_MIN_LEN = 5
+const QQ_MAX_LEN = 11
+/** 明确标注 QQ 的写法：qq:123456 / QQ号：123456 / qq 123456 / 扣扣123456 */
+const LABELED_QQ = /(?:qq|扣扣|企鹅号|腾讯qq)\s*(?:号|号码|是|为|[:：=#\-—\s])*\s*(\d{5,11})(?!\d)/gi
+/** 明显不是 QQ 号的上下文：编号 / 订单 / 单号 / ID / 工号 / 学号 / 手机 / 电话 */
+const NOT_QQ_LABEL = /(?:编号|订单|单号|工号|学号|卡号|流水号|手机号?|电话|身份证|id|no\.?)\s*[:：=#\-—]?\s*$/i
+
+function isValidQQ(value) {
+  const qq = String(value ?? '').trim()
+  if (!/^\d+$/.test(qq)) return false
+  if (qq.length < QQ_MIN_LEN || qq.length > QQ_MAX_LEN) return false
+  // QQ 号不以 0 开头
+  if (qq.startsWith('0')) return false
+  return true
+}
+
+/** 判断某个数字在原文里的位置是否「像一个独立存在的 QQ 号」。 */
+function looksLikeStandaloneNumber(text, start, end) {
+  const before = text.slice(Math.max(0, start - 12), start)
+  const after = text.slice(end, Math.min(text.length, end + 12))
+  // 前后紧挨字母数字：是更长标识符的一部分
+  if (/[A-Za-z0-9]/.test(text[start - 1] ?? '')) return false
+  if (/[A-Za-z0-9]/.test(text[end] ?? '')) return false
+  // 版本号 / 小数：前面或后面紧跟 . 或 ,
+  if (/[.,]$/.test(before)) return false
+  if (/^[.,]/.test(after)) return false
+  // 日期 2026-12-12 / 时间 10:30：前后是 - 或 :
+  if (/[-:：]$/.test(before) && /^[-:：]/.test(after)) return false
+  if (/[-–—]$/.test(before) || /^[-–—]/.test(after)) {
+    // 单纯破折号连接也可能是「QQ-123456」，只有两边都是数字才排除
+    if (/\d[-–—]$/.test(before) || /^[-–—]\d/.test(after)) return false
   }
+  // 前面是「编号/订单/工号/ID」这类标注：不是 QQ 号
+  if (NOT_QQ_LABEL.test(before)) return false
+  // 前面是 # 或 No：通常是序号
+  if (/(?:#|№)\s*$/.test(before)) return false
+  return true
+}
+
+export function extractQQNumbers(input) {
   const raw = String(input ?? '')
-  // 先按 JSON 解析（数组 / 对象 / 数组套对象都能吃到）
+  const labeled = new Set()
+  const plain = new Set()
+
+  // 第一遍：JSON（数组 / 对象 / 数组套对象）
   let parsed = null
   const text = raw.trim()
   if (text.startsWith('{') || text.startsWith('[')) {
@@ -45,25 +95,45 @@ export function extractQQNumbers(input) {
       parsed = null
     }
   }
-  if (parsed !== null) {
-    const walk = (node, depth) => {
-      if (depth > 6 || node === null || node === undefined) return
-      if (typeof node === 'number') { push(node); return }
-      if (typeof node === 'string') {
-        const direct = node.trim()
-        if (/^\d{5,12}$/.test(direct)) push(direct)
-        else for (const hit of direct.matchAll(/(?<!\d)(\d{5,12})(?!\d)/g)) push(hit[1])
-        return
-      }
-      if (Array.isArray(node)) { for (const item of node) walk(item, depth + 1); return }
-      if (typeof node === 'object') { for (const value of Object.values(node)) walk(value, depth + 1) }
+  const collectFromValue = (node, depth) => {
+    if (depth > 6 || node === null || node === undefined) return
+    if (typeof node === 'number') {
+      // 纯数字字段：只接受长度合法的整数（浮点数多半是别的数值）
+      if (Number.isInteger(node) && isValidQQ(String(node))) plain.add(String(node))
+      return
     }
-    walk(parsed, 0)
+    if (typeof node === 'string') {
+      const direct = node.trim()
+      if (isValidQQ(direct)) { plain.add(direct); return }
+      collectFromText(direct)
+      return
+    }
+    if (Array.isArray(node)) { for (const item of node) collectFromValue(item, depth + 1); return }
+    if (typeof node === 'object') { for (const value of Object.values(node)) collectFromValue(value, depth + 1) }
   }
-  if (found.size === 0) {
-    for (const hit of raw.matchAll(/(?<!\d)(\d{5,12})(?!\d)/g)) push(hit[1])
+  function collectFromText(value) {
+    const source = String(value ?? '')
+    // 明确标注的 QQ 号：优先采纳
+    for (const hit of source.matchAll(LABELED_QQ)) {
+      if (isValidQQ(hit[1])) labeled.add(hit[1])
+    }
+    // 裸数字：要求上下文干净
+    for (const hit of source.matchAll(/(?<![A-Za-z0-9])(\d{5,11})(?![A-Za-z0-9])/g)) {
+      const qq = hit[1]
+      if (!isValidQQ(qq)) continue
+      const start = hit.index ?? 0
+      if (!looksLikeStandaloneNumber(source, start, start + qq.length)) continue
+      plain.add(qq)
+    }
   }
-  return found
+
+  if (parsed !== null) collectFromValue(parsed, 0)
+  else collectFromText(raw)
+  // JSON 里如果既有结构化的号又有文本，也把原文扫一遍兜底
+  if (parsed !== null && labeled.size === 0 && plain.size === 0) collectFromText(raw)
+
+  // 有明确标注的 QQ 号时，只信标注过的：避免把同一份名单里的工号/编号也算进来
+  return labeled.size > 0 ? labeled : plain
 }
 
 export function createJoinWhitelist({ getConfig, getRules, logger, fetchImpl }) {
