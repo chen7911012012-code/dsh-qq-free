@@ -293,20 +293,15 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
-        <div class="card-head"><strong>名单链接自动同意入群</strong></div>
-        <div class="muted">填一个名单链接（里面放 QQ 号，随时更新）。申请人 QQ 号在名单里就自动同意入群；不在名单里不做任何处理，照旧转人工。</div>
-        <label class="inline"><input type="checkbox" id="wlEnabled"> <span>启用名单链接自动同意</span></label>
-        <label>名单链接<input id="wlUrl" placeholder="https://...  （纯文本 / JSON / 网页都行，自动抓 5–12 位 QQ 号）"></label>
+        <div class="card-head"><strong>名单链接自动同意入群（每群独立）</strong></div>
+        <div class="muted">填一个名单链接（里面放 QQ 号，随时更新）。申请人 QQ 号在名单里就自动同意入群；不在名单里不做任何处理，照旧转人工。每个群的链接分开配，不会混。</div>
+        <div class="list" id="joinWhitelistList"></div>
+        <div class="split"></div>
         <div class="row">
-          <label>刷新间隔（分钟）<input id="wlInterval" type="number" min="1" max="1440"></label>
-          <button id="wlSave">保存</button>
-          <button class="ghost" id="wlRefresh">立即刷新名单</button>
+          <label>后台刷新间隔（分钟）<input id="wlInterval" type="number" min="1" max="1440"></label>
+          <button id="wlIntervalSave">保存刷新间隔</button>
         </div>
         <div class="muted" id="wlStatus"></div>
-        <div class="row">
-          <input id="wlTestQq" placeholder="输入 QQ 号核对是否在名单里">
-          <button class="ghost" id="wlTest">核对</button>
-        </div>
         <div class="notice hidden" id="joinWhitelistNotice"></div>
       </div>
 
@@ -757,6 +752,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   var jaEdit = {}
   var jlEdit = {}
   var jsEdit = {}
+  var jwEdit = {}
 
   var $ = function (id) { return document.getElementById(id) }
 
@@ -1409,22 +1405,76 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (document.activeElement !== $('starUserMissing')) $('starUserMissing').value = starTexts.userMissing || ''
     if (document.activeElement !== $('starNeedStar')) $('starNeedStar').value = starTexts.needStar || ''
 
-    // 名单链接自动同意入群
-    var wl = state.joinWhitelist || {}
-    if (document.activeElement !== $('wlEnabled')) $('wlEnabled').checked = wl.enabled === true
-    if (document.activeElement !== $('wlUrl')) $('wlUrl').value = wl.url || ''
-    if (document.activeElement !== $('wlInterval')) $('wlInterval').value = wl.intervalMinutes || 5
-    var wlLines = []
-    wlLines.push(wl.enabled ? '已启用' : '未启用')
-    wlLines.push('名单内 QQ 号：' + (wl.count || 0) + ' 个')
-    if (wl.fetchedAt) wlLines.push('上次拉取：' + fmtTime(wl.fetchedAt) + (wl.stale ? '（已过期，下次申请会重新拉）' : ''))
-    if (wl.error) wlLines.push('上次错误：' + wl.error)
-    var wlLast = wl.last
-    if (wlLast) {
-      var resultText = wlLast.result === 'approved' ? '已自动同意' : wlLast.result === 'no-qq' ? '没拿到 QQ 号' : '不在名单里'
-      wlLines.push('最近一次：' + resultText + ' · QQ ' + (wlLast.qq || '未知') + ' · ' + fmtTime(wlLast.at))
-    }
-    $('wlStatus').textContent = wlLines.join(' · ')
+    // 名单链接自动同意入群（每群独立）
+    var jwList = $('joinWhitelistList')
+    jwList.innerHTML = ''
+    var jwInfo = state.joinWhitelist || {}
+    groupTargets().forEach(function (t) {
+      var rule = (state.joinWhitelistRules || {})[t.openid]
+      var draft = jwEdit[t.openid] || {
+        enabled: rule ? rule.enabled === true : false,
+        url: rule ? String(rule.url || '') : '',
+      }
+      jwEdit[t.openid] = draft
+      var live = (jwInfo.perGroup || {})[t.openid] || {}
+      var div = document.createElement('div')
+      div.className = 'item'
+      var main = document.createElement('div')
+      main.className = 'item-main'
+      var q = document.createElement('div')
+      q.className = 'q'
+      q.textContent = t.name + (rule && rule.enabled ? ' · 已开启' : '')
+        + (live.enabled ? ' · 名单 ' + (Number(live.count) || 0) + ' 个' : '')
+      var row = document.createElement('label')
+      row.className = 'inline'
+      var cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.checked = draft.enabled === true
+      cb.onchange = function () { draft.enabled = cb.checked }
+      var span = document.createElement('span')
+      span.textContent = '启用本群名单自动同意'
+      row.appendChild(cb)
+      row.appendChild(span)
+      var url = document.createElement('input')
+      url.value = draft.url
+      url.placeholder = '名单链接，例如 https://example.com/qq-list.txt'
+      url.oninput = function () { draft.url = url.value }
+      main.appendChild(q)
+      main.appendChild(row)
+      main.appendChild(url)
+      if (live.error) {
+        var err = document.createElement('div')
+        err.className = 'a'
+        err.textContent = '上次拉取错误：' + live.error
+        main.appendChild(err)
+      }
+      div.appendChild(main)
+      var actions = document.createElement('div')
+      actions.className = 'item-actions'
+      actions.appendChild(btn('保存本群', 'sm', function () {
+        act('/api/joinWhitelist', { action: 'save', groupOpenid: t.openid, enabled: draft.enabled === true, url: draft.url || '' }, 'joinWhitelistNotice', '已保存「' + t.name + '」的名单设置')
+      }))
+      actions.appendChild(btn('刷新名单', 'sm ghost', function () {
+        act('/api/joinWhitelist', { action: 'refresh', groupOpenid: t.openid }, 'joinWhitelistNotice', '已刷新「' + t.name + '」的名单')
+      }))
+      actions.appendChild(btn('核对', 'sm ghost', function () {
+        var qq = window.prompt('输入要核对的 QQ 号')
+        if (!qq) return
+        act('/api/joinWhitelist', { action: 'test', groupOpenid: t.openid, qq: qq }, 'joinWhitelistNotice', '')
+          .then(function (result) {
+            var r = (result && result.result) || {}
+            notice('joinWhitelistNotice', r.matched === true
+              ? 'QQ ' + r.qq + ' 在「' + t.name + '」的名单里（共 ' + (r.count || 0) + ' 个）'
+              : 'QQ ' + (r.qq || '') + ' 不在「' + t.name + '」的名单里（' + (r.reason === 'no-qq' ? 'QQ 号格式不对' : '共 ' + (r.count || 0) + ' 个') + '）', r.matched === true ? 'ok' : 'err')
+          })
+      }))
+      div.appendChild(actions)
+      jwList.appendChild(div)
+    })
+    if (document.activeElement !== $('wlInterval')) $('wlInterval').value = Number(jwInfo.intervalMinutes) || 5
+    var wlLast = jwInfo.last
+    $('wlStatus').textContent = '后台每隔 ' + (Number(jwInfo.intervalMinutes) || 5) + ' 分钟预热一次名单；每次入群申请都会拉最新名单。'
+      + (wlLast ? ' 最近一次：' + (wlLast.result === 'approved' ? '已自动同意' : wlLast.result === 'no-qq' ? '没拿到 QQ 号' : '不在名单里') + '（QQ ' + (wlLast.qq || '未知') + ' · ' + fmtTime(wlLast.at) + '）' : '')
 
     // 违禁词
     if (state.moderation) {
@@ -2298,25 +2348,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       needStar: $('starNeedStar').value,
     }, 'joinStarNotice', '已保存提示文案')
   }
-  $('wlSave').onclick = function () {
-    act('/api/joinWhitelist', {
-      action: 'save',
-      enabled: $('wlEnabled').checked,
-      url: $('wlUrl').value,
-      intervalMinutes: Number($('wlInterval').value) || 5,
-    }, 'joinWhitelistNotice', '已保存名单链接设置')
-  }
-  $('wlRefresh').onclick = function () {
-    act('/api/joinWhitelist', { action: 'refresh' }, 'joinWhitelistNotice', '名单已刷新')
-  }
-  $('wlTest').onclick = function () {
-    act('/api/joinWhitelist', { action: 'test', qq: $('wlTestQq').value }, 'joinWhitelistNotice', '')
-      .then(function (result) {
-        var r = (result && result.result) || {}
-        notice('joinWhitelistNotice', r.matched === true
-          ? 'QQ ' + r.qq + ' 在名单里（共 ' + (r.count || 0) + ' 个）'
-          : 'QQ ' + (r.qq || '') + ' 不在名单里（' + (r.reason === 'no-qq' ? 'QQ 号格式不对' : '共 ' + (r.count || 0) + ' 个') + '）', r.matched === true ? 'ok' : 'err')
-      })
+  $('wlIntervalSave').onclick = function () {
+    act('/api/joinWhitelist', { action: 'save-interval', intervalMinutes: Number($('wlInterval').value) || 5 }, 'joinWhitelistNotice', '已保存刷新间隔')
   }
   $('modSave').onclick = function () {
     act('/api/config', {
