@@ -5896,10 +5896,13 @@ export async function apply(ctx, config) {
     for (const openid of groups) {
       const block = getGroupBlock(openid)
       if (block === null) {
-        // 没有 block 记录的群，旧行为是「全部允许」（isGroupFeatureBlocked 对无记录返回 false）。
-        // 这里按这个基线 + 全局设置做一次初始化；和「全部允许」一样就不建记录，避免悄悄改变行为。
+        // 没有 block 记录的群：按老行为初始化——四个全局功能按「群管理」里的设置来，
+        // 其它功能默认开启（和 isGroupFeatureBlocked 对无记录返回 false 一致）。
+        // 初始化结果和「全部开启」一样就不建记录，避免悄悄改变它的行为。
         const init = GROUP_FEATURES.filter((feature) => (
-          touched.includes(feature) ? globalShouldOn(feature, openid) : true
+          Object.prototype.hasOwnProperty.call(FEATURE_FLAG_KEYS, feature)
+            ? globalShouldOn(feature, openid)
+            : true
         ))
         if (init.length === GROUP_FEATURES.length) continue
         state.groupBlocks.push({
