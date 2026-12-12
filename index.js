@@ -204,10 +204,8 @@ const DEFAULT_CONFIG = {
   joinStarTextNeedUsername: '请填写 GitHub username 后再申请入群（在入群申请的问题里填你的 GitHub 用户名，例如 octocat）。',
   joinStarTextUserMissing: '没有在 GitHub 上找到用户 {user}，请确认用户名是否正确后重新申请。',
   joinStarTextNeedStar: '请先给项目点 star：{repo} ，点完后再申请一次入群。',
-  // 名单链接自动同意入群：链接里的 QQ 号会随时更新，名单里的申请人直接同意，不在名单里的照旧转人工。
-  // 只在主网页/面板里开启，分群网页不显示这一项。
-  joinWhitelistEnabled: false,
-  joinWhitelistUrl: '',
+  // 名单链接自动同意入群：每个群一份 { enabled, url }，链接里的 QQ 号会随时更新，
+  // 名单里的申请人直接同意，不在名单里的照旧转人工。主网页 / 面板 / 分群网页都能配（分群网页走申请）。
   joinWhitelistIntervalMinutes: 5,
   fortuneEnabled: true,
   fortuneGroups: [],
@@ -391,14 +389,10 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinVerifyEnabled') {
       out[key] = value === true || value === 'true'
-    } else if (key === 'joinWhitelistEnabled') {
-      out[key] = value === true || value === 'true'
     } else if (key === 'joinWhitelistIntervalMinutes') {
       const minutes = Number(value)
       if (!Number.isFinite(minutes)) continue
       out[key] = Math.max(1, Math.min(1440, Math.round(minutes)))
-    } else if (key === 'joinWhitelistUrl') {
-      out[key] = String(value ?? '').trim().slice(0, 500)
     } else if (key === 'inactiveCleanupEnabled') {
       out[key] = value === true || value === 'true'
     } else if (key === 'fortuneEnabled') {
@@ -801,6 +795,22 @@ export async function apply(ctx, config) {
   state.joinLevelRules = state.joinLevelRules !== null && typeof state.joinLevelRules === 'object' ? state.joinLevelRules : {}
   // 每个群独立的「GitHub star 审核」：{ enabled, repoUrl } —— 每个群的 GitHub 项目分开配
   state.joinStarRules = state.joinStarRules !== null && typeof state.joinStarRules === 'object' ? state.joinStarRules : {}
+  // 每个群独立的「名单链接自动同意入群」：{ enabled, url } —— 链接里的 QQ 号会随时更新
+  state.joinWhitelistRules = state.joinWhitelistRules !== null && typeof state.joinWhitelistRules === 'object'
+    ? state.joinWhitelistRules
+    : {}
+  for (const [key, rule] of Object.entries(state.joinWhitelistRules)) {
+    if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) {
+      delete state.joinWhitelistRules[key]
+      continue
+    }
+    const url = String(rule.url ?? '').trim().slice(0, 500)
+    state.joinWhitelistRules[key] = {
+      enabled: rule.enabled === true && /^https?:\/\//i.test(url),
+      url,
+      updatedAt: String(rule.updatedAt ?? ''),
+    }
+  }
   for (const [key, rule] of Object.entries(state.joinStarRules)) {
     if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) { delete state.joinStarRules[key]; continue }
     const repoUrl = String(rule.repoUrl ?? '').slice(0, 200)
@@ -906,6 +916,7 @@ export async function apply(ctx, config) {
     state.joinLevelRules = {}
     state.joinStarRules = {}
     // 名单链接（QQ 号名单）跟机器人账号无关：换账号保留，不用重新填链接
+    state.joinWhitelistRules = {}
     state.lastWhitelistAudit = null
     state.groupWelcomes = {}
     state.groupBlocks = []
@@ -2522,6 +2533,37 @@ export async function apply(ctx, config) {
     return { list: state.joinStarRules, status: githubStar.status() }
   }
 
+  /** 名单链接自动同意入群的规则（每群一份）：{ enabled, url } */
+  function getJoinWhitelistRule(groupOpenid) {
+    // 名单链接是独立开关：不要求本群开启「入群申请处理」，
+    // 否则用户在名单里却因为群功能没开而被挡在门外。
+    const rule = state.joinWhitelistRules[groupOpenid]
+    if (!rule || rule.enabled !== true) return null
+    const url = String(rule.url ?? '').trim()
+    if (url.length === 0 || !/^https?:\/\//i.test(url)) return null
+    return { enabled: true, url }
+  }
+
+  function saveJoinWhitelistRule({ groupOpenid, enabled, url }) {
+    const openid = assertGroupOpenid(groupOpenid)
+    const target = String(url ?? '').trim().slice(0, 500)
+    if (enabled === true && !/^https?:\/\//i.test(target)) {
+      throw new Error('要开启名单自动同意，请先填一个 http(s) 开头的名单链接')
+    }
+    const previous = state.joinWhitelistRules[openid]
+    const rule = {
+      enabled: enabled === true,
+      url: target,
+      updatedAt: new Date().toISOString(),
+    }
+    state.joinWhitelistRules[openid] = rule
+    persistState()
+    // 链接换了就把旧链接的缓存丢掉，下一次判断立刻按新链接算
+    if (previous && String(previous.url ?? '') !== target) joinWhitelist.invalidate(previous.url)
+    joinWhitelist.invalidate(target)
+    return rule
+  }
+
   /** 入群提示文案模板：{user} {repo} {group} */
   function renderStarText(template, vars) {
     return String(template ?? '').replace(/\{(\w+)\}/g, (whole, key) => (
@@ -2673,10 +2715,9 @@ export async function apply(ctx, config) {
     const groupOpenid = String(data.group_openid ?? '')
     // 名单链接是独立开关：这个群没打开「入群申请处理」也要按名单放行，
     // 否则用户在名单里却因为群功能没开而被挡在门外。
-    const whitelistOn = joinWhitelist.status().enabled === true
-      && String(liveConfig.joinWhitelistUrl ?? '').trim().length > 0
+    const whitelistRule = getJoinWhitelistRule(groupOpenid)
     const joinRequestBlocked = isGroupFeatureBlocked(groupOpenid, 'joinRequest')
-    if (joinRequestBlocked && !whitelistOn) return
+    if (joinRequestBlocked && whitelistRule === null) return
     const entry = {
       groupOpenid,
       memberOpenid: String(data.member_openid ?? ''),
@@ -2700,13 +2741,14 @@ export async function apply(ctx, config) {
     // 先补 QQ号/资料卡等级：等级门槛和入群问答都要用到
     await enrichJoinRequest(entry).catch(() => {})
 
-    // 名单链接自动同意：申请人 QQ 号在链接给的名单里就直接同意；不在名单里不动，继续走后面的流程。
-    // 只在主网页/面板里开启，分群网页没有这一项。
-    if (whitelistOn) {
+    // 名单链接自动同意：申请人 QQ 号在这个群的名单里就直接同意；不在名单里不动，继续走后面的流程。
+    if (whitelistRule !== null) {
       try {
-        const verdict = await joinWhitelist.match(entry.qq)
+        const verdict = await joinWhitelist.match(entry.groupOpenid, entry.qq)
         if (verdict.matched === true) {
           await autoApproveJoinRequest(entry, `名单链接命中（QQ ${entry.qq}）`)
+          // 记下这个人：他入群时不要再让人机验证拦一道（超时还会被禁言/踢出）
+          rememberWhitelistApproval(entry.groupOpenid, entry.memberOpenid)
           state.lastWhitelistAudit = {
             at: new Date().toISOString(),
             groupOpenid: entry.groupOpenid,
@@ -3288,6 +3330,20 @@ export async function apply(ctx, config) {
   }
 
   const verificationTimers = new Map()
+  /**
+   * 名单链接已经放行的人（groupOpenid:memberOpenid → 放行时间）。
+   * 入群事件比申请事件晚到，这里留个记号，让入群人机验证直接跳过这个人。
+   */
+  const whitelistApprovedMembers = new Map()
+  /** 放行记号只留 10 分钟：入群事件正常几秒内就到，太久没来就不用再等。 */
+  const WHITELIST_APPROVAL_TTL_MS = 10 * 60_000
+  function rememberWhitelistApproval(groupOpenid, memberOpenid) {
+    const now = Date.now()
+    for (const [key, at] of whitelistApprovedMembers) {
+      if (now - at > WHITELIST_APPROVAL_TTL_MS) whitelistApprovedMembers.delete(key)
+    }
+    whitelistApprovedMembers.set(verificationKey(groupOpenid, memberOpenid), now)
+  }
 
   function verificationKey(groupOpenid, memberOpenid) {
     return `${groupOpenid}:${memberOpenid}`
@@ -3469,6 +3525,17 @@ export async function apply(ctx, config) {
     if (isGroupFeatureBlocked(groupOpenid, 'joinVerify')) return
     // 机器人自己被拉群不验证；其他新成员（包括主人/代管/管理员）都进入验证
     if (data.bot === true) return
+    // 名单链接放行过的人不再做人机验证：名单里是管理员明确放行的人，
+    // 再让他输验证码、超时还要被禁言/踢出，等于白名单白写了。
+    if (whitelistApprovedMembers.has(verificationKey(groupOpenid, memberOpenid))) {
+      whitelistApprovedMembers.delete(verificationKey(groupOpenid, memberOpenid))
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+        text: `${String(data.username ?? data.member_nickname ?? memberOpenid)} 在名单链接里，已放行、跳过人机验证`,
+        ok: true, kind: 'join-verify',
+      })
+      return
+    }
     const name = String(data.username ?? data.member_nickname ?? '新成员')
     if (options.skipMuteCheck !== true && await isGroupAllMuted(groupOpenid)) {
       state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== groupOpenid || item.memberOpenid !== memberOpenid)
@@ -7790,32 +7857,43 @@ export async function apply(ctx, config) {
       })
       return { saved: true }
     },
-    // 名单链接自动同意入群：save / refresh / test（只在主网页/面板里用）
+    // 名单链接自动同意入群：save / refresh / test（每群一份，主网页/面板/分群网页都能用）
     async joinWhitelist(body) {
       const action = String(body.action ?? 'save')
+      if (action === 'save-interval') {
+        saveConfigPatch({ joinWhitelistIntervalMinutes: body.intervalMinutes })
+        return { saved: true, intervalMinutes: Math.max(1, Math.min(1440, Number(liveConfig.joinWhitelistIntervalMinutes) || 5)) }
+      }
       if (action === 'save') {
-        const url = String(body.url ?? '').trim().slice(0, 500)
-        const enabled = body.enabled === true
-        if (enabled && url.length === 0) throw new Error('开启前请先填名单链接')
-        if (url.length > 0 && !/^https?:\/\//i.test(url)) throw new Error('名单链接必须以 http:// 或 https:// 开头')
-        const patch = { joinWhitelistEnabled: enabled, joinWhitelistUrl: url }
-        if (body.intervalMinutes !== undefined) patch.joinWhitelistIntervalMinutes = body.intervalMinutes
-        saveConfigPatch(patch)
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
+        const rule = saveJoinWhitelistRule({
+          groupOpenid,
+          enabled: body.enabled === true,
+          url: body.url,
+        })
+        if (body.intervalMinutes !== undefined) {
+          saveConfigPatch({ joinWhitelistIntervalMinutes: body.intervalMinutes })
+        }
         // 保存后立刻拉一次，界面上马上能看到「名单里有多少个 QQ 号」
-        if (url.length > 0) {
+        let pulled = null
+        if (rule.enabled === true && rule.url.length > 0) {
           try {
-            await joinWhitelist.refresh()
-          } catch {
-            // 拉取失败不影响保存，状态里会显示错误
+            pulled = await joinWhitelist.refresh(rule.url)
+          } catch (error) {
+            pulled = { ok: false, error: error instanceof Error ? error.message : String(error) }
           }
         }
-        return { saved: true, joinWhitelist: joinWhitelist.status() }
+        return { saved: true, joinWhitelist: joinWhitelist.statusFor(groupOpenid), pulled }
       }
-      if (action === 'refresh') return { joinWhitelist: await joinWhitelist.refresh() }
+      if (action === 'refresh') {
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
+        return { joinWhitelist: await joinWhitelist.refreshGroup(groupOpenid) }
+      }
       if (action === 'test') {
+        const groupOpenid = assertGroupOpenid(body.groupOpenid)
         const qq = String(body.qq ?? '').trim()
         if (!/^\d{5,12}$/.test(qq)) throw new Error('填一个 QQ 号来核对')
-        const verdict = await joinWhitelist.match(qq)
+        const verdict = await joinWhitelist.match(groupOpenid, qq)
         return { result: { qq, ...verdict } }
       }
       return { joinWhitelist: joinWhitelist.status() }
@@ -8191,6 +8269,12 @@ export async function apply(ctx, config) {
         ...getGroupWelcome(groupOpenid),
         joinNotice: liveConfig.joinNoticeEnabled !== false,
       },
+      // 本群的名单链接自动同意（链接里的 QQ 号会随时更新）
+      joinWhitelist: {
+        enabled: state.joinWhitelistRules[groupOpenid]?.enabled === true,
+        url: String(state.joinWhitelistRules[groupOpenid]?.url ?? ''),
+        ...joinWhitelist.statusFor(groupOpenid),
+      },
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true && verifyGroups.includes(groupOpenid)
           && !isGroupFeatureBlocked(groupOpenid, 'joinVerify'),
@@ -8407,6 +8491,22 @@ export async function apply(ctx, config) {
         }),
       }
     }
+    if (action === 'join-whitelist-save') {
+      // 分群网页配「本群要查的名单链接」：只对本群生效，开启同样要申请
+      const url = String(body.url ?? '').trim().slice(0, 500)
+      const wantsEnable = body.enabled === true
+      if (wantsEnable && !/^https?:\/\//i.test(url)) {
+        throw new Error('要开启名单自动同意，请先填一个 http(s) 开头的名单链接')
+      }
+      assertFeaturesNotAllBlocked(groupOpenid)
+      return {
+        request: createGroupRequest({
+          groupOpenid,
+          kind: 'joinWhitelist',
+          payload: { enabled: wantsEnable, url },
+        }),
+      }
+    }
     if (action === 'join-verify-cancel') {
       let count = 0
       for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
@@ -8550,6 +8650,7 @@ export async function apply(ctx, config) {
     joinAnswer: '打开入群问答自动通过',
     joinLevel: '按 QQ 等级自动同意入群',
     joinStar: 'GitHub star 入群审核',
+    joinWhitelist: '名单链接自动同意入群',
     joinVerifyFail: '修改入群验证失败处理',
   }
 
@@ -8579,6 +8680,9 @@ export async function apply(ctx, config) {
     if (request.kind === 'joinStar') {
       const slug = parseRepo(payload.repoUrl)?.slug ?? '（未填项目）'
       return `GitHub star 审核 · ${slug}${payload.enabled === true ? '' : '（关闭）'}`
+    }
+    if (request.kind === 'joinWhitelist') {
+      return `名单链接自动同意 · ${String(payload.url ?? '').slice(0, 200) || '（未填链接）'}${payload.enabled === true ? '' : '（关闭）'}`
     }
     if (request.kind === 'cleanup') return `开启清理 · ${payload.time || '03:00'} · 未发言 ${payload.days || 30} 天`
     return '开启'
@@ -8686,6 +8790,14 @@ export async function apply(ctx, config) {
         groupOpenid,
         enabled: payload.enabled === true,
         repoUrl: payload.repoUrl,
+      })
+      return
+    }
+    if (request.kind === 'joinWhitelist') {
+      saveJoinWhitelistRule({
+        groupOpenid,
+        enabled: payload.enabled === true,
+        url: payload.url,
       })
       return
     }
@@ -8980,15 +9092,15 @@ export async function apply(ctx, config) {
     logger,
   })
 
-  // 名单链接（QQ 号会随时更新）：定时刷新 + 入群申请到来时按需刷新
+  // 名单链接（QQ 号会随时更新）：每个群一份，定时预热 + 入群申请到来时按需刷新
   const joinWhitelist = createJoinWhitelist({
     getConfig: () => liveConfig,
+    getRules: () => state.joinWhitelistRules,
     logger,
   })
 
   ctx.effect(() => {
-    // 定时器常驻：主网页里随时开关都能立刻生效，不用重启 DSH
-    if (liveConfig.joinWhitelistEnabled === true) safeBackground(joinWhitelist.refresh(), '名单链接首次拉取')
+    // 定时器常驻：主网页/分群网页里随时开关都能立刻生效，不用重启 DSH
     return joinWhitelist.startTimer()
   }, 'qq-free.join-whitelist')
 
@@ -9434,9 +9546,17 @@ export async function apply(ctx, config) {
         last: state.lastStarAudit ?? null,
         github: githubStar.status(),
       },
-      // 名单链接自动同意入群（只在主网页/面板里配置，分群网页不显示）
+      // 名单链接自动同意入群（每群一份；主网页/面板/分群网页都能配，分群网页走申请）
+      joinWhitelistRules: Object.fromEntries(Object.entries(state.joinWhitelistRules).map(([openid, rule]) => [openid, {
+        enabled: rule.enabled === true,
+        url: String(rule.url ?? ''),
+        updatedAt: rule.updatedAt || '',
+      }])),
       joinWhitelist: {
-        ...joinWhitelist.status(),
+        intervalMinutes: Math.max(1, Math.min(1440, Number(liveConfig.joinWhitelistIntervalMinutes) || 5)),
+        perGroup: Object.fromEntries(state.targets
+          .filter((target) => target.scope === 'group')
+          .map((target) => [target.openid, joinWhitelist.statusFor(target.openid)])),
         last: state.lastWhitelistAudit ?? null,
       },
       joinVerify: {
