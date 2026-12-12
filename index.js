@@ -6797,7 +6797,10 @@ export async function apply(ctx, config) {
         // 取不到就放弃复述
       }
     }
-    // 撤回的是**群主 / 管理员 / 主人**发的消息：完全不管——不复述，也不发任何提示
+    // 以下三种情况一律「完全不管」：不复述、也不发任何提示
+    //   1. 撤回的消息是群主 / 管理员 / 主人发的
+    //   2. 不是本人撤回的（群主、管理员或任何人撤回了别人的消息）
+    //   3. 撤回操作者本身是群主 / 管理员 / 主人
     const earlyRecord = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === senderId) ?? null
     const senderIsOwner = earlyRecord !== null && isOwnerMember(earlyRecord.openid)
     if (senderRole === 'owner' || senderRole === 'admin' || senderIsOwner) {
@@ -6805,8 +6808,16 @@ export async function apply(ctx, config) {
       return
     }
     if (recalledByOther) {
-      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是被 ${operatorId} 撤回的，仅提示不复述`)
-      await sendRecallNotice(target, senderName, 'other')
+      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是 ${operatorId} 撤回别人消息，直接忽略`)
+      return
+    }
+    const operatorRecord = operatorId.length > 0
+      ? state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === operatorId) ?? null
+      : null
+    const operatorPrivileged = operatorRecord !== null
+      && (operatorRecord.role === 'owner' || operatorRecord.role === 'admin' || isOwnerMember(operatorRecord.openid))
+    if (operatorPrivileged) {
+      logger.info(`qq-free: ${operatorId} 是群主/管理员/主人，其撤回操作直接忽略`)
       return
     }
     text = String(text ?? '').trim()
