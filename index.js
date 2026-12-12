@@ -5903,11 +5903,24 @@ export async function apply(ctx, config) {
         // 全部屏蔽的群也按「最后操作生效」：这边明确打开了功能就解除全部屏蔽
         writeBlockEnabled(block, nextList)
       } else {
+        // 没有 block 记录的群，旧行为是「全部允许」（isGroupFeatureBlocked 对无记录返回 false）。
+        // 这里按这个基线来，只关掉全局明确关掉的功能；基线没变化就不建记录，避免悄悄改变它的行为。
+        const legacyList = GROUP_FEATURES.filter((feature) => {
+          for (const touchedFeature of features) {
+            if (touchedFeature !== feature) continue
+            const flag = liveConfig[FEATURE_FLAG_KEYS[feature]] === true
+            const list = Array.isArray(liveConfig[FEATURE_GROUP_KEYS[feature]]) ? liveConfig[FEATURE_GROUP_KEYS[feature]] : []
+            const shouldOn = flag && (list.length === 0 || list.includes(openid))
+            if (!shouldOn) return false
+          }
+          return true
+        })
+        if (legacyList.length === GROUP_FEATURES.length) continue
         state.groupBlocks.push({
           groupOpenid: openid,
           all: false,
-          enabled: nextList,
-          features: GROUP_FEATURES.filter((item) => !nextList.includes(item)),
+          enabled: legacyList,
+          features: GROUP_FEATURES.filter((item) => !legacyList.includes(item)),
           updatedAt: new Date().toISOString(),
         })
       }
