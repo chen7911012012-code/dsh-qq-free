@@ -2118,15 +2118,13 @@ if (napcatSocket) {
   })
   await sleep(500)
   const napcatInfoCalls = sent.slice(beforeNapcatInfo)
-  const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT' && item.body?.msg_type === 0)
-  const napcatInfoImage = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 2)
-  const napcatInfoMarkdown = String(napcatInfoImage?.body?.markdown?.content ?? '')
-  const napcatInfoText = String(napcatInfoReply?.body?.content ?? '')
+  const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT')
+  const napcatInfoMarkdown = String(napcatInfoReply?.body?.markdown?.content ?? '')
   check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoMarkdown.includes('![头像 #100px #100px](https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640)') && !napcatInfoMarkdown.includes('example.com'), napcatInfoMarkdown)
   check('NapCat 头像和获取信息在同一条消息里', napcatInfoReply?.body?.msg_type === 2
-    && String(napcatInfoReply?.body?.markdown?.content ?? '').includes('QQ号：3998645939')
-    && String(napcatInfoReply?.body?.markdown?.content ?? '').includes('![头像 #100px #100px]'),
-    JSON.stringify({ type: napcatInfoReply?.body?.msg_type, md: String(napcatInfoReply?.body?.markdown?.content ?? '').slice(0, 120) }))
+    && napcatInfoMarkdown.includes('QQ号：3998645939')
+    && napcatInfoMarkdown.includes('![头像 #100px #100px]'),
+    JSON.stringify({ type: napcatInfoReply?.body?.msg_type, md: napcatInfoMarkdown.slice(0, 120) }))
 
   // 情况一：QQ 号来自本地成员记录（NapCat 申请列表里没有这个人）→ 也要查一次资料卡
   const beforeJoinLevel = sent.length
