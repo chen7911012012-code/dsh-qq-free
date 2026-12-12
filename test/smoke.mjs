@@ -1729,18 +1729,18 @@ if (ws) {
     && checkinText.includes('签到成功')
     && Number.isInteger(checkinGain) && checkinGain >= 1 && checkinGain <= 5, checkinText)
   check('签到回复带今日祝语', checkinText.includes('今日祝语：'))
-  // 回复改成「引用原消息」的纯文本；配图单独一条图片消息（同样引用原消息）
-  check('签到回复引用原消息', checkinReply?.body?.msg_type === 0 && checkinReply?.body?.msg_id === 'EV-CHECKIN1', JSON.stringify(checkinReply?.body))
-  const checkinImageMsg = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_type === 2 && String(item.body?.markdown?.content ?? '').includes('![签到配图'))
-  check('签到后单独发一张二次元配图', Boolean(checkinImageMsg), JSON.stringify(sent.slice(beforeCheckin).map((item) => item.body?.msg_type)))
-  const stateAfterCheckin = (await call('/qq-free/state')).body.checkins
-  const checkinRec = stateAfterCheckin.top.find((entry) => entry.memberOpenid === 'CHECKIN1') ?? null
-  const checkinImageUrl = String(checkinRec?.imageUrl ?? '')
+  // 图文必须同一条消息：签到配图和文字合并在同一条 Markdown 里
+  const checkinMarkdown = String(checkinReply?.body?.markdown?.content ?? '')
+  const checkinImageUrl = (/!\[[^\]]*\]\(((?:https?|qqbot-media):\/\/[^)]+)\)/.exec(checkinMarkdown) || [])[1] ?? ''
+  check('签到文字和配图在同一条消息里', checkinReply?.body?.msg_type === 2
+    && checkinText.includes('签到成功')
+    && /!\[签到配图 #\d+px #\d+px\]\(/.test(checkinMarkdown), JSON.stringify({ type: checkinReply?.body?.msg_type, md: checkinMarkdown.slice(0, 160) }))
   check('签到配图是平台素材地址', /^qqbot-media:\/\/image\/v1\//.test(checkinImageUrl), checkinImageUrl)
-  const checkinImageMarkdown = String(checkinImageMsg?.body?.markdown?.content ?? '')
-  const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinImageMarkdown)
+  const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinMarkdown)
   check('签到配图按原图比例缩放（不是方形 100px）', Boolean(checkinSize)
     && Number(checkinSize[1]) <= 320 && Number(checkinSize[2]) <= 420 && Number(checkinSize[2]) > Number(checkinSize[1]), String(checkinSize?.[0]))
+  check('签到只有一条消息（没有额外拆图）', sent.slice(beforeCheckin).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)).length === 1,
+    JSON.stringify(sent.slice(beforeCheckin).map((item) => item.body?.msg_type)))
   check('签到消息带上「出自哪个游戏 / 角色名」', /🎴 出自《[^》]+》· [^\n]+/.test(checkinText), checkinText)
   const stateRecord = (await call('/qq-free/state')).body.checkins.top.find((entry) => entry.memberOpenid === 'CHECKIN1')
   check('签到记录里存了角色与作品', Boolean(stateRecord) && String(stateRecord.character ?? '').length > 0 && String(stateRecord.work ?? '').length > 0,
