@@ -232,7 +232,7 @@ const DEFAULT_CONFIG = {
   defaultBlockNewGroups: false,
   // 机器人被人拉进新群时，先主动发一条「请联系主人开启功能」，让群主知道要授权
   joinBannerEnabled: true,
-  joinBannerText: '请联系主人开启功能3645411938',
+  joinBannerText: '请加主人3645411938开启功能',
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
 }
@@ -2296,7 +2296,7 @@ export async function apply(ctx, config) {
     const openid = String(groupOpenid ?? '').trim()
     if (openid.length === 0) return
     if (state.joinBanners[openid] === true) return
-    const text = String(liveConfig.joinBannerText ?? '').trim() || '请联系主人开启功能3645411938'
+    const text = String(liveConfig.joinBannerText ?? '').trim() || '请加主人3645411938开启功能'
     state.joinBanners[openid] = true
     persistState()
     const target = { scope: 'group', openid, name: groupName || '' }
@@ -6420,6 +6420,15 @@ export async function apply(ctx, config) {
     onReply: (entry) => recordChatReply(entry),
     onMemberAdd: (data) => { if (joinDetectSource() === 'official') return handleMemberAdd(data) },
     onMemberRemove: (data) => { if (joinDetectSource() === 'official') handleMemberRemove(data) },
+    onBotRemoved: (data) => {
+      // 机器人被移出群：清掉「已发过提示」的记录，下次再进群会重新发
+      const openid = String(data?.groupOpenid ?? '').trim()
+      if (openid.length > 0 && state.joinBanners[openid] === true) {
+        delete state.joinBanners[openid]
+        persistState()
+        logger.info(`qq-free: 机器人被移出群 ${openid}，已重置开功能提示记录（再次进群会重发）`)
+      }
+    },
     onJoinRequest: (data) => recordJoinRequest(data),
     onGroupCommand: (data) => handleGroupCommand(data),
     onMemberSeen: (data) => {
@@ -6858,10 +6867,21 @@ export async function apply(ctx, config) {
 
   /** OneBot 退群通知：只有来源选 onebot 时才处理（只处理能对上官方 openid 的成员）。 */
   async function handleOneBotMemberDecrease(event) {
-    if (joinDetectSource() !== 'onebot') return
     const groupId = String(event?.group_id ?? '')
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
+    const selfId = String(napcatClient.status().loginUser ?? '')
+    // 机器人自己被移出群：清掉「已发过提示」的记录，下次再进群会重新发
+    if (selfId.length > 0 && userId === selfId) {
+      const target = await targetForOneBotGroup(groupId).catch(() => null)
+      if (target !== null && state.joinBanners[target.openid] === true) {
+        delete state.joinBanners[target.openid]
+        persistState()
+        logger.info(`qq-free: OneBot 检测到机器人被移出群 ${target.name}，已重置开功能提示记录`)
+      }
+      return
+    }
+    if (joinDetectSource() !== 'onebot') return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
@@ -9558,7 +9578,7 @@ export async function apply(ctx, config) {
       // 机器人被拉进新群时先发的提示（新群默认全关，靠这句话让群主知道要来找主人开功能）
       joinBanner: {
         enabled: liveConfig.joinBannerEnabled !== false,
-        text: String(liveConfig.joinBannerText ?? '') || '请联系主人开启功能3645411938',
+        text: String(liveConfig.joinBannerText ?? '') || '请加主人3645411938开启功能',
         sentGroups: Object.keys(state.joinBanners).length,
       },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
