@@ -492,11 +492,12 @@ const mentionCall = sent.filter((item) => item.target.endsWith('/messages')).at(
 check('自由发言可 @ 群成员', result.status === 200 && mentionCall?.body?.msg_type === 2 && mentionCall?.body?.markdown?.content.includes('<qqbot-at-user id="MENTION123456"/>'), JSON.stringify(mentionCall?.body))
 
 // 超过平台单条上限（1500 字）自动分段发送，不报错、不丢内容
+// 用第二个目标发，避免把这轮配额算到主目标头上影响后面的测试
 {
-  await call('/qq-free/config', 'POST', { dailyLimit: 200 })
+  const longTarget = target2Id
   const beforeLong = sent.length
   const longText = '这是一段很长的内容，用来验证自动分段。'.repeat(120) // 约 2400 字
-  const longResult = await call('/qq-free/send', 'POST', { targetId, text: longText })
+  const longResult = await call('/qq-free/send', 'POST', { targetId: longTarget, text: longText })
   const longCalls = sent.slice(beforeLong).filter((item) => item.target.endsWith('/messages'))
   check('超长消息自动分段发送（不报错）', longResult.status === 200 && longCalls.length >= 2,
     JSON.stringify({ status: longResult.status, calls: longCalls.length, error: longResult.body?.error }))
@@ -507,12 +508,11 @@ check('自由发言可 @ 群成员', result.status === 200 && mentionCall?.body?
     JSON.stringify(longCalls.map((item) => String(item.body?.content ?? '').length)))
   // 分段时 @ 只挂在第一段，避免重复提醒
   const beforeLongMention = sent.length
-  await call('/qq-free/send', 'POST', { targetId, text: '分段@测试。'.repeat(400), mention: 'MENTION123456' })
+  await call('/qq-free/send', 'POST', { targetId: longTarget, text: '分段@测试。'.repeat(400), mention: 'MENTION123456' })
   const longMentionCalls = sent.slice(beforeLongMention).filter((item) => item.target.endsWith('/messages'))
   const mentionCount = longMentionCalls.filter((item) => JSON.stringify(item.body).includes('MENTION123456')).length
   check('分段发送时 @ 只出现在第一段', longMentionCalls.length >= 2 && mentionCount === 1,
     JSON.stringify({ calls: longMentionCalls.length, mentionCount }))
-  await call('/qq-free/config', 'POST', { dailyLimit: 10 })
 }
 
 const mediaUploadsBefore = sent.length
