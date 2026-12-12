@@ -2221,7 +2221,7 @@ window.__ModuleLoader__.load({
                 }, busy === 'star-texts' ? '保存中…' : '保存入群 Star 提示文案')),
 
               h('div', { className: 'qqf-split' }),
-              h('p', { className: 'qqf-hint' }, '名单链接自动同意入群（每群独立）：填一个放 QQ 号的链接（内容随时更新都行，纯文本 / JSON / 网页都认）。申请人的 QQ 号在名单里就直接同意入群；不在名单里不做任何处理，照旧转人工。每个群的链接分开配，分群网页也能配（那边要申请，你同意后生效）。'),
+              h('p', { className: 'qqf-hint' }, '名单链接自动同意入群（每群独立）：填一个放 QQ 号的链接（内容随时更新都行）。申请人的 QQ 号在名单里就自动同意；不在名单里按「名单外」设置处理（不管 / 自动拒绝）。开了多个审核（名单 / 问答 / 等级 / star）时，必须全部通过才会自动同意。分群网页也能配（那边要申请，你同意后生效）。'),
               groupTargets.length === 0
                 ? h('p', { className: 'qqf-empty' }, '还没有群目标。')
                 : h('ul', { className: 'qqf-targets' },
