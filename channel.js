@@ -862,6 +862,21 @@ export function createChatChannel(deps) {
       const mention = index === 0 && scope === 'group' && typeof options.mention === 'string' && options.mention.length > 0
         ? options.mention
         : ''
+      const base = { msg_id: msgId, msg_seq: nextSeq() }
+      const fallbackPrefix = index === 0 && mention.length > 0 && options.mentionName
+        ? `@${options.mentionName} `
+        : ''
+      // 引用了原消息（QQ 客户端显示「回复」样式）时只能用纯文本：
+      // Markdown 消息（msg_type 2）在客户端不渲染引用气泡，会把「回复谁」丢掉。
+      if (options.quote === true) {
+        await apiRequest(token, 'POST', path, {
+          ...base,
+          content: `${fallbackPrefix}${chunks[index]}`,
+          msg_type: 0,
+        })
+        sent += 1
+        continue
+      }
       if (index === 0 && avatar.length > 0) {
         const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq, avatarImage, String(options.avatarFile ?? ''))
         if (delivered) {
@@ -869,7 +884,6 @@ export function createChatChannel(deps) {
           continue
         }
       }
-      const base = { msg_id: msgId, msg_seq: nextSeq() }
       if (mention.length > 0) {
         try {
           await apiRequest(token, 'POST', path, {
@@ -884,9 +898,6 @@ export function createChatChannel(deps) {
           logger.warn(`qq-free channel: Markdown @ 失败，降级为文字: ${message}`)
         }
       }
-      const fallbackPrefix = index === 0 && mention.length > 0 && options.mentionName
-        ? `@${options.mentionName} `
-        : ''
       await apiRequest(token, 'POST', path, {
         ...base,
         content: `${fallbackPrefix}${chunks[index]}`,
@@ -1011,10 +1022,12 @@ export function createChatChannel(deps) {
       }
     }
     if (answer.length === 0) return
-    // 群里回答必须 @ 提问的人：用 Markdown 的 qqbot-at-user 标签（纯文本 <@openid> 会原样显示）
+    // 群里回答必须 @ 提问的人，并且引用原消息（包括闲聊）：
+    // 用纯文本 + 文字 @，这样 QQ 客户端会显示「回复」样式，能看出在回哪条。
     const sent = await sendReply(scope, openid, msgId, answer, {
       mention: scope === 'group' ? asker : '',
       mentionName: askerName,
+      quote: true,
     })
     history.push({ role: 'user', text: question })
     history.push({ role: 'assistant', text: answer })
