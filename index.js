@@ -5719,18 +5719,23 @@ export async function apply(ctx, config) {
    */
   function reconcileFeatureConfig({ persist = true } = {}) {
     const groups = state.targets.filter((item) => item.scope === 'group').map((item) => item.openid)
+    // 还没有任何群时不做推导：否则会把默认打开的全局开关（入群欢迎/申请通知/运势/违禁词）清零，
+    // 后面新群进来时「按默认值初始化」的那一步就会拿到错误的基线。
+    if (groups.length === 0) return { changed: false, patch: {} }
     const patch = {}
     let changed = false
     for (const [feature, flagKey] of Object.entries(FEATURE_FLAG_KEYS)) {
       const listKey = FEATURE_GROUP_KEYS[feature]
       const enabledInGroups = groups.filter((openid) => featureEnabled(openid, feature))
-      const current = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
-      // 名单 = 实际开启的群（保持已有顺序，去掉不该有的，补上缺的）
-      const next = current.filter((openid) => enabledInGroups.includes(openid))
-      for (const openid of enabledInGroups) if (!next.includes(openid)) next.push(openid)
-      if (next.length !== current.length || next.some((openid, index) => openid !== current[index])) {
-        patch[listKey] = next
-        changed = true
+      if (typeof listKey === 'string') {
+        const current = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
+        // 名单 = 实际开启的群（保持已有顺序，去掉不该有的，补上缺的）
+        const next = current.filter((openid) => enabledInGroups.includes(openid))
+        for (const openid of enabledInGroups) if (!next.includes(openid)) next.push(openid)
+        if (next.length !== current.length || next.some((openid, index) => openid !== current[index])) {
+          patch[listKey] = next
+          changed = true
+        }
       }
       // flag 按绝对状态写：有群开启就 true，一个群都没开就 false
       // （以前只「点亮」不「熄灭」，群全关后全局仍显示开，群管理那边就对不上了）
@@ -5890,7 +5895,9 @@ export async function apply(ctx, config) {
     const groups = state.targets.filter((target) => target.scope === 'group').map((target) => target.openid)
     const globalShouldOn = (feature, openid) => {
       const flag = liveConfig[FEATURE_FLAG_KEYS[feature]] === true
-      const list = Array.isArray(liveConfig[FEATURE_GROUP_KEYS[feature]]) ? liveConfig[FEATURE_GROUP_KEYS[feature]] : []
+      const listKey = FEATURE_GROUP_KEYS[feature]
+      if (typeof listKey !== 'string') return flag
+      const list = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
       // 名单为空 = 全部群（统一语义）
       return flag && (list.length === 0 || list.includes(openid))
     }
