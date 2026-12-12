@@ -572,8 +572,17 @@ export async function apply(ctx, config) {
       try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
     }
     applyNapCatState()
-    // 全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，按绝对状态写进各群功能开关
-    syncFeatureBlocksFromGlobalConfig()
+    // 群管理里的全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，
+    // 把改到的功能按绝对状态写进各群「群功能开关」（只处理本次真正改了的，保存别的设置不碰群开关）
+    const touchedFeatureKeys = []
+    for (const [feature, flagKey] of Object.entries(FEATURE_FLAG_KEYS)) {
+      const listKey = FEATURE_GROUP_KEYS[feature]
+      if (Object.prototype.hasOwnProperty.call(known, flagKey)
+        || Object.prototype.hasOwnProperty.call(known, listKey)) {
+        touchedFeatureKeys.push(feature)
+      }
+    }
+    if (touchedFeatureKeys.length > 0) syncFeatureBlocksFromGlobalConfig(touchedFeatureKeys)
     return { changed: Object.keys(known) }
   }
 
@@ -5955,10 +5964,11 @@ export async function apply(ctx, config) {
         state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
       }
       persistState()
-      // 群功能开关是唯一真相。这里只把「全局总开关」按需要点亮，
-      // 不再反向推算出「全局名单」去覆盖其它群，也不再遍历所有群重算（那会把用户刚点开的开关又关掉）。
+      // 群功能开关是唯一真相：保存后统一把「全局 flag / 全局名单」按各群实际开关重算，
+      // 这样群管理那边（入群欢迎 / 人机验证 / 今日运势 / 违禁词的生效群）立刻同步。
       const finalEnabled = all ? [] : GROUP_FEATURES.filter((item) => !features.includes(item))
       syncFeatureSideConfig(groupOpenid, finalEnabled)
+      reconcileFeatureConfig()
       return { saved: true, groupOpenid, all, features, enabled: finalEnabled }
     }
     if (action === 'remove') {
