@@ -140,6 +140,40 @@ async function fetchLatestVersion() {
 const MAX_LOG = 200
 const MAX_TEXT = 1500
 
+/**
+ * 把超长文本切成若干段（每段不超过 size），用于「超过平台限制自动分段发送」。
+ * 切分优先级：换行 > 句号/问号/感叹号 > 空格 > 硬切，尽量不把一句话劈开。
+ */
+function splitLongText(text, size = MAX_TEXT) {
+  const value = String(text ?? '')
+  if (value.length <= size) return value.length > 0 ? [value] : []
+  const chunks = []
+  let rest = value
+  while (rest.length > size) {
+    const window = rest.slice(0, size)
+    let cut = -1
+    // 1) 最近的换行
+    const newline = window.lastIndexOf('\n')
+    if (newline > size * 0.5) cut = newline + 1
+    // 2) 句末标点
+    if (cut < 0) {
+      const m = /[。！？!?；;…](?=[^。！？!?；;…]*$)/.exec(window)
+      if (m && m.index > size * 0.5) cut = m.index + m[0].length
+    }
+    // 3) 空格
+    if (cut < 0) {
+      const space = window.lastIndexOf(' ')
+      if (space > size * 0.6) cut = space + 1
+    }
+    // 4) 硬切
+    if (cut <= 0) cut = size
+    chunks.push(rest.slice(0, cut).trim())
+    rest = rest.slice(cut).trim()
+  }
+  if (rest.length > 0) chunks.push(rest)
+  return chunks.filter((chunk) => chunk.length > 0)
+}
+
 const DEFAULT_PERSONA = '你是一个真实、幽默、热心的 QQ 群友，说话简短自然，像在群里随手聊天，不用 Markdown，不列出条目。'
 
 const DEFAULT_CONFIG = {
@@ -1598,7 +1632,23 @@ export async function apply(ctx, config) {
     const cfg = liveConfig
     const trimmed = String(text ?? '').trim()
     if (trimmed.length === 0) throw new Error('消息内容不能为空')
-    if (trimmed.length > MAX_TEXT) throw new Error(`消息过长（${trimmed.length} 字），最多 ${MAX_TEXT} 字`)
+    // 超过平台单条上限：自动拆成多条依次发送，不丢内容
+    // （第一条带 @ / @全体，后面的只发正文，避免重复提醒）
+    if (trimmed.length > MAX_TEXT) {
+      const chunks = splitLongText(trimmed, MAX_TEXT)
+      let firstMessageId = ''
+      let sentCount = 0
+      for (let index = 0; index < chunks.length; index += 1) {
+        const chunkMeta = index === 0
+          ? meta
+          : { ...meta, mention: '', everyone: false }
+        const sent = await sendText(target, chunks[index], chunkMeta)
+        sentCount += 1
+        if (index === 0) firstMessageId = sent.messageId
+      }
+      logger.info(`qq-free: 消息超长（${trimmed.length} 字），已分段发送 ${sentCount} 条`)
+      return { messageId: firstMessageId, chunks: sentCount, text: trimmed }
+    }
     if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
     if (!target.openid) throw new Error('缺少目标 openid')
     // ignoreBlock：「新群开功能提示」这类必须能发出去的通知，不受「全部屏蔽」限制
