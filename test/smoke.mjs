@@ -2635,6 +2635,70 @@ if (napcatSocket) {
   const recallLinkText = String(recallLinkMsg?.body?.content ?? recallLinkMsg?.body?.markdown?.content ?? '')
   check('本人撤回链接消息 → 只提示，不复述链接', recallLinkText.includes('有消息被撤回') && !recallLinkText.includes('example.com'),
     JSON.stringify(recallLinkText))
+
+  // ⑤ 群主 / 管理员 / 主人撤回自己的消息 → 完全不管（不复述，也不提示）
+  const silenceCases = [
+    { id: 'RECALL-OWNER-1', role: 'owner', uid: 3888000001, label: '群主' },
+    { id: 'RECALL-ADMIN-1', role: 'admin', uid: 3888000002, label: '管理员' },
+  ]
+  for (const item of silenceCases) {
+    napcatSocket.emit({
+      post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: item.id,
+      user_id: item.uid, time: recallNow,
+      sender: { user_id: item.uid, nickname: `${item.label}甲`, card: `${item.label}甲`, role: item.role },
+      message: [{ type: 'text', data: { text: `${item.label}说的一句话` } }],
+      raw_message: `${item.label}说的一句话`,
+    })
+    await sleep(120)
+    const beforeSilence = sent.length
+    napcatSocket.emit({
+      post_type: 'notice', notice_type: 'group_recall', group_id: 1107324121,
+      user_id: item.uid, operator_id: item.uid, message_id: item.id,
+    })
+    await sleep(350)
+    const afterSilence = sent.slice(beforeSilence).filter((entry) => entry.target.endsWith(`/v2/groups/${GROUP}/messages`))
+    check(`${item.label}撤回自己的消息 → 群里完全没反应`, afterSilence.length === 0,
+      JSON.stringify(afterSilence.map((entry) => entry.body?.content)))
+  }
+  // 主人（ownerOpenid 对的人，群里只是普通成员）撤回自己的消息 → 同样完全没反应
+  // 步骤：官方事件写入 openid → NapCat 成员列表补 QQ 号 → 设为主人 → 再撤回
+  const OWNER_QQ = '3888000003'
+  const OWNER_OPENID = 'OWNEROPENID0003'
+  ws.emit({
+    op: 0, s: 301, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-OWNER-SEED', content: '种子消息', group_openid: GROUP, mentions: [], author: { member_openid: OWNER_OPENID, member_nickname: '主人本人', member_role: 'member' } },
+  })
+  await sleep(150)
+  const originalMemberList = napcatReplies.get_group_member_list
+  napcatReplies.get_group_member_list = [
+    ...originalMemberList,
+    { group_id: 1107324121, user_id: Number(OWNER_QQ), nickname: '主人本人', card: '主人本人', level: 1, qq_level: 1, join_time: 0, last_sent_time: 0 },
+  ]
+  await call('/qq-free/members-sync', 'POST', { groupOpenid: GROUP })
+  await call('/qq-free/owner', 'POST', { ownerOpenid: OWNER_OPENID })
+  const seededMember = (await call('/qq-free/state')).body.members.find((item) => item.openid === OWNER_OPENID)
+  check('主人身份已写入成员记录（openid + QQ号）', seededMember !== undefined && String(seededMember.qq) === OWNER_QQ,
+    JSON.stringify(seededMember))
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-MASTER-1',
+    user_id: Number(OWNER_QQ), time: recallNow,
+    sender: { user_id: Number(OWNER_QQ), nickname: '主人本人', card: '主人本人', role: 'member' },
+    message: [{ type: 'text', data: { text: '主人发的一句话' } }],
+    raw_message: '主人发的一句话',
+  })
+  await sleep(120)
+  const beforeMaster = sent.length
+  napcatSocket.emit({
+    post_type: 'notice', notice_type: 'group_recall', group_id: 1107324121,
+    user_id: Number(OWNER_QQ), operator_id: Number(OWNER_QQ), message_id: 'RECALL-MASTER-1',
+  })
+  await sleep(350)
+  const masterReplies = sent.slice(beforeMaster).filter((entry) => entry.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  check('主人撤回自己的消息 → 群里完全没反应', masterReplies.length === 0,
+    JSON.stringify(masterReplies.map((entry) => entry.body?.content)))
+  napcatReplies.get_group_member_list = originalMemberList
+  await call('/qq-free/owner', 'POST', { ownerOpenid: '' })
+
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
 
   // 沉默清理的等级用 NapCat 识别：NapCat 本群等级 Lv 3 > 阈值 1，不会被当成「低等级」误踢
