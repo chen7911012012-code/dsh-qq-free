@@ -9814,7 +9814,9 @@ export async function apply(ctx, config) {
       },
       cloud: cloud.status(),
       github: githubSync.status(),
-      members: state.members.slice(-5000).map((item) => ({
+      // 注意：这里只下发「最近的成员」给界面查名字用。成员完整名单走 /qq-free/group-members 按群单独拉，
+      // 全量下发会让每次刷新多传几百 KB（历史上有 2500+ 成员 = 400KB+，手机端明显卡）。
+      members: state.members.slice(-300).map((item) => ({
         groupOpenid: item.groupOpenid,
         openid: item.openid,
         name: memberDisplayName(item.name, item.openid),
