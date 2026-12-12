@@ -2881,7 +2881,7 @@ export async function apply(ctx, config) {
     const allOk = conditions.length > 0 && failed.length === 0
 
     if (allOk) {
-      const reason = conditions.map((item) => item.key).join(' + ') || '无额外条件'
+      const reason = conditions.map((item) => item.key).join(' + ')
       try {
         await autoApproveJoinRequest(entry, `全部条件通过（${reason}）`)
         if (whitelistChecked) rememberWhitelistApproval(entry.groupOpenid, entry.memberOpenid)
@@ -2894,8 +2894,13 @@ export async function apply(ctx, config) {
       }
     }
 
-    // 有没通过的条件：不拒绝、转人工。star 没过就在群里按文案提示对方一次。
+    // 有没通过的条件（或根本没条件）：不拒绝、转人工。star 没过就在群里按文案提示对方一次。
     if (starRule !== null && starOk !== true) await sendStarFailNotice(entry, starResult)
+    if (conditions.length === 0) {
+      logger.info(`qq-free: ${name} 该群没开任何自动审核规则，转人工`)
+      queueJoinRequest(entry)
+      return
+    }
     logDecision(`${name} 未通过：${failed.map((item) => item.key).join('、')}，不自动同意，转人工`)
     logger.info(`qq-free: ${name} 未通过 ${failed.map((item) => item.key).join('、')}，转人工`)
     queueJoinRequest(entry)
