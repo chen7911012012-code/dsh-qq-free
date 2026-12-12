@@ -15,7 +15,7 @@ const INTENT_GROUP_AND_C2C = 1 << 25
 const INTENTS = INTENT_GROUP_MEMBER | INTENT_GROUP_AND_C2C
 const MAX_SEEN = 800
 const MAX_HISTORY = 12
-const MAX_CHUNKS = 4
+const MAX_CHUNKS = 20
 
 function stripMentions(text) {
   return String(text ?? '')
