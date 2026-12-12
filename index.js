@@ -5776,6 +5776,24 @@ export async function apply(ctx, config) {
     return { list: state.featureBlocks, features: GROUP_FEATURES }
   }
 
+  /** 某个群的「已开启功能」白名单（优先 enabled；没有就按旧屏蔽列表推）。 */
+  function blockEnabledList(block) {
+    if (block === null) return []
+    if (block.all === true) return []
+    if (Array.isArray(block.enabled)) return GROUP_FEATURES.filter((item) => block.enabled.includes(item))
+    const blocked = new Set(Array.isArray(block.features) ? block.features : [])
+    return GROUP_FEATURES.filter((item) => !blocked.has(item))
+  }
+
+  /** 把「已开启功能」写进 block：enabled 是唯一真相，features 只是旧字段镜像。 */
+  function writeBlockEnabled(block, enabled) {
+    const list = GROUP_FEATURES.filter((item) => enabled.includes(item))
+    block.all = false
+    block.enabled = list
+    block.features = GROUP_FEATURES.filter((item) => !list.includes(item))
+    block.updatedAt = new Date().toISOString()
+  }
+
   function groupFeatureSummary(groupOpenid) {
     // 界面显示必须和 featureEnabled 完全一致，否则「面板显示开着、实际没生效」
     const enabled = GROUP_FEATURES.filter((feature) => featureEnabled(groupOpenid, feature))
@@ -5787,7 +5805,6 @@ export async function apply(ctx, config) {
       defaultBlocked: block === null || block?.defaultBlocked === true,
     }
   }
-
   /** 某个群当前「已开启」的功能列表（groupBlocks 里存的是被屏蔽的功能）。 */
   function enabledFeaturesOfGroup(groupOpenid) {
     const block = getGroupBlock(groupOpenid)
@@ -5809,55 +5826,29 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 群功能开关和下面单独的功能板块（入群人机验证 / 今日运势 / 入群欢迎）是两份配置。
-   * 保存「群功能开关」时把它们同步一致，避免「开关里开了、下面单独板块没开，实际不生效」。
+   * 保存「群功能开关」后的联动副作用。全局 flag / 名单由 reconcileFeatureConfig 统一派生，
+   * 这里只做「关了要清数据 / 开了要补默认值」这类动作，避免两套逻辑各写一遍再打架。
    */
   function syncFeatureSideConfig(groupOpenid, enabled) {
     const list = Array.isArray(enabled) ? enabled : []
     const has = (feature) => list.includes(feature)
 
-    // 入群人机验证：功能开关 ↔ 全局验证名单（真正生效只看 joinVerifyGroups）
-    const verifyGroups = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
-    const inVerify = verifyGroups.includes(groupOpenid)
-    if (has('joinVerify') && !inVerify) {
-      saveConfigPatch({ joinVerifyEnabled: true, joinVerifyGroups: [...verifyGroups, groupOpenid] })
-    } else if (!has('joinVerify') && inVerify) {
-      const next = verifyGroups.filter((item) => item !== groupOpenid)
-      saveConfigPatch({ joinVerifyEnabled: next.length > 0, joinVerifyGroups: next })
-    }
+    // 人机验证关掉：清掉这个群的待验证成员
     if (!has('joinVerify')) {
       for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
         clearVerification(entry)
       }
     }
 
-    // 今日运势：功能开关 ↔ fortuneGroups
-    const fortuneGroups = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
-    const inFortune = fortuneGroups.includes(groupOpenid)
-    if (has('fortune') && !inFortune) {
-      saveConfigPatch({ fortuneEnabled: true, fortuneGroups: [...fortuneGroups, groupOpenid] })
-    } else if (!has('fortune') && inFortune) {
-      saveConfigPatch({ fortuneGroups: fortuneGroups.filter((item) => item !== groupOpenid) })
-    }
-
-    // 入群欢迎：功能开关打开时，清掉该群遗留的“单独关闭”设置，并确保全局欢迎设置覆盖本群，
-    // 否则会出现「功能开关开了但发不出欢迎」的问题。
+    // 入群欢迎打开：清掉该群遗留的「单独关闭」设置，并确保欢迎文案不为空
     if (has('welcome')) {
       const welcome = getGroupWelcome(groupOpenid)
-      if (welcome.enabled !== true) {
-        if (state.groupWelcomes[groupOpenid] !== undefined) {
-          delete state.groupWelcomes[groupOpenid]
-          persistState()
-        }
-        const configured = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
-        if (liveConfig.welcomeEnabled !== true) saveConfigPatch({ welcomeEnabled: true })
-        if (String(liveConfig.welcomeText ?? '').trim().length === 0) {
-          // 欢迎文案为空时用默认文案，避免「开了功能但什么都不发」
-          saveConfigPatch({ welcomeText: DEFAULT_CONFIG.welcomeText })
-        }
-        else if (configured.length > 0 && !configured.includes(groupOpenid)) {
-          saveConfigPatch({ welcomeGroups: [...configured, groupOpenid] })
-        }
+      if (welcome.enabled !== true && state.groupWelcomes[groupOpenid] !== undefined) {
+        delete state.groupWelcomes[groupOpenid]
+      }
+      if (String(liveConfig.welcomeText ?? '').trim().length === 0) {
+        // 欢迎文案为空时用默认文案，避免「开了功能但什么都不发」
+        saveConfigPatch({ welcomeText: DEFAULT_CONFIG.welcomeText })
       }
     }
 
@@ -5865,45 +5856,67 @@ export async function apply(ctx, config) {
     if (!has('joinRequest')) {
       state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
     }
+    persistState()
   }
 
   /**
-   * 面板/主网页里的「全局功能设置」（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，
-   * 直接把这些设置写进各群的「功能开关」。
+   * 群管理里的「全局设置」（入群欢迎 / 人机验证 / 今日运势 / 违禁词）改动后，
+   * 把**这次改到的功能**按绝对状态写进每个群的「群功能开关」。
    *
-   * 关键：这里**按绝对状态写**，不做 before/after 差集推断——
-   * 差集推断在「名单为空=全部群」这种语义下很容易算错，导致改了却没生效。
+   * 两个关键点：
+   *   1. 写的是 enabled 白名单（唯一真相），不是旧的 features 镜像——老代码只改 features，
+   *      而 featureEnabled() 优先读 enabled，于是「群管理里改了，群功能没变、实际也不生效」。
+   *   2. 只处理本次真正改动的功能：保存别的设置时不会把用户手动配好的群开关冲掉。
    */
-  function syncFeatureBlocksFromGlobalConfig() {
+  function syncFeatureBlocksFromGlobalConfig(touched = []) {
+    const features = (Array.isArray(touched) ? touched : [])
+      .filter((item) => Object.prototype.hasOwnProperty.call(FEATURE_FLAG_KEYS, item))
+    if (features.length === 0) return { changed: false }
     const groups = state.targets.filter((target) => target.scope === 'group').map((target) => target.openid)
-    const applyList = (feature, flagKey, listKey) => {
-      const flag = liveConfig[flagKey] === true
-      const list = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
-      // 名单为空 = 全部群（统一语义）
-      const targets = list.length === 0 ? groups : list
+    let changed = false
+    for (const openid of groups) {
+      const block = getGroupBlock(openid)
+      const current = blockEnabledList(block)
+      const next = new Set(current)
+      for (const feature of features) {
+        const flag = liveConfig[FEATURE_FLAG_KEYS[feature]] === true
+        const list = Array.isArray(liveConfig[FEATURE_GROUP_KEYS[feature]]) ? liveConfig[FEATURE_GROUP_KEYS[feature]] : []
+        // 名单为空 = 全部群（统一语义）
+        const shouldOn = flag && (list.length === 0 || list.includes(openid))
+        if (shouldOn) next.add(feature)
+        else next.delete(feature)
+      }
+      const nextList = GROUP_FEATURES.filter((item) => next.has(item))
+      const same = block !== null && block.all !== true && Array.isArray(block.enabled)
+        && block.enabled.length === nextList.length && nextList.every((item) => block.enabled.includes(item))
+      if (same) continue
+      if (block !== null) {
+        // 全部屏蔽的群也按「最后操作生效」：这边明确打开了功能就解除全部屏蔽
+        writeBlockEnabled(block, nextList)
+      } else {
+        state.groupBlocks.push({
+          groupOpenid: openid,
+          all: false,
+          enabled: nextList,
+          features: GROUP_FEATURES.filter((item) => !nextList.includes(item)),
+          updatedAt: new Date().toISOString(),
+        })
+      }
+      changed = true
+    }
+    if (features.includes('joinVerify')) {
       for (const openid of groups) {
-        const shouldOn = flag && targets.includes(openid)
-        const block = getGroupBlock(openid)
-        if (block === null) {
-          // 没有记录：只在需要关闭时创建记录
-          if (!shouldOn) setGroupBlockFeatureEnabled(openid, feature, false)
-          continue
+        if (featureEnabled(openid, 'joinVerify')) continue
+        for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === openid)) {
+          clearVerification(entry)
         }
-        if (block.all === true) continue
-        const blocked = new Set(Array.isArray(block.features) ? block.features : [])
-        const isOn = !blocked.has(feature)
-        if (isOn === shouldOn) continue
-        if (shouldOn) blocked.delete(feature)
-        else blocked.add(feature)
-        block.features = GROUP_FEATURES.filter((item) => blocked.has(item))
-        block.updatedAt = new Date().toISOString()
       }
     }
-    applyList('joinVerify', 'joinVerifyEnabled', 'joinVerifyGroups')
-    applyList('fortune', 'fortuneEnabled', 'fortuneGroups')
-    applyList('welcome', 'welcomeEnabled', 'welcomeGroups')
-    applyList('moderation', 'moderationEnabled', 'moderationGroups')
-    persistState()
+    if (changed) {
+      persistState()
+      logger.info(`qq-free: 群管理全局设置已写进各群功能开关（${features.join('、')}）`)
+    }
+    return { changed }
   }
 
   function handleGroupBlocks(body) {
