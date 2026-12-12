@@ -25,6 +25,7 @@ import { createRemoteServer } from './remote.js'
 import { createCloudSync } from './cloud.js'
 import { createGitHubSync } from './github.js'
 import { createGitHubStar, extractUsername, parseRepo } from './github-star.js'
+import { createJoinWhitelist } from './join-whitelist.js'
 import { createTunnel } from './tunnel.js'
 import { imageDisplaySize, pickCheckinImage } from './checkin-image.js'
 import { deleteMarkdownImage, listMarkdownImages, uploadMarkdownImage } from './media-library.js'
@@ -390,6 +391,14 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinVerifyEnabled') {
       out[key] = value === true || value === 'true'
+    } else if (key === 'joinWhitelistEnabled') {
+      out[key] = value === true || value === 'true'
+    } else if (key === 'joinWhitelistIntervalMinutes') {
+      const minutes = Number(value)
+      if (!Number.isFinite(minutes)) continue
+      out[key] = Math.max(1, Math.min(1440, Math.round(minutes)))
+    } else if (key === 'joinWhitelistUrl') {
+      out[key] = String(value ?? '').trim().slice(0, 500)
     } else if (key === 'inactiveCleanupEnabled') {
       out[key] = value === true || value === 'true'
     } else if (key === 'fortuneEnabled') {
