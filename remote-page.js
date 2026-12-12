@@ -294,7 +294,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
       <div class="card">
         <div class="card-head"><strong>名单链接自动同意入群（每群独立）</strong></div>
-        <div class="muted">填一个名单链接（里面放 QQ 号，随时更新）。申请人 QQ 号在名单里就自动同意入群；不在名单里不做任何处理，照旧转人工。每个群的链接分开配，不会混。</div>
+        <div class="muted">填一个名单链接（里面放 QQ 号，随时更新）。申请人 QQ 号在名单里就自动同意入群；不在名单里按下面的「名单外」设置处理。开了多个审核（名单 / 问答 / 等级 / star）时，必须全部通过才会自动同意。每个群的链接分开配，不会混。</div>
         <div class="list" id="joinWhitelistList"></div>
         <div class="split"></div>
         <div class="row">
@@ -1414,6 +1414,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       var draft = jwEdit[t.openid] || {
         enabled: rule ? rule.enabled === true : false,
         url: rule ? String(rule.url || '') : '',
+        outside: rule && rule.outside === 'reject' ? 'reject' : 'ignore',
       }
       jwEdit[t.openid] = draft
       var live = (jwInfo.perGroup || {})[t.openid] || {}
@@ -1439,9 +1440,26 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       url.value = draft.url
       url.placeholder = '名单链接，例如 https://example.com/qq-list.txt'
       url.oninput = function () { draft.url = url.value }
+      // 名单外怎么处理：不管（默认）/ 自动拒绝
+      var outsideRow = document.createElement('label')
+      outsideRow.className = 'inline'
+      var outsideSpan = document.createElement('span')
+      outsideSpan.textContent = '名单外：'
+      var outsideSel = document.createElement('select')
+      ;[['ignore', '不管（转人工）'], ['reject', '自动拒绝']].forEach(function (pair) {
+        var opt = document.createElement('option')
+        opt.value = pair[0]
+        opt.textContent = pair[1]
+        outsideSel.appendChild(opt)
+      })
+      outsideSel.value = draft.outside === 'reject' ? 'reject' : 'ignore'
+      outsideSel.onchange = function () { draft.outside = outsideSel.value }
+      outsideRow.appendChild(outsideSpan)
+      outsideRow.appendChild(outsideSel)
       main.appendChild(q)
       main.appendChild(row)
       main.appendChild(url)
+      main.appendChild(outsideRow)
       if (live.error) {
         var err = document.createElement('div')
         err.className = 'a'
@@ -1452,7 +1470,13 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       var actions = document.createElement('div')
       actions.className = 'item-actions'
       actions.appendChild(btn('保存本群', 'sm', function () {
-        act('/api/joinWhitelist', { action: 'save', groupOpenid: t.openid, enabled: draft.enabled === true, url: draft.url || '' }, 'joinWhitelistNotice', '已保存「' + t.name + '」的名单设置')
+        act('/api/joinWhitelist', {
+          action: 'save',
+          groupOpenid: t.openid,
+          enabled: draft.enabled === true,
+          url: draft.url || '',
+          outside: draft.outside === 'reject' ? 'reject' : 'ignore',
+        }, 'joinWhitelistNotice', '已保存「' + t.name + '」的名单设置')
       }))
       actions.appendChild(btn('刷新名单', 'sm ghost', function () {
         act('/api/joinWhitelist', { action: 'refresh', groupOpenid: t.openid }, 'joinWhitelistNotice', '已刷新「' + t.name + '」的名单')
@@ -1473,8 +1497,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     })
     if (document.activeElement !== $('wlInterval')) $('wlInterval').value = Number(jwInfo.intervalMinutes) || 5
     var wlLast = jwInfo.last
-    $('wlStatus').textContent = '后台每隔 ' + (Number(jwInfo.intervalMinutes) || 5) + ' 分钟预热一次名单；每次入群申请都会拉最新名单。'
-      + (wlLast ? ' 最近一次：' + (wlLast.result === 'approved' ? '已自动同意' : wlLast.result === 'no-qq' ? '没拿到 QQ 号' : '不在名单里') + '（QQ ' + (wlLast.qq || '未知') + ' · ' + fmtTime(wlLast.at) + '）' : '')
+    $('wlStatus').textContent = '后台每隔 ' + (Number(jwInfo.intervalMinutes) || 5) + ' 分钟预热一次名单；每次入群申请都会拉最新名单。开了多个审核时，必须全部通过才会自动同意。'
+      + (wlLast ? ' 最近一次：' + ({ approved: '已自动同意', rejected: '已自动拒绝', 'no-qq': '没拿到 QQ 号', 'in-list': '在名单内', 'not-in-list': '不在名单里' }[wlLast.result] || wlLast.result) + '（QQ ' + (wlLast.qq || '未知') + ' · ' + fmtTime(wlLast.at) + '）' : '')
 
     // 违禁词
     if (state.moderation) {
