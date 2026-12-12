@@ -175,10 +175,17 @@ section{display:none}section.on{display:block}
     </div>
     <div class="card">
       <h2>名单链接自动同意入群（本群独立）</h2>
-      <p class="muted">填一个放 QQ 号的名单链接（内容随时更新都行）。申请人的 QQ 号在名单里就直接同意入群；不在名单里不做任何处理，照旧转人工。这里填的链接只对本群生效。打开与修改都需要申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
+      <p class="muted">填一个放 QQ 号的名单链接（内容随时更新都行）。申请人的 QQ 号在名单里就自动同意入群；不在名单里按下面的设置处理。开了多个审核时，必须全部通过才会自动同意。这里填的链接只对本群生效。打开与修改都需要申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
       <label class="check"><input type="checkbox" id="joinWhitelistOn"> 启用本群名单自动同意</label>
       <input id="joinWhitelistUrl" placeholder="名单链接，例如 https://example.com/qq-list.txt" style="margin-top:8px">
-      <div class="row" style="margin-top:8px"><button id="joinWhitelistSave">保存本群名单设置</button></div>
+      <div class="row" style="margin-top:8px">
+        <span class="muted">名单外：</span>
+        <select id="joinWhitelistOutside" style="max-width:200px">
+          <option value="ignore">不管（转人工）</option>
+          <option value="reject">自动拒绝</option>
+        </select>
+        <button id="joinWhitelistSave">保存本群名单设置</button>
+      </div>
       <p class="muted" id="joinWhitelistStatus" style="margin-top:8px"></p>
     </div>
     <div class="card">
@@ -505,12 +512,14 @@ function fmtJoinTime(value) {
   const joinWhitelist = data.joinWhitelist || {};
   $('joinWhitelistOn').checked = allBlocked ? false : joinWhitelist.enabled === true;
   $('joinWhitelistUrl').value = joinWhitelist.url || '';
+  $('joinWhitelistOutside').value = joinWhitelist.outside === 'reject' ? 'reject' : 'ignore';
   $('joinWhitelistStatus').textContent = joinWhitelist.enabled === true
-    ? '已启用 · 名单里现在有 ' + (Number(joinWhitelist.count) || 0) + ' 个 QQ 号'
+    ? '已启用 · 名单里现在有 ' + (Number(joinWhitelist.count) || 0) + ' 个 QQ 号 · 名单外：'
+      + (joinWhitelist.outside === 'reject' ? '自动拒绝' : '不管')
       + (joinWhitelist.fetchedAt ? ' · 上次拉取 ' + joinWhitelist.fetchedAt : '')
       + (joinWhitelist.error ? ' · 上次错误：' + joinWhitelist.error : '')
     : (joinWhitelist.url ? '未启用（保存后需要管理员同意）' : '还没有配置本群的名单链接');
-  for (const id of ['joinWhitelistOn', 'joinWhitelistUrl', 'joinWhitelistSave']) {
+  for (const id of ['joinWhitelistOn', 'joinWhitelistUrl', 'joinWhitelistOutside', 'joinWhitelistSave']) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
@@ -804,6 +813,7 @@ $('joinStarSave').onclick = () => act('join-star-save', {
 $('joinWhitelistSave').onclick = () => act('join-whitelist-save', {
   enabled: $('joinWhitelistOn').checked,
   url: $('joinWhitelistUrl').value.trim(),
+  outside: $('joinWhitelistOutside').value === 'reject' ? 'reject' : 'ignore',
 });
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
 $('verifyFailSave').onclick = () => act('join-verify-fail-save', {
