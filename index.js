@@ -8360,6 +8360,8 @@ export async function apply(ctx, config) {
       joinWhitelist: {
         enabled: state.joinWhitelistRules[groupOpenid]?.enabled === true,
         url: String(state.joinWhitelistRules[groupOpenid]?.url ?? ''),
+        // 名单外怎么处理：ignore=不管 / reject=自动拒绝
+        outside: state.joinWhitelistRules[groupOpenid]?.outside === 'reject' ? 'reject' : 'ignore',
         ...joinWhitelist.statusFor(groupOpenid),
       },
       joinVerify: {
