@@ -2118,7 +2118,6 @@ if (napcatSocket) {
   })
   await sleep(500)
   check('关闭名单自动同意后不再自动通过', !sent.slice(beforeWlOff).some((item) => item.target.includes('/approval_join_request/TARGET123456')))
-  await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'WLOUTSIDER1' })
   await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'REQNEW0001' })
 
   // 合并转发：官方事件只有 <forward>，文字让 NapCat 展开后再按违规内容判断
