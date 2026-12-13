@@ -372,7 +372,10 @@ globalThis.fetch = async (url, init = {}) => {
     if (body && typeof body.content === 'string' && body.content.includes('触发配额')) {
       return new Response(JSON.stringify({ code: 11244, message: '主动消息数量已达上限' }), { status: 400, headers: { 'content-type': 'application/json' } })
     }
-    return new Response(JSON.stringify({ id: `MSG-${sent.length}` }), { status: 200, headers: { 'content-type': 'application/json' } })
+    const sentId = `MSG-${sent.length}`
+    // 真实平台发消息的响应都带 ext_info.ref_idx（REFIDX_…）：引用机器人自己发的消息要用它，
+    // 不是 id。模拟返回里也带上，测试才能验证「引用用的是索引」。
+    return new Response(JSON.stringify({ id: sentId, ext_info: { ref_idx: `REFIDX-${sentId}==` } }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   // GitHub star 核对：可切换的模拟状态（octocat 对 owner/proj 已 star，ghost-user 查无此人）
   if (target.startsWith('https://api.github.com/')) {
@@ -576,12 +579,24 @@ if (ws) {
   result = await call('/qq-free/qa', 'POST', { action: 'add', question: '你好', answer: '库答案不应出现' })
   check('加入同名问答用于验证强制 DeepSeek', result.status === 200)
   const beforeGroup = sent.length
-  ws.emit({ op: 0, s: 4, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-2', content: '<@BOT> 你好', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ASKER1', member_role: 'member' } } })
+  ws.emit({
+    op: 0, s: 4, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-2', content: '<@BOT> 你好', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'default', ext: ['msg_idx=REFIDX_EV2_SELF==', 'auth_token=t'] },
+      author: { member_openid: 'ASKER1', member_role: 'member' },
+    },
+  })
   await sleep(150)
   const groupReply = sent.slice(beforeGroup).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-2')
   check('群 @ 自动回复', Boolean(groupReply))
-  // 回答必须引用提问的那条消息：纯文本 + msg_id（Markdown 在客户端不显示引用气泡）
-  check('群回复引用提问消息', groupReply?.body?.msg_type === 0 && groupReply?.body?.msg_id === 'EV-2', JSON.stringify(groupReply?.body))
+  // 回答必须引用提问的那条消息：msg_id 只是被动回复，
+  // 真正画出引用气泡的是 message_reference.message_id = 事件 msg_idx 里的 REFIDX 索引
+  check('群回复引用提问消息（message_reference 用 REFIDX 索引，不是 message.id）',
+    groupReply?.body?.msg_id === 'EV-2'
+    && groupReply?.body?.message_reference?.message_id === 'REFIDX_EV2_SELF==',
+    JSON.stringify(groupReply?.body))
+  check('引用索引不会被误用成消息 id', groupReply?.body?.message_reference?.message_id !== 'EV-2', JSON.stringify(groupReply?.body?.message_reference))
   check('问答库命中时优先使用库答案', Boolean(groupReply) && String(groupReply.body.content ?? '').includes('库答案') && !String(groupReply.body.content ?? '').includes('摸鱼'), JSON.stringify(groupReply?.body))
   check('问答库命中记录 source=library', (await call('/qq-free/state')).body.chatLog.some((entry) => entry.question === '你好' && entry.source === 'library'))
 
