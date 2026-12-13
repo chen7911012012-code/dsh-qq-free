@@ -10944,6 +10944,7 @@ export async function apply(ctx, config) {
         if ('targetId' in body) patch.autoTarget = String(body.targetId ?? '')
         if ('intervalMinutes' in body) patch.autoIntervalMinutes = body.intervalMinutes
         if ('topics' in body) patch.autoTopics = String(body.topics ?? '')
+        if ('imageUrl' in body) patch.autoImageUrl = String(body.imageUrl ?? '').trim().slice(0, 500)
         if (Object.keys(patch).length === 0) throw new Error('没有要更新的自动发言设置')
         const wasEnabled = Boolean(liveConfig.autoEnabled)
         const current = pickConfig(readJson(CONFIG_FILE, {}))
