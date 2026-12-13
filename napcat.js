@@ -1,5 +1,5 @@
 /**
- * NapCat / OneBot v11 客户端（只读 + 撤回兜底）。
+ * OneBot / OneBot v11 客户端（只读 + 撤回兜底）。
  *
  * 用来读取群列表、群成员、消息历史（昵称/入群时间/合并转发内容），**不发送任何消息**：
  * - 不调用任何 send_* 动作；
@@ -7,7 +7,7 @@
  * - 默认只有 get_login_info / get_group_list / get_group_member_list / get_msg / get_forward_msg 等只读接口；
  * - 唯一的写操作是 `delete_msg`：官方撤回接口失败时，用它兜底撤回违规消息。
  *
- * NapCat 必须用电脑版 QQ 登录（QQ NT），默认 OneBot WebSocket 端口 3001。
+ * OneBot 必须用电脑版 QQ 登录（QQ NT），默认 OneBot WebSocket 端口 3001。
  *
  * @module @local/dsh-qq-free/napcat
  */
@@ -15,9 +15,9 @@
 /**
  * QQ 号 → 头像直链。
  *
- * NapCat 实测没有头像接口（`get_user_avatar` / `nc_get_user_avatar` / `get_qq_avatar`
+ * OneBot 实测没有头像接口（`get_user_avatar` / `nc_get_user_avatar` / `get_qq_avatar`
  * 一律返回 1404，`get_stranger_info`、`get_group_member_info` 也不带头像字段），
- * 所以「用 NapCat 取头像」就是：NapCat 给出 QQ 号，再用 QQ 官方头像地址取图。
+ * 所以「用 OneBot 取头像」就是：OneBot 给出 QQ 号，再用 QQ 官方头像地址取图。
  *
  * @param {string|number} userId QQ 号
  * @param {number} [size] 头像边长（40/100/140/640）
@@ -40,16 +40,16 @@ const READONLY_ACTIONS = new Set([
   'get_stranger_info',
   'get_group_system_msg',
   // 只读：拿群消息历史 / 单条消息 / 合并转发内容，用来补官方事件里看不到的文字
-  // （官方事件拿不到转发聊天记录、图片里的字，NapCat 至少能把转发的文字展开）
+  // （官方事件拿不到转发聊天记录、图片里的字，OneBot 至少能把转发的文字展开）
   'get_group_msg_history',
   'get_msg',
   'get_forward_msg',
 ])
 
-// 唯一允许的写操作：官方撤回接口失败时，用 NapCat 兜底撤回违规消息
+// 唯一允许的写操作：官方撤回接口失败时，用 OneBot 兜底撤回违规消息
 const RECALL_ACTIONS = new Set(['delete_msg'])
 
-export function createNapCatClient(deps = {}) {
+export function createOneBotClient(deps = {}) {
   const getConfig = deps.getConfig ?? (() => ({}))
   const logger = deps.logger ?? console
   const WebSocketImpl = deps.WebSocketImpl ?? globalThis.WebSocket
@@ -140,13 +140,13 @@ export function createNapCatClient(deps = {}) {
       } catch {
         return
       }
-      // 只处理我们主动调用的响应；NapCat 推送的消息/通知一律忽略（不回复任何消息）
+      // 只处理我们主动调用的响应；OneBot 推送的消息/通知一律忽略（不回复任何消息）
       if (data !== null && typeof data === 'object' && typeof data.echo === 'string' && pending.has(data.echo)) {
         const entry = pending.get(data.echo)
         pending.delete(data.echo)
         clearTimeout(entry.timer)
         if (data.status === 'failed' || data.retcode !== 0) {
-          const message = String(data.message ?? data.wording ?? 'NapCat 接口调用失败')
+          const message = String(data.message ?? data.wording ?? 'OneBot 接口调用失败')
           entry.reject(new Error(message))
         } else {
           entry.resolve(data.data ?? null)
@@ -163,26 +163,26 @@ export function createNapCatClient(deps = {}) {
       }
     }
     ws.onerror = () => {
-      setStatus({ lastError: 'NapCat WebSocket 连接错误' })
+      setStatus({ lastError: 'OneBot WebSocket 连接错误' })
     }
     ws.onclose = () => {
       socket = null
       connected = false
       loginNotified = false
       setStatus({ connected: false })
-      rejectPending('NapCat 连接已断开')
+      rejectPending('OneBot 连接已断开')
       if (running) scheduleReconnect()
     }
   }
 
   async function call(action, params = {}, timeoutMs = 15_000) {
-    if (!READONLY_ACTIONS.has(action) && !RECALL_ACTIONS.has(action)) throw new Error(`NapCat 客户端不允许调用 ${action}`)
-    if (!socket || !connected) throw new Error('NapCat 未连接')
+    if (!READONLY_ACTIONS.has(action) && !RECALL_ACTIONS.has(action)) throw new Error(`OneBot 客户端不允许调用 ${action}`)
+    if (!socket || !connected) throw new Error('OneBot 未连接')
     const echo = `qqfree-${Date.now()}-${++seq}`
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(echo)
-        reject(new Error(`NapCat ${action} 超时`))
+        reject(new Error(`OneBot ${action} 超时`))
       }, timeoutMs)
       pending.set(echo, { resolve, reject, timer })
       try {
@@ -249,7 +249,7 @@ export function createNapCatClient(deps = {}) {
       const active = socket
       socket = null
       try { active?.close() } catch { /* ignore */ }
-      rejectPending('NapCat 客户端已停止')
+      rejectPending('OneBot 客户端已停止')
       setStatus({ running: false, connected: false })
       return status
     },
