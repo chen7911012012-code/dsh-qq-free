@@ -7488,7 +7488,17 @@ export async function apply(ctx, config) {
     }
     return members
   }
+  /**
+   * 群成员名单加载总开关。
+   *
+   * 用户要求：不再主动加载群成员（不拉 get_group_member_list、不后台补全 QQ 等级）。
+   * 成员信息只靠事件自然累积：入群 / 退群 / 发言 / 被 @。
+   * 需要成员资料时（入群欢迎补 QQ 号、撤回兜底等）走单点查询，不整表拉取。
+   */
+  const MEMBER_ROSTER_DISABLED = true
+
   async function napcatRosterFor(groupOpenid, { force = false, levels = false } = {}) {
+    if (MEMBER_ROSTER_DISABLED) return null
     if (napcatClient.status().connected !== true) return null
     const cached = napcatRosterCache.get(groupOpenid)
     if (cached && !force) return applyKnownLevels(cached.members)
