@@ -391,24 +391,24 @@ function fmtJoinTime(value) {
   const officialQq = new Set(members.map((item) => String(item.qq || '')).filter(Boolean));
   const extraNapcatMembers = napcatMembers.filter((item) => !item.qq || !officialQq.has(String(item.qq)));
   const memberRow = (item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + (item.qq ? ' · QQ ' + esc(item.qq) : '') + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level != null ? 'Lv ' + esc(item.level) : '未知') + (item.at ? ' · 入群 ' + esc(fmtJoinTime(item.at)) : '') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>';
-  const napcatRow = (item) => '<li class="item"><div><div>' + esc(item.name || ('QQ ' + item.qq)) + '</div><div class="muted">' + esc('QQ ' + (item.qq || '未知')) + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level == null ? '未知' : 'Lv ' + item.level) + (item.joinAt ? ' · 入群 ' + esc(fmtJoinTime(item.joinAt)) : '') + ' · 只读（NapCat，未同步 openid）</div></div></li>';
+  const napcatRow = (item) => '<li class="item"><div><div>' + esc(item.name || ('QQ ' + item.qq)) + '</div><div class="muted">' + esc('QQ ' + (item.qq || '未知')) + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level == null ? '未知' : 'Lv ' + item.level) + (item.joinAt ? ' · 入群 ' + esc(fmtJoinTime(item.joinAt)) : '') + ' · 只读（OneBot，未同步 openid）</div></div></li>';
   $('memberList').innerHTML = members.map(memberRow).join('') + extraNapcatMembers.map(napcatRow).join('');
   $('memberEmpty').style.display = (members.length + extraNapcatMembers.length) ? 'none' : 'block';
   // 成员列表可信度：成员名单靠发言/入群/退群事件同步；同步接口需要白名单权限
   const memberSync = data.memberSync || null;
   const memberSyncHint = data.napcatConnected === true
-    ? '已连接 NapCat：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
+    ? '已连接 OneBot：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
     : memberSync && memberSync.denied
       ? '本机器人应用没有「获取群成员列表」接口权限（11253），下面是本地记录（发言/入群/退群事件）。已退群的人可点「移除记录」清掉。'
       : memberSync && memberSync.at
         ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
-        : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试用 NapCat 只读补全。';
+        : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试用 OneBot 只读补全。';
   $('memberSource').textContent = memberSyncHint;
   if (data.napcatLevelSync && data.napcatLevelSync.running === true) {
     $('memberSource').textContent += ' ｜ QQ等级后台补全中 ' + (data.napcatLevelSync.done || 0) + '/' + (data.napcatLevelSync.total || 0) + '（完成后再刷新本页）';
   }
   if (napcatMembers.length > 0) {
-    $('memberSource').textContent += ' ｜ NapCat 群成员 ' + napcatMembers.length + ' 人（只读展示，未同步 openid 的不能 @）';
+    $('memberSource').textContent += ' ｜ OneBot 群成员 ' + napcatMembers.length + ' 人（只读展示，未同步 openid 的不能 @）';
   }
   const unnamed = Number(data.unnamedMembers) || 0;
   if (unnamed > 0) {
@@ -648,7 +648,7 @@ $('memberRefresh').onclick = async () => {
     groupMentionLoading = false;
     await load();
     toast(result && result.viaNapcat
-      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项（不再后台补全 QQ 等级，成员发言时会自动补）' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：OneBot 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项（不再后台补全 QQ 等级，成员发言时会自动补）' + (result.matchedGroup === false ? '（该群未在 OneBot 中匹配到）' : '')
       : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
   } catch (error) {
     toast(error.status === 403 ? '你无权限' : error.message);
