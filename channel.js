@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QQ 官方机器人「AI 对话」通道。
  *
  * 直连开放平台 WebSocket 网关，接收群 @ 消息与私聊消息，先用问答库、
@@ -850,7 +850,7 @@ export function createChatChannel(deps) {
       const privateKey = `c2c:${openid}`
       const privatePrev = queues.get(privateKey) ?? Promise.resolve()
       const privateNext = privatePrev
-        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName, mentioned: true }))
+        .then(() => handleMessage({ scope, openid, msgId: id, question: privateQuestion, key: privateKey, asker, askerName, mentioned: true, reference: refIdx }))
         .catch((error) => {
           const message = error instanceof Error ? error.message : String(error)
           setStatus({ lastError: message })
@@ -866,7 +866,7 @@ export function createChatChannel(deps) {
     const key = `${scope}:${openid}`
     const previous = queues.get(key) ?? Promise.resolve()
     const next = previous
-      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName, mentioned: scope === 'group' ? mentionsBot(data) : true }))
+      .then(() => handleMessage({ scope, openid, msgId: id, question, key, asker, askerName, mentioned: scope === 'group' ? mentionsBot(data) : true, reference: refIdx }))
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
         setStatus({ lastError: message })
