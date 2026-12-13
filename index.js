@@ -7217,6 +7217,12 @@ export async function apply(ctx, config) {
       remember(only)
       return only
     }
+    // 同名多群：不再拉成员列表算重合度（用户要求不加载群成员），
+    // 只在本地已知 QQ 号能唯一对上时选它，否则放弃（避免认错群）
+    if (MEMBER_ROSTER_DISABLED) {
+      logger.warn(`qq-free: 群 "${target.name}" 有多个同名 QQ 群，已停止按成员列表消歧（候选：${candidates.map((group) => group.group_id).join('、')}）`)
+      return ''
+    }
     // 同名多群：按已知成员的 QQ号（权重 5）和昵称（权重 1）算重合度
     const known = state.members.filter((item) => item.groupOpenid === target.openid)
     const knownQq = new Set(known.map((item) => String(item.qq ?? '').trim()).filter((qq) => /^\d{5,}$/.test(qq)))
