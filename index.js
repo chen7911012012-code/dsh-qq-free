@@ -2302,28 +2302,10 @@ export async function apply(ctx, config) {
         qq = recent[0].item.qq
         logger.info(`qq-free: 入群欢迎匹配到 OneBot 入群通知 QQ ${qq}（误差 ${recent[0].delta} 秒）`)
       }
-      // 4.2 兜底：拉一次群成员列表，按入群时间匹配
-      let match = null
+      // 4.2 兜底：不再整表拉群成员（用户要求不加载成员），只用 OneBot 推送的入群通知
       if (qq.length === 0) {
-        const members = await napcatClient.listMembers(groupId)
-        logger.info(`qq-free: 入群欢迎解析：拉到群 ${groupId} 成员 ${Array.isArray(members) ? members.length : 'null'} 个`)
-        if (!Array.isArray(members) || members.length === 0) return empty
-        if (joinSeconds > 0) {
-          const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
-          if (found.length === 1) match = found[0]
-        }
-        if (match === null && nameHint.length > 0) {
-          const key = normalizeNameLoose(nameHint)
-          const found = members.filter((member) => [normalizeNameLoose(member?.card), normalizeNameLoose(member?.nickname)]
-            .some((value) => value.length > 0 && value === key))
-          if (found.length === 1) match = found[0]
-        }
-        if (match === null) {
-          logger.warn(`qq-free: 入群欢迎没补 QQ号：群 ${groupId} 成员列表里没匹配到入群时间 ${joinSeconds}`)
-          return empty
-        }
-        qq = String(match.user_id ?? '').trim()
-        displayName = String(match.card ?? '').trim() || String(match.nickname ?? '').trim()
+        logger.info(`qq-free: 入群欢迎没补到 QQ号：OneBot 未推送该群入群通知（不拉群成员列表）`)
+        return empty
       }
       if (!/^\d{5,}$/.test(qq)) return empty
       let qqLevel = 0
@@ -3336,14 +3318,10 @@ export async function apply(ctx, config) {
       return String(info?.username ?? 'OK')
     })
 
-    // 3. 群成员列表（NapCat 同步名单依赖）
-    await probe('member-list', '获取群成员列表（OneBot）', 'commands', async () => {
+    // 3. 群成员列表：已按用户要求停止主动加载，这里只报告 OneBot 连通性
+    await probe('member-list', '获取群成员列表（已停止加载）', 'commands', async () => {
       if (napcatClient.status().connected !== true) throw new Error('OneBot 未连接')
-      const groups = await napcatGroups()
-      const groupId = await resolveNapcatGroupIdSmart({ scope: 'group', openid: groupOpenid, name: groupName }, groups)
-      if (groupId.length === 0) throw new Error('群名没有对上 OneBot 群（无法同步成员）')
-      const members = await napcatClient.listMembers(groupId)
-      return `${Array.isArray(members) ? members.length : 0} 人`
+      return '已按设置停止加载群成员（仅靠入群/发言事件累积）'
     })
 
     // 4. 禁言/解除禁言（群管理依赖，常开）
@@ -7844,6 +7822,8 @@ export async function apply(ctx, config) {
    * NapCat 没连、群对不上都返回 null，调用方退回本地估算。
    */
   async function napcatRosterForLevels(groupOpenid) {
+    // 不再整表拉取群成员（用户要求）：沉默清理退回本地发言次数估算
+    if (MEMBER_ROSTER_DISABLED) return null
     if (napcatClient.status().connected !== true) return null
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     if (!target) return null
