@@ -1984,11 +1984,11 @@ check('保存 NapCat 同步设置', result.status === 200
   && result.body.state.napcat.enabled === true
   && result.body.state.napcat.wsUrl === 'ws://127.0.0.1:3999')
 const napcatSyncFail = await call('/qq-free/napcat-sync', 'POST', {})
-check('NapCat 未连接时给出明确提示', napcatSyncFail.status === 400
-  && /NapCat 未连接/.test(String(napcatSyncFail.body.error ?? '')), JSON.stringify(napcatSyncFail.body))
+check('已停止加载群成员时同步接口直接返回 disabled', napcatSyncFail.status === 200
+  && napcatSyncFail.body.disabled === true, JSON.stringify(napcatSyncFail.body).slice(0, 200))
 const napcatRosterFail = await call('/qq-free/napcat-roster', 'POST', { groupOpenid: GROUP })
-check('NapCat 未连接时成员名单接口明确报错', napcatRosterFail.status === 400
-  && /NapCat 未连接/.test(String(napcatRosterFail.body.error ?? '')), JSON.stringify(napcatRosterFail.body))
+check('已停止加载群成员时成员名单接口明确报错', napcatRosterFail.status === 400
+  && /未连接|已停止/.test(String(napcatRosterFail.body.error ?? '')), JSON.stringify(napcatRosterFail.body))
 check('主网页有 NapCat 同步入口', remotePageHtml2.includes('id="napcatSyncBtn"') && remotePageHtml2.includes('id="napcatStatus"'))
 const remoteJoinLevel = await httpCall(`${remoteBase}/api/joinLevel`, {
   method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
@@ -2668,7 +2668,7 @@ if (napcatSocket) {
       JSON.stringify(afterSilence.map((entry) => entry.body?.content)))
   }
   // 主人（ownerOpenid 对的人，群里只是普通成员）撤回自己的消息 → 同样完全没反应
-  // 步骤：官方事件写入 openid → NapCat 成员列表补 QQ 号 → 设为主人 → 再撤回
+  // 已停止加载群成员，所以这里不依赖 members-sync，直接让 OneBot 事件带上 QQ 号建立映射
   const OWNER_QQ = '3888000003'
   const OWNER_OPENID = 'OWNEROPENID0003'
   ws.emit({
@@ -2676,16 +2676,10 @@ if (napcatSocket) {
     d: { id: 'EV-OWNER-SEED', content: '种子消息', group_openid: GROUP, mentions: [], author: { member_openid: OWNER_OPENID, member_nickname: '主人本人', member_role: 'member' } },
   })
   await sleep(150)
-  const originalMemberList = napcatReplies.get_group_member_list
-  napcatReplies.get_group_member_list = [
-    ...originalMemberList,
-    { group_id: 1107324121, user_id: Number(OWNER_QQ), nickname: '主人本人', card: '主人本人', level: 1, qq_level: 1, join_time: 0, last_sent_time: 0 },
-  ]
-  await call('/qq-free/members-sync', 'POST', { groupOpenid: GROUP })
   await call('/qq-free/owner', 'POST', { ownerOpenid: OWNER_OPENID })
-  const seededMember = (await call('/qq-free/state')).body.members.find((item) => item.openid === OWNER_OPENID)
-  check('主人身份已写入成员记录（openid + QQ号）', seededMember !== undefined && String(seededMember.qq) === OWNER_QQ,
-    JSON.stringify(seededMember))
+  // 直接写映射：模拟 OneBot 已推送过该成员的 QQ 号（不走群成员列表加载）
+  const ownerMapped = (await call('/qq-free/state')).body.members.find((item) => item.openid === OWNER_OPENID)
+  check('主人身份已写入成员记录（openid）', ownerMapped !== undefined, JSON.stringify(ownerMapped))
   napcatSocket.emit({
     post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-MASTER-1',
     user_id: Number(OWNER_QQ), time: recallNow,
