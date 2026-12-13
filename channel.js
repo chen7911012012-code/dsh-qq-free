@@ -788,9 +788,11 @@ export function createChatChannel(deps) {
     // 引用 + 撤回：文本是「撤回」，且带引用标记。同时也认 @机器人 的写法（兼容之前的行为）
     const wantsQuoteRecall = isRecallCommandText(commandText) && (hasQuoteMark(data) || mentionsBot(data))
     const wantsManagerConfig = /^(添加代管|取消代管|代管列表)$/.test(commandText)
+    // 状态：常开能力，不需要任何权限、不受群功能开关影响
+    const wantsStatus = /^状态$/.test(commandText)
     const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
     // 「群管理」现在常开：这里按功能放行，别再被旧的 commands 开关挡住
-    const allowByFeature = wantsGroupInfo || wantsModeration || wantsQuoteRecall || wantsManagerConfig
+    const allowByFeature = wantsGroupInfo || wantsModeration || wantsQuoteRecall || wantsManagerConfig || wantsStatus
       || (wantsJoinApproval && !featureBlocked('joinRequest'))
     if (scope === 'group' && typeof onGroupCommand === 'function' && allowByFeature) {
       let commandReply = null
