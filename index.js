@@ -6510,6 +6510,8 @@ export async function apply(ctx, config) {
     onGroupCommand: (data) => handleGroupCommand(data),
     onMemberSeen: (data) => {
       rememberMember(data)
+      // 成员发言时顺手把 openid 绑到 OneBot 的 QQ 号（不拉群成员列表，只用消息内容+时间对）
+      safeBackground(bindMemberFromMessage(data), '绑定成员 QQ号')
     },
     onGroupModeration: (data) => handleGroupModeration(data),
     onMemberBlocked: (data) => isMemberBlocked(data.groupOpenid, data.memberOpenid),
