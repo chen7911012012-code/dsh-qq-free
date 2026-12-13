@@ -799,8 +799,8 @@ if (ws) {
   const splitUpload = sent.slice(beforeSplit).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/files`))
   const splitImage = splitCalls.find((item) => item.body?.msg_type === 7 && item.body?.media?.file_info === 'F1')
   check('图文合并被拒时文字照常发出', Boolean(splitText) && Boolean(splitUpload), JSON.stringify(splitCalls.map((item) => item.body)))
-  check('分开的头像消息引用了前面那条文字', Boolean(splitImage)
-    && /^MSG-/.test(String(splitImage?.body?.message_reference?.message_id ?? '')), JSON.stringify(splitImage?.body))
+  check('分开的头像消息引用了前面那条文字（用 REFIDX 索引）', Boolean(splitImage)
+    && /^REFIDX-/.test(String(splitImage?.body?.message_reference?.message_id ?? '')), JSON.stringify(splitImage?.body))
 
   ws.emit({
     op: 0, s: 7, t: 'GROUP_JOIN_REQUEST',
@@ -2801,14 +2801,19 @@ check('群功能列表里没有「状态」（常开）', !featureListBody.featu
   const beforeStatus = sent.length
   ws.emit({
     op: 0, s: 302, t: 'GROUP_MESSAGE_CREATE',
-    d: { id: 'EV-STATUS-1', content: '<qqbot-at-user id="BOT"/> /状态', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'NORMALUSER1', member_role: 'member' } },
+    d: {
+      id: 'EV-STATUS-1', content: '<qqbot-at-user id="BOT"/> /状态', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'default', ext: ['msg_idx=REFIDX_EVSTATUS1==', 'auth_token=t'] },
+      author: { member_openid: 'NORMALUSER1', member_role: 'member' },
+    },
   })
   await sleep(250)
   const statusReply = sent.slice(beforeStatus).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-STATUS-1')
   const statusText = String(statusReply?.body?.content ?? statusReply?.body?.markdown?.content ?? '')
   check('群里 @机器人 /状态 返回 OneBot 状态', statusText.includes('OneBot') && /连接/.test(statusText),
     JSON.stringify(statusText.slice(0, 200)))
-  check('状态回复引用原消息', statusReply?.body?.msg_id === 'EV-STATUS-1', JSON.stringify(statusReply?.body))
+  check('状态回复引用原消息', statusReply?.body?.message_reference?.message_id === 'REFIDX_EVSTATUS1==',
+    JSON.stringify(statusReply?.body))
   // 全部屏蔽时状态依然可用
   await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, all: true, features: [] })
   const beforeStatusBlocked = sent.length
