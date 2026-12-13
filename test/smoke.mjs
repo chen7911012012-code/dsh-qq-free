@@ -2814,6 +2814,37 @@ check('群功能列表里没有「状态」（常开）', !featureListBody.featu
     && String(mainState.oneBotStatus.text ?? '').includes('OneBot'),
     JSON.stringify(mainState.oneBotStatus).slice(0, 200))
 }
+
+// 自主发言：配了图就把图和文字合成一条发；不配图按默认纯文字；都不引用任何消息
+{
+  await call('/qq-free/config', 'POST', { dailyLimit: 200 })
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['auto', 'chat'] })
+  // ① 不配图 → 纯文字、不带引用
+  await call('/qq-free/auto', 'POST', { targetId: `group:${GROUP}`, topics: '', imageUrl: '' })
+  const beforeAutoPlain = sent.length
+  const autoPlain = await call('/qq-free/auto', 'POST', { runNow: true })
+  const plainCalls = sent.slice(beforeAutoPlain).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  check('自主发言（无图）发纯文字', autoPlain.status === 200 && plainCalls.length >= 1
+    && plainCalls.every((item) => item.body?.msg_type === 0 || item.body?.msg_type === undefined),
+    JSON.stringify({ status: autoPlain.status, types: plainCalls.map((item) => item.body?.msg_type) }))
+  check('自主发言不引用任何消息', plainCalls.every((item) => item.body?.msg_id === undefined),
+    JSON.stringify(plainCalls.map((item) => item.body?.msg_id)))
+  // ② 配图 → 图文合成一条 Markdown
+  await call('/qq-free/auto', 'POST', { targetId: `group:${GROUP}`, imageUrl: 'https://example.com/auto.png' })
+  const beforeAutoImage = sent.length
+  const autoImage = await call('/qq-free/auto', 'POST', { runNow: true })
+  const imageCalls = sent.slice(beforeAutoImage).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const imageMarkdown = String(imageCalls[0]?.body?.markdown?.content ?? '')
+  check('自主发言（带图）图文合成一条', autoImage.status === 200 && imageCalls.length === 1
+    && imageCalls[0]?.body?.msg_type === 2
+    && /!\[[^\]]*\]\(https:\/\/example\.com\/auto\.png\)/.test(imageMarkdown),
+    JSON.stringify({ status: autoImage.status, count: imageCalls.length, md: imageMarkdown.slice(0, 160) }))
+  check('自主发言带图时也不引用消息', imageCalls.every((item) => item.body?.msg_id === undefined),
+    JSON.stringify(imageCalls.map((item) => item.body?.msg_id)))
+  await call('/qq-free/auto', 'POST', { imageUrl: '' })
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+  await call('/qq-free/config', 'POST', { dailyLimit: 10 })
+}
 const gpState = await httpCall(`${remoteBase}/gapi/state?token=${encodeURIComponent(groupToken)}`)
 check('分群网页状态可读', gpState.status === 200 && gpState.json().permissions?.say === false)
 // 不再自动调用成员接口：打开分群网页不会自动同步（等用户手动点）
