@@ -972,7 +972,7 @@ export function createChatChannel(deps) {
   }
 
   /**
-   * 「文字 + 头像」一条消息：Markdown 消息内嵌头像图片（msg_type=2）。
+   * 「文字 + 头像」一条消息：Markdown 消息内嵌头像图片（msg_type=2），并带 msg_id 让它显示成「回复」。
    * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
    * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
    */
