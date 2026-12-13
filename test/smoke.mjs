@@ -1737,6 +1737,8 @@ if (ws) {
   check('签到文字和配图在同一条消息里', checkinReply?.body?.msg_type === 2
     && checkinText.includes('签到成功')
     && /!\[签到配图 #\d+px #\d+px\]\(/.test(checkinMarkdown), JSON.stringify({ type: checkinReply?.body?.msg_type, md: checkinMarkdown.slice(0, 160) }))
+  check('签到图文消息同时带引用（msg_id）', checkinReply?.body?.msg_id === 'EV-CHECKIN1',
+    JSON.stringify({ msg_id: checkinReply?.body?.msg_id }))
   check('签到配图是平台素材地址', /^qqbot-media:\/\/image\/v1\//.test(checkinImageUrl), checkinImageUrl)
   const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinMarkdown)
   check('签到配图按原图比例缩放（不是方形 100px）', Boolean(checkinSize)
@@ -1823,6 +1825,8 @@ if (ws) {
     && sponsorMarkdown.includes('谢谢赞助')
     && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorMarkdown),
     JSON.stringify({ type: sponsorReply?.body?.msg_type, md: sponsorMarkdown.slice(0, 160) }))
+  check('赞助图文消息同时带引用（msg_id）', sponsorReply?.body?.msg_id === 'EV-SPONSOR',
+    JSON.stringify({ msg_id: sponsorReply?.body?.msg_id }))
   const beforeSponsorPlain = sent.length
   ws.emit({ op: 0, s: 56, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-PLAIN', content: '赞助', group_openid: GROUP, mentions: [], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
   await sleep(300)
