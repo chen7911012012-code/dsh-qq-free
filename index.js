@@ -191,6 +191,8 @@ const DEFAULT_CONFIG = {
   autoTarget: '',
   autoIntervalMinutes: 120,
   autoTopics: '',
+  // 自主发言配图：留空 = 只发文字；填了就把图和文字合成一条发
+  autoImageUrl: '',
   qaThreshold: 0.45,
   chatEnabled: false,
   chatPersona: '',
