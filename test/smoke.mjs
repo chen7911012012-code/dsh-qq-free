@@ -2710,7 +2710,6 @@ if (napcatSocket) {
   const masterReplies = sent.slice(beforeMaster).filter((entry) => entry.target.endsWith(`/v2/groups/${GROUP}/messages`))
   check('主人撤回自己的消息 → 群里完全没反应', masterReplies.length === 0,
     JSON.stringify(masterReplies.map((entry) => entry.body?.content)))
-  napcatReplies.get_group_member_list = originalMemberList
   await call('/qq-free/owner', 'POST', { ownerOpenid: '' })
 
   await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
