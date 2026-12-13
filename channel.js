@@ -888,65 +888,70 @@ export function createChatChannel(deps) {
       width: Number(options.avatarWidth) || 100,
       height: Number(options.avatarHeight) || 100,
     }
+    // 引用用的索引（REFIDX_…）：由调用方把事件里的 msg_idx 传进来
+    const reference = String(options.reference ?? '').trim()
+    const passive = (payload) => apiRequest(token, 'POST', path, {
+      ...payload,
+      msg_id: msgId,
+      msg_seq: nextSeq(),
+    })
+    /**
+     * 第一条消息尽量带引用：`msg_id` 只决定「回哪条消息」，真正让客户端画出
+     * 引用气泡的是 `message_reference.message_id`（必须是 REFIDX 索引）。
+     * 平台不认这个索引时退回不带引用的同一条，内容照常送达。
+     */
+    const passiveQuoted = async (payload) => {
+      if (reference.length === 0) return passive(payload)
+      try {
+        return await apiRequest(token, 'POST', path, {
+          ...payload,
+          msg_id: msgId,
+          msg_seq: nextSeq(),
+          message_reference: { message_id: reference },
+        })
+      } catch (error) {
+        logger.warn(`qq-free channel: 带引用发送被拒，改发不带引用的同一条: ${error instanceof Error ? error.message : String(error)}`)
+        return passive(payload)
+      }
+    }
     let sent = 0
     for (let index = 0; index < chunks.length; index += 1) {
-      const mention = index === 0 && scope === 'group' && typeof options.mention === 'string' && options.mention.length > 0
+      const first = index === 0
+      const mention = first && scope === 'group' && typeof options.mention === 'string' && options.mention.length > 0
         ? options.mention
         : ''
-      const base = { msg_id: msgId, msg_seq: nextSeq() }
-      const fallbackPrefix = index === 0 && mention.length > 0 && options.mentionName
+      // 只有第一条带引用：多段拆发时后面几段再引用会把原消息刷满气泡
+      const quoteHere = first && options.quote === true
+      const post = quoteHere ? passiveQuoted : passive
+      const fallbackPrefix = first && mention.length > 0 && options.mentionName
         ? `@${options.mentionName} `
         : ''
       // 带图（头像/配图）的回复：**图文必须同一条**，同时尽量带上引用。
-      // 被动回复只要带 msg_id，客户端就会显示「回复」样式；Markdown 消息同样支持 msg_id，
-      // 所以图文合并 + 引用可以同时满足。真被平台拒了才退化成「文字 + 引用图片」。
-      if (index === 0 && avatar.length > 0) {
+      // Markdown 消息同样支持 msg_id + message_reference，所以图文合并和引用可以同时满足。
+      if (first && avatar.length > 0) {
         const merged = `${fallbackPrefix}${chunks[index]}`
         const mergedMarkdown = avatarMarkdown(merged, avatar, avatarImage)
-        // ① 图文合并 + 引用（最理想）
+        // ① 图文合并（+ 引用）
         try {
-          await apiRequest(token, 'POST', path, {
-            ...base,
-            msg_type: 2,
-            markdown: { content: mergedMarkdown, force_verify_image_resource: true },
-          })
-          sent += 1
-          continue
-        } catch (error) {
-          logger.warn(`qq-free channel: 图文合并（带引用）被拒，试不带引用的合并: ${error instanceof Error ? error.message : String(error)}`)
-        }
-        // ② 图文合并，不带引用（保证图和字仍在一条里）
-        try {
-          await apiRequest(token, 'POST', path, {
-            msg_id: msgId,
-            msg_seq: nextSeq(),
-            msg_type: 2,
-            markdown: { content: mergedMarkdown, force_verify_image_resource: true },
-          })
+          await post({ msg_type: 2, markdown: { content: mergedMarkdown, force_verify_image_resource: true } })
           sent += 1
           continue
         } catch (error) {
           logger.warn(`qq-free channel: 图文合并消息被拒，改走「文字 + 引用图片」: ${error instanceof Error ? error.message : String(error)}`)
         }
-        // ③ 兜底：文字一条 → 图片一条并引用那条文字（平台不支持图文合并时）
-        const textBody = await apiRequest(token, 'POST', path, {
-          msg_id: msgId,
-          msg_seq: nextSeq(),
-          content: merged,
-          msg_type: 0,
-        })
+        // ② 兜底：文字一条 → 图片一条并引用那条文字（平台不支持图文合并时）
+        const textBody = await passive({ content: merged, msg_type: 0 })
         sent += 1
         if (typeof uploadMedia === 'function') {
           try {
-            const textId = textBody && typeof textBody.id === 'string' ? textBody.id : ''
+            // 机器人自己发的消息：引用索引在响应的 ext_info.ref_idx 里
+            const textRef = String(textBody?.ext_info?.ref_idx ?? '').trim()
             const fileInfo = String(await uploadMedia(openid, String(options.avatarFile ?? '').length > 0 ? { path: String(options.avatarFile) } : avatar) ?? '')
             if (fileInfo.length > 0) {
-              await apiRequest(token, 'POST', path, {
-                msg_id: msgId,
-                msg_seq: nextSeq(),
+              await passive({
                 msg_type: 7,
                 media: { file_info: fileInfo },
-                ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
+                ...(textRef.length > 0 ? { message_reference: { message_id: textRef } } : {}),
               })
             }
           } catch (uploadError) {
@@ -955,30 +960,9 @@ export function createChatChannel(deps) {
         }
         continue
       }
-      // 纯文字回复：带引用（msg_id）的纯文本，客户端会显示「回复」样式
-      if (options.quote === true) {
-        await apiRequest(token, 'POST', path, {
-          ...base,
-          content: `${fallbackPrefix}${chunks[index]}`,
-          msg_type: 0,
-        })
-        sent += 1
-        continue
-      }
-      if (index === 0 && avatar.length > 0) {
-        const delivered = await sendReplyWithAvatar(token, path, openid, msgId, chunks[index], avatar, nextSeq, avatarImage, String(options.avatarFile ?? ''))
-        if (delivered) {
-          sent += 1
-          continue
-        }
-      }
       if (mention.length > 0) {
         try {
-          await apiRequest(token, 'POST', path, {
-            ...base,
-            msg_type: 2,
-            markdown: { content: `<qqbot-at-user id="${mention}"/> ${chunks[index]}` },
-          })
+          await post({ msg_type: 2, markdown: { content: `<qqbot-at-user id="${mention}"/> ${chunks[index]}` } })
           sent += 1
           continue
         } catch (error) {
@@ -986,11 +970,7 @@ export function createChatChannel(deps) {
           logger.warn(`qq-free channel: Markdown @ 失败，降级为文字: ${message}`)
         }
       }
-      await apiRequest(token, 'POST', path, {
-        ...base,
-        content: `${fallbackPrefix}${chunks[index]}`,
-        msg_type: 0,
-      })
+      await post({ content: `${fallbackPrefix}${chunks[index]}`, msg_type: 0 })
       sent += 1
     }
     return sent
