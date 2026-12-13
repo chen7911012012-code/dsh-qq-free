@@ -133,7 +133,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         </div>
         <div class="row">
           <button class="ghost sm" id="memberClear">清空成员记录</button>
-          <button class="ghost sm" id="memberRosterLoad">加载 NapCat 名单</button>
+          <button class="ghost sm" id="memberRosterLoad">加载 OneBot 名单</button>
         </div>
         <p class="muted" id="memberSource"></p>
         <div id="memberRoster"></div>
@@ -274,7 +274,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
       <div class="card">
         <div class="card-head"><strong>按 QQ 等级自动同意入群</strong></div>
-        <div class="muted">申请人 QQ 资料卡等级 ≥ 设置值才自动同意（每群独立）；QQ 等级由 NapCat 同步。</div>
+        <div class="muted">申请人 QQ 资料卡等级 ≥ 设置值才自动同意（每群独立）；QQ 等级由 OneBot 同步。</div>
         <div class="list" id="joinLevelList"></div>
         <div class="notice hidden" id="joinLevelNotice"></div>
       </div>
@@ -387,7 +387,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
       <div class="card">
         <div class="card-head"><strong>沉默低等级成员清理</strong></div>
-        <div class="muted">清理长时间未发言、且 QQ 群等级 ≤ 阈值的成员；等级优先用 NapCat 同步到的真实等级。</div>
+        <div class="muted">清理长时间未发言、且 QQ 群等级 ≤ 阈值的成员；等级优先用 OneBot 同步到的真实等级。</div>
         <label class="inline"><input type="checkbox" id="clEnabled"> <span>启用清理</span></label>
         <div class="muted">生效群（不选 = 全部群）</div>
         <div class="checks" id="clGroups"></div>
@@ -612,9 +612,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       </div>
 
       <div class="card">
-        <div class="card-head"><strong>NapCat 成员同步（只读）</strong></div>
-        <div class="muted">用电脑版 QQ 扫码登录 NapCat 后，只读取群成员昵称补全成员名单，不回复任何消息。</div>
-        <label class="inline"><input type="checkbox" id="napcatEnabled"> <span>启用 NapCat 同步</span></label>
+        <div class="card-head"><strong>OneBot 成员同步（只读）</strong></div>
+        <div class="muted">用电脑版 QQ 扫码登录 OneBot 后，只读取群成员昵称补全成员名单，不回复任何消息。</div>
+        <label class="inline"><input type="checkbox" id="napcatEnabled"> <span>启用 OneBot 同步</span></label>
         <label>WebSocket 地址<input id="napcatWsUrl" placeholder="ws://127.0.0.1:3001"></label>
         <div class="row">
           <button id="napcatSave">保存</button>
@@ -1096,11 +1096,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     var meta = selected && selected.scope === 'group' ? (state.memberSync || {})[selected.openid] : null
     if (!selected || selected.scope !== 'group') { el.textContent = '选一个群聊后可以同步本群真实成员。'; return }
     if (state.napcat && state.napcat.connected === true) {
-      el.textContent = '已连接 NapCat：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
+      el.textContent = '已连接 OneBot：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
       return
     }
     if (meta && meta.denied) {
-      el.textContent = '本应用没有「获取群成员列表」接口权限（11253），列表来自发言与入群记录；启用 NapCat 可只读补全成员。'
+      el.textContent = '本应用没有「获取群成员列表」接口权限（11253），列表来自发言与入群记录；启用 OneBot 可只读补全成员。'
       return
     }
     if (meta && meta.at) {
@@ -1112,7 +1112,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   function renderMemberRoster() {
     var el = $('memberRoster')
     if (!memberRoster.length) { el.innerHTML = ''; return }
-    el.innerHTML = '<p class="muted">NapCat 群成员 ' + memberRoster.length + ' 人（只读，没有 openid，不能 @ / 踢人）</p>'
+    el.innerHTML = '<p class="muted">OneBot 群成员 ' + memberRoster.length + ' 人（只读，没有 openid，不能 @ / 踢人）</p>'
       + memberRoster.slice(0, 100).map(function (m) {
         return '<div class="row" style="border-bottom:1px solid #262d3a;padding:4px 0">'
           + '<span style="flex:1">' + esc(m.name || ('QQ ' + m.qq)) + '</span>'
@@ -1941,7 +1941,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
     }
 
-    // NapCat
+    // OneBot
     if (state.napcat) {
       if (document.activeElement !== $('napcatEnabled')) $('napcatEnabled').checked = state.napcat.enabled === true
       if (document.activeElement !== $('napcatWsUrl')) $('napcatWsUrl').value = state.napcat.wsUrl || 'ws://127.0.0.1:3001'
@@ -2168,8 +2168,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       mentionMembers = {}
       mentionLoading = {}
       notice($('sendNotice'), result && result.viaNapcat
-        ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项'
-          + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+        ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：OneBot 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项'
+          + (result.matchedGroup === false ? '（该群未在 OneBot 中匹配到）' : '')
         : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', 'ok')
       loadMemberRoster(selected.openid)
     } catch (e) {
@@ -2628,7 +2628,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     act('/api/config', {
       napcatSyncEnabled: $('napcatEnabled').checked,
       napcatWsUrl: $('napcatWsUrl').value.trim(),
-    }, 'napcatNotice', 'NapCat 设置已保存')
+    }, 'napcatNotice', 'OneBot 设置已保存')
   }
   $('napcatSyncBtn').onclick = function () {
     $('napcatSyncBtn').disabled = true
@@ -2644,7 +2644,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   $('napcatRecoverBtn').onclick = function () {
     $('napcatRecoverBtn').disabled = true
     post('/api/napcatRecover', {})
-      .then(function () { notice($('napcatNotice'), '已重新检查 NapCat', 'ok') })
+      .then(function () { notice($('napcatNotice'), '已重新检查 OneBot', 'ok') })
       .catch(function (e) { notice($('napcatNotice'), e.message, 'err') })
       .finally(function () { $('napcatRecoverBtn').disabled = false })
   }
