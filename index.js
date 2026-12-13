@@ -9677,11 +9677,20 @@ export async function apply(ctx, config) {
     autoBusy = true
     try {
       const text = await composeLine(liveConfig.autoTopics)
+      // 配图：填了就把图和文字合成一条发（自主发言不引用任何消息）
+      const autoImage = String(liveConfig.autoImageUrl ?? '').trim()
       const sent = []
       let lastFailure = ''
       for (const target of available) {
         try {
-          const result = await sendText(target, text, { kind: 'auto' })
+          let result
+          if (autoImage.length > 0 && target.scope === 'group') {
+            // 图文合并成一条（不引用任何消息）
+            await sendTextWithAvatar(target, text, autoImage, { kind: 'auto' })
+            result = { messageId: '' }
+          } else {
+            result = await sendText(target, text, { kind: 'auto' })
+          }
           sent.push({ target, messageId: result.messageId })
         } catch (error) {
           lastFailure = error instanceof Error ? error.message : String(error)
@@ -9759,6 +9768,7 @@ export async function apply(ctx, config) {
         targetLabel: autoTarget ? `${autoTarget.name}（${autoTarget.scope === 'c2c' ? '私聊' : '群聊'}）` : '',
         intervalMinutes: Number(cfg.autoIntervalMinutes) || 0,
         topics: cfg.autoTopics || '',
+        imageUrl: cfg.autoImageUrl || '',
         lastAt: state.lastAutoAt ? new Date(Number(state.lastAutoAt)).toISOString() : null,
         nextAt,
         quiet: inQuietHours(cfg),
