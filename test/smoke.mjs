@@ -2668,17 +2668,31 @@ if (napcatSocket) {
       JSON.stringify(afterSilence.map((entry) => entry.body?.content)))
   }
   // 主人（ownerOpenid 对的人，群里只是普通成员）撤回自己的消息 → 同样完全没反应
-  // 已停止加载群成员，这里用 NapCat 推送的成员事件建立 openid ↔ QQ号 映射
+  // 已停止加载群成员：这里先让该成员发一条 OneBot 消息，靠「消息内容 + 时间」把 openid 绑到 QQ 号
   const OWNER_QQ = '3888000003'
   const OWNER_OPENID = 'OWNEROPENID0003'
+  const ownerSeedSeconds = Math.floor(Date.now() / 1000)
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'OWNER-SEED-1',
+    user_id: Number(OWNER_QQ), time: ownerSeedSeconds,
+    sender: { user_id: Number(OWNER_QQ), nickname: '主人本人', card: '主人本人', role: 'member' },
+    message: [{ type: 'text', data: { text: '主人绑号种子消息' } }],
+    raw_message: '主人绑号种子消息',
+  })
+  await sleep(120)
   ws.emit({
     op: 0, s: 301, t: 'GROUP_MESSAGE_CREATE',
-    d: { id: 'EV-OWNER-SEED', content: '种子消息', group_openid: GROUP, mentions: [], author: { member_openid: OWNER_OPENID, member_nickname: '主人本人', member_role: 'member' } },
+    d: {
+      id: 'EV-OWNER-SEED', content: '主人绑号种子消息', group_openid: GROUP, mentions: [],
+      timestamp: new Date(ownerSeedSeconds * 1000).toISOString(),
+      author: { member_openid: OWNER_OPENID, member_nickname: '主人本人', member_role: 'member' },
+    },
   })
-  await sleep(150)
+  await sleep(400)
   await call('/qq-free/owner', 'POST', { ownerOpenid: OWNER_OPENID })
   const ownerMapped = (await call('/qq-free/state')).body.members.find((item) => item.openid === OWNER_OPENID)
-  check('主人身份已写入成员记录（openid）', ownerMapped !== undefined, JSON.stringify(ownerMapped))
+  check('主人身份已写入成员记录（openid + QQ号）', ownerMapped !== undefined && String(ownerMapped.qq) === OWNER_QQ,
+    JSON.stringify(ownerMapped))
   napcatSocket.emit({
     post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'RECALL-MASTER-1',
     user_id: Number(OWNER_QQ), time: recallNow,
