@@ -2778,6 +2778,42 @@ await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GRO
 check('面板不再显示「群管理命令」开关', !(await httpCall(`${remoteBase}/`)).text.includes('群管理命令'))
 check('分群网页不再显示「群管理命令」开关', !(await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('群管理命令'))
 check('分群网页说明获取信息始终开启', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('始终开启'))
+// 状态功能：常开、不可关闭、不在分群网页出现
+check('分群网页没有「状态」开关（常开能力不出现）', !(await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('id="statusOn"'))
+check('群功能列表里没有「状态」（常开）', !featureListBody.features.includes('status'))
+{
+  // 群里 @机器人 /状态 → 返回 OneBot 状态
+  const beforeStatus = sent.length
+  ws.emit({
+    op: 0, s: 302, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-STATUS-1', content: '<qqbot-at-user id="BOT"/> /状态', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'NORMALUSER1', member_role: 'member' } },
+  })
+  await sleep(250)
+  const statusReply = sent.slice(beforeStatus).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-STATUS-1')
+  const statusText = String(statusReply?.body?.content ?? statusReply?.body?.markdown?.content ?? '')
+  check('群里 @机器人 /状态 返回 OneBot 状态', statusText.includes('OneBot') && /连接/.test(statusText),
+    JSON.stringify(statusText.slice(0, 200)))
+  check('状态回复引用原消息', statusReply?.body?.msg_id === 'EV-STATUS-1', JSON.stringify(statusReply?.body))
+  // 全部屏蔽时状态依然可用
+  await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, all: true, features: [] })
+  const beforeStatusBlocked = sent.length
+  ws.emit({
+    op: 0, s: 303, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-STATUS-2', content: '<qqbot-at-user id="BOT"/> 状态', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'NORMALUSER1', member_role: 'member' } },
+  })
+  await sleep(250)
+  const blockedStatusReply = sent.slice(beforeStatusBlocked).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-STATUS-2')
+  const blockedStatusText = String(blockedStatusReply?.body?.content ?? blockedStatusReply?.body?.markdown?.content ?? '')
+  check('群全部屏蔽时 /状态 仍然可用', blockedStatusText.includes('OneBot'),
+    JSON.stringify(blockedStatusText.slice(0, 160)))
+  await call('/qq-free/group-blocks', 'POST', { action: 'remove', groupOpenid: GROUP })
+  // 主网页能读到 OneBot 状态
+  const mainState = (await call('/qq-free/state')).body
+  check('主网页状态里有 OneBot 连接信息', mainState.oneBotStatus !== undefined
+    && typeof mainState.oneBotStatus.connected === 'boolean'
+    && String(mainState.oneBotStatus.text ?? '').includes('OneBot'),
+    JSON.stringify(mainState.oneBotStatus).slice(0, 200))
+}
 const gpState = await httpCall(`${remoteBase}/gapi/state?token=${encodeURIComponent(groupToken)}`)
 check('分群网页状态可读', gpState.status === 200 && gpState.json().permissions?.say === false)
 // 不再自动调用成员接口：打开分群网页不会自动同步（等用户手动点）
