@@ -412,6 +412,27 @@ export function createChatChannel(deps) {
     return 'chat'
   }
 
+  /**
+   * 被动回复要显示成「引用」，必须在请求里带 `message_reference.message_id`，
+   * 而且那个值**不是** message.id（`ROBOT1.0_…`），是平台的消息索引 `REFIDX_…`：
+   *   - 用户发的消息 → 事件 `message_scene.ext` 里的 `msg_idx=REFIDX_…`
+   *   - 机器人自己发的消息 → 发送响应 `ext_info.ref_idx`
+   * 以前只带 msg_id，客户端只会把它当普通回复，所以永远看不到引用气泡。
+   */
+  function messageRefIndex(data) {
+    const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
+    for (const item of ext) {
+      const match = /^msg_idx=(.+)$/i.exec(String(item ?? '').trim())
+      if (match !== null) {
+        const value = match[1].trim()
+        if (value.length > 0) return value
+      }
+    }
+    // 兜底：正文里可能内嵌 <reply id="REFIDX_…"/>（引用消息场景）
+    const inline = /<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\bid="([^"]+)"/i.exec(String(data?.content ?? ''))
+    return inline !== null ? inline[1].trim() : ''
+  }
+
   /** 这条消息是否带了「引用/回复」标记（官方事件里可能是 message_scene.ext，也可能是正文 <reply/>）。 */
   function hasQuoteMark(data) {
     if (String(data?.message_scene?.source ?? '').toUpperCase() === 'QUOTE') return true
