@@ -964,7 +964,7 @@ export function createChatChannel(deps) {
         }
         continue
       }
-      if (mention.length > 0) {
+      if (mention.length > 0 && !quoteHere) {
         try {
           await post({ msg_type: 2, markdown: { content: `<qqbot-at-user id="${mention}"/> ${chunks[index]}` } })
           sent += 1
@@ -978,55 +978,6 @@ export function createChatChannel(deps) {
       sent += 1
     }
     return sent
-  }
-
-  /**
-   * 「文字 + 头像」一条消息：Markdown 消息内嵌头像图片（msg_type=2），并带 msg_id 让它显示成「回复」。
-   * 平台拒绝合并时退回「文字一条 → 头像一条并引用那条文字」，绝不让两条互不相干。
-   * @returns {Promise<boolean>} 文字是否已经送达（送达后调用方不要再重发）
-   */
-  async function sendReplyWithAvatar(token, path, openid, msgId, text, avatar, nextSeq, image = {}, imageFile = '') {
-    try {
-      await apiRequest(token, 'POST', path, {
-        msg_id: msgId,
-        msg_seq: nextSeq(),
-        msg_type: 2,
-        markdown: { content: avatarMarkdown(text, avatar, image), force_verify_image_resource: true },
-      })
-      return true
-    } catch (error) {
-      logger.warn(`qq-free channel: 图文合并消息被拒绝，改为「文字 + 引用头像」: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    let textId = ''
-    try {
-      const body = await apiRequest(token, 'POST', path, { msg_id: msgId, msg_seq: nextSeq(), content: text, msg_type: 0 })
-      textId = body && typeof body.id === 'string' ? body.id : ''
-    } catch (error) {
-      logger.warn(`qq-free channel: 文字回复失败，交回普通路径重发: ${error instanceof Error ? error.message : String(error)}`)
-      return false
-    }
-    if (typeof uploadMedia !== 'function') return true
-    // Markdown 里的图被平台拒了：有本地文件就直接上传富媒体（最稳），否则退回按链接上传
-    let fileInfo = ''
-    try {
-      fileInfo = String(await uploadMedia(openid, imageFile.length > 0 ? { path: imageFile } : avatar) ?? '')
-    } catch (error) {
-      logger.warn(`qq-free channel: 头像上传失败，只发文字: ${error instanceof Error ? error.message : String(error)}`)
-      return true
-    }
-    if (fileInfo.length === 0) return true
-    try {
-      await apiRequest(token, 'POST', path, {
-        msg_id: msgId,
-        msg_seq: nextSeq(),
-        msg_type: 7,
-        media: { file_info: fileInfo },
-        ...(textId.length > 0 ? { message_reference: { message_id: textId } } : {}),
-      })
-    } catch (error) {
-      logger.warn(`qq-free channel: 引用头像发送失败: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return true
   }
 
   async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false, reference = '' }) {
