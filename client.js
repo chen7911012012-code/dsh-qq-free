@@ -735,6 +735,7 @@ window.__ModuleLoader__.load({
           targetId: autoForm.targetId || targetId,
           intervalMinutes: Number(autoForm.intervalMinutes),
           topics: autoForm.topics,
+          imageUrl: autoForm.imageUrl ?? '',
         }))
         if (result !== null) flash('ok', '自动发言设置已保存。')
       }
@@ -2979,6 +2980,19 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'qqf-target-name' }, memberLabel(entry.name, entry.memberOpenid)),
                       h('span', { className: 'qqf-mono' }, `${entry.groupOpenid} · ${entry.deferred ? '等待禁言结束/下次发言' : `到期 ${new Date(entry.expiresAt).toLocaleTimeString('zh-CN', { hour12: false })}`}`)))))
                 : h('p', { className: 'qqf-empty' }, '当前没有待验证的新成员。')),
+
+            h(Card, {
+              title: 'OneBot 状态',
+              wide: true,
+              hint: 'OneBot 连接状态（群里 @机器人 /状态 也能查，常开不可关闭）。',
+            },
+              (() => {
+                const st = data.oneBotStatus ?? {}
+                const tone = st.connected === true ? 'on' : undefined
+                return h('div', null,
+                  h(Badge, { tone }, st.connected === true ? '已连接' : (st.running === true ? '连接中 / 未连接' : '未启用')),
+                  h('pre', { className: 'qqf-mono', style: { whiteSpace: 'pre-wrap', marginTop: '8px' } }, String(st.text ?? '')))
+              })()),
 
             h(Card, {
               title: 'OneBot 成员同步（只读）',
