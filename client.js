@@ -433,6 +433,7 @@ window.__ModuleLoader__.load({
             targetId: data.auto.targetId || '',
             intervalMinutes: data.auto.intervalMinutes || 120,
             topics: data.auto.topics || '',
+            imageUrl: data.auto.imageUrl || '',
           })
         }
         if (channelPersona === null) setChannelPersona(data.chat?.persona || '')
@@ -1763,6 +1764,11 @@ window.__ModuleLoader__.load({
                     className: 'qqf-input', value: autoForm?.topics ?? '', placeholder: '例如：游戏、加班、周末去哪玩',
                     onChange: (event) => setAutoForm({ ...autoForm, topics: event.target.value }),
                   }))),
+              h('label', { className: 'qqf-field qqf-field--full' }, h('span', null, '配图（可留空；填了就把图和文字合成一条发）'),
+                h('input', {
+                  className: 'qqf-input', value: autoForm?.imageUrl ?? '', placeholder: 'https://example.com/pic.png',
+                  onChange: (event) => setAutoForm({ ...autoForm, imageUrl: event.target.value }),
+                })),
               h('div', { className: 'qqf-row' },
                 h('button', { className: 'qqf-btn qqf-btn--primary', disabled: busy !== '', onClick: () => void saveAuto() }, busy === 'auto' ? '保存中…' : '保存自动发言'),
                 h('button', { className: 'qqf-btn', disabled: busy !== '', onClick: () => void runAutoNow() }, busy === 'auto-now' ? '发言中…' : '现在就来一句')),
