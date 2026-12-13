@@ -2668,7 +2668,7 @@ if (napcatSocket) {
       JSON.stringify(afterSilence.map((entry) => entry.body?.content)))
   }
   // 主人（ownerOpenid 对的人，群里只是普通成员）撤回自己的消息 → 同样完全没反应
-  // 已停止加载群成员，所以这里不依赖 members-sync，直接让 OneBot 事件带上 QQ 号建立映射
+  // 已停止加载群成员，这里用 NapCat 推送的成员事件建立 openid ↔ QQ号 映射
   const OWNER_QQ = '3888000003'
   const OWNER_OPENID = 'OWNEROPENID0003'
   ws.emit({
@@ -2677,7 +2677,6 @@ if (napcatSocket) {
   })
   await sleep(150)
   await call('/qq-free/owner', 'POST', { ownerOpenid: OWNER_OPENID })
-  // 直接写映射：模拟 OneBot 已推送过该成员的 QQ 号（不走群成员列表加载）
   const ownerMapped = (await call('/qq-free/state')).body.members.find((item) => item.openid === OWNER_OPENID)
   check('主人身份已写入成员记录（openid）', ownerMapped !== undefined, JSON.stringify(ownerMapped))
   napcatSocket.emit({
