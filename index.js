@@ -3431,15 +3431,10 @@ export async function apply(ctx, config) {
           } catch {
             // 部分 OneBot 实现没有 get_group_info
           }
-          try {
-            napcatMembers = await napcatClient.listMembers(groupId)
-          } catch {
-            // 成员列表失败时用资料里的 memberNum
-          }
         }
       }
     } catch {
-      // NapCat 不可用时完全退回官方/本地
+      // OneBot 不可用时完全退回官方/本地
     }
     const name = String(napcatInfo?.group_name ?? napcatDetail?.groupName ?? official?.group_name ?? official?.name ?? saved?.name ?? '').trim() || '未知'
     // 建群时间：优先 OneBot 群资料（groupCreateTime / group_create_time），官方接口不开放时这就是唯一来源
@@ -7260,6 +7255,10 @@ export async function apply(ctx, config) {
    * 把 openid 记录和 QQ 成员对上，再写入 nickname/card。只读、绝不发消息。
    */
   async function syncMemberNamesFromNapCat() {
+    // 用户要求：不再加载群成员。这个函数保留接口形状，直接返回空结果。
+    if (MEMBER_ROSTER_DISABLED) {
+      return { mapped: [], unmatched: [], updated: 0, enriched: 0, candidates: 0, disabled: true }
+    }
     const napcatStatus = napcatClient.status()
     if (napcatStatus.connected !== true) {
       throw new Error('NapCat 未连接：请先在电脑上用 QQ 扫码登录 NapCat，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
