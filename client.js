@@ -383,7 +383,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await request('/qq-free/members-sync', { groupOpenid: target.openid })
           flash('ok', result?.viaNapcat
-            ? `已同步全部 ${Number(result?.groupsSynced) || 0} 个群：NapCat 共 ${Number(result?.totalNapcatMembers) || 0} 人，本群 ${Number(result?.napcatMembers) || 0} 人，本次补全 ${Number(result?.synced) || 0} 项（不再后台补全 QQ 等级，成员发言时会自动补）。${result?.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : ''}`
+            ? `已同步全部 ${Number(result?.groupsSynced) || 0} 个群：OneBot 共 ${Number(result?.totalNapcatMembers) || 0} 人，本群 ${Number(result?.napcatMembers) || 0} 人，本次补全 ${Number(result?.synced) || 0} 项（不再后台补全 QQ 等级，成员发言时会自动补）。${result?.matchedGroup === false ? '（该群未在 OneBot 中匹配到）' : ''}`
             : `已同步群成员：${Number(result?.synced) || 0} 人。`)
           mentionLoadedGroup.current = ''
           setMentionMembers([])
@@ -1132,14 +1132,14 @@ window.__ModuleLoader__.load({
       async function saveNapcat() {
         const url = String(napcatUrl || '').trim()
         if (!/^wss?:\/\//i.test(url)) {
-          flash('error', 'NapCat 地址要以 ws:// 或 wss:// 开头')
+          flash('error', 'OneBot 地址要以 ws:// 或 wss:// 开头')
           return
         }
         const result = await run('napcat', () => request('/qq-free/config', {
           napcatSyncEnabled: napcatEnabled === true,
           napcatWsUrl: url,
         }))
-        if (result !== null) flash('ok', 'NapCat 同步设置已保存。')
+        if (result !== null) flash('ok', 'OneBot 同步设置已保存。')
       }
 
       async function saveQaTrigger() {
@@ -1164,7 +1164,7 @@ window.__ModuleLoader__.load({
         const result = await run('napcat-sync', () => request('/qq-free/napcat-sync', {}))
         if (result === null) return
         const unmatched = Array.isArray(result.unmatched) ? result.unmatched.length : 0
-        flash('ok', `已用 NapCat 补全 ${result.updated ?? 0} 个成员昵称、${result.enriched ?? 0} 条 QQ号/等级${unmatched > 0 ? `（${unmatched} 个群未匹配）` : ''}。`)
+        flash('ok', `已用 OneBot 补全 ${result.updated ?? 0} 个成员昵称、${result.enriched ?? 0} 条 QQ号/等级${unmatched > 0 ? `（${unmatched} 个群未匹配）` : ''}。`)
         if (napcatRosterGroup.length > 0) void loadNapcatRoster()
       }
 
@@ -1172,7 +1172,7 @@ window.__ModuleLoader__.load({
         setNapcatRosterBusy(true)
         try {
           await request('/qq-free/napcat-recover', {})
-          flash('ok', '已重新检查 NapCat：成员昵称/QQ号已重新同步（不再后台补全 QQ 等级，成员发言时会自动补）。')
+          flash('ok', '已重新检查 OneBot：成员昵称/QQ号已重新同步（不再后台补全 QQ 等级，成员发言时会自动补）。')
           await reload()
         } catch (error) {
           flash('error', error instanceof Error ? error.message : String(error))
@@ -1192,7 +1192,7 @@ window.__ModuleLoader__.load({
           const result = await request('/qq-free/napcat-roster', { groupOpenid })
           const members = Array.isArray(result?.members) ? result.members : []
           setNapcatRoster(members)
-          flash('ok', `已加载 NapCat 群成员 ${members.length} 人（只读，不能 @ / 踢人）。`)
+          flash('ok', `已加载 OneBot 群成员 ${members.length} 人（只读，不能 @ / 踢人）。`)
         } catch (error) {
           flash('error', error instanceof Error ? error.message : String(error))
         } finally {
@@ -1674,12 +1674,12 @@ window.__ModuleLoader__.load({
                   }, '清空成员记录'),
                   h('span', { className: 'qqf-hint qqf-grow' },
                     data.napcat?.connected === true
-                      ? 'NapCat 已连接：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
+                      ? 'OneBot 已连接：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
                       : memberSyncState?.denied
-                        ? '没有「获取群成员列表」接口权限（11253）；可在上方启用 NapCat 只读同步来补全成员。'
+                        ? '没有「获取群成员列表」接口权限（11253）；可在上方启用 OneBot 只读同步来补全成员。'
                         : memberSyncState?.at
                           ? `上次同步：${new Date(memberSyncState.at).toLocaleString('zh-CN', { hour12: false })}`
-                          : '成员列表来自发言与入群记录；启用 NapCat 后可同步真实昵称/QQ号/等级。'))
+                          : '成员列表来自发言与入群记录；启用 OneBot 后可同步真实昵称/QQ号/等级。'))
                 : null,
               h('textarea', {
                 className: 'qqf-textarea', value: text, maxLength: data.limits.maxText,
@@ -2064,7 +2064,7 @@ window.__ModuleLoader__.load({
                   type: 'checkbox', checked: welcomeForm?.joinAvatar ?? true,
                   onChange: (event) => setWelcomeForm({ ...welcomeForm, joinAvatar: event.target.checked }),
                 }),
-                h('span', null, '申请通知附带头像（和通知合在同一条消息里；QQ 号来自 NapCat，取不到时退回官方头像）')),
+                h('span', null, '申请通知附带头像（和通知合在同一条消息里；QQ 号来自 OneBot，取不到时退回官方头像）')),
               h('textarea', {
                 className: 'qqf-textarea', value: welcomeForm?.text ?? '',
                 placeholder: '欢迎语，支持 {member_openid} / {group_openid} 占位符',
@@ -2142,7 +2142,7 @@ window.__ModuleLoader__.load({
                   })),
 
               h('div', { className: 'qqf-split' }),
-              h('p', { className: 'qqf-hint' }, '按 QQ 资料卡等级自动同意（每群独立）：申请人 QQ 等级 ≥ 设置值才自动同意；如果本群同时开了入群问答自动通过，还要求答案正确。QQ 等级由 NapCat 同步。'),
+              h('p', { className: 'qqf-hint' }, '按 QQ 资料卡等级自动同意（每群独立）：申请人 QQ 等级 ≥ 设置值才自动同意；如果本群同时开了入群问答自动通过，还要求答案正确。QQ 等级由 OneBot 同步。'),
               groupTargets.length === 0
                 ? h('p', { className: 'qqf-empty' }, '还没有群目标。')
                 : h('ul', { className: 'qqf-targets' },
@@ -2975,23 +2975,23 @@ window.__ModuleLoader__.load({
                 : h('p', { className: 'qqf-empty' }, '当前没有待验证的新成员。')),
 
             h(Card, {
-              title: 'NapCat 成员同步（只读）',
+              title: 'OneBot 成员同步（只读）',
               wide: true,
-              hint: '只用来读取群成员昵称，绝不回复任何消息。需要电脑版 QQ 扫码登录 NapCat，并在 NapCat 里开启 OneBot v11 WebSocket（默认 127.0.0.1:3001）。官方入群事件不带昵称，NapCat 按入群时间匹配后补全真实昵称；完整群成员名单（昵称/QQ号/等级）在分群网页「成员管理」里查看。',
+              hint: '只用来读取群成员昵称，绝不回复任何消息。需要电脑版 QQ 扫码登录 OneBot，并在 OneBot 里开启 OneBot v11 WebSocket（默认 127.0.0.1:3001）。官方入群事件不带昵称，OneBot 按入群时间匹配后补全真实昵称；完整群成员名单（昵称/QQ号/等级）在分群网页「成员管理」里查看。',
             },
               h('label', { className: 'qqf-row' },
                 h('input', {
                   type: 'checkbox', checked: napcatEnabled === true,
                   onChange: (event) => setNapcatEnabled(event.target.checked),
                 }),
-                h('span', null, '启用 NapCat 只读同步')),
+                h('span', null, '启用 OneBot 只读同步')),
               h('input', {
                 className: 'qqf-input', value: napcatUrl, placeholder: 'ws://127.0.0.1:3001',
                 onChange: (event) => setNapcatUrl(event.target.value),
               }),
               h('div', { className: 'qqf-row' },
                 h('button', { className: 'qqf-btn', disabled: busy !== '', onClick: () => void saveNapcat() },
-                  busy === 'napcat' ? '保存中…' : '保存 NapCat 设置'),
+                  busy === 'napcat' ? '保存中…' : '保存 OneBot 设置'),
                 h('button', {
                   className: 'qqf-btn', disabled: busy !== '' || data.napcat?.connected !== true,
                   onClick: () => void syncNapcatNames(),
@@ -3027,7 +3027,7 @@ window.__ModuleLoader__.load({
                         + (member.joinAt ? ` · 入群 ${fmtJoinTime(member.joinAt)}` : ''))))))
                 : h('p', { className: 'qqf-empty' }, data.napcat?.connected === true
                   ? '需要看群成员时点「加载群成员名单」（只读，最多 500 人）。'
-                  : 'NapCat 未连接。')),
+                  : 'OneBot 未连接。')),
 
             h(Card, {
               title: '入群检测来源（仅主网页 / 面板可切换）',
@@ -3076,7 +3076,7 @@ window.__ModuleLoader__.load({
             h(Card, {
               title: '沉默低等级成员清理',
               wide: true,
-              hint: '指定群、指定时间清理长时间未发言且群聊等级低于阈值的成员；群主/管理员/主人/代管不会清理。等级以 NapCat 识别到的「本群等级」为准（每次清理时拉一次群名单，先按 QQ 号、再按入群时间/昵称匹配）；NapCat 也取不到等级时才用本地发言次数估算，并会在日志里注明。',
+              hint: '指定群、指定时间清理长时间未发言且群聊等级低于阈值的成员；群主/管理员/主人/代管不会清理。等级以 OneBot 识别到的「本群等级」为准（每次清理时拉一次群名单，先按 QQ 号、再按入群时间/昵称匹配）；OneBot 也取不到等级时才用本地发言次数估算，并会在日志里注明。',
             },
               h('label', { className: 'qqf-row' },
                 h('input', {
