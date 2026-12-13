@@ -574,7 +574,7 @@ export function createChatChannel(deps) {
             const lastNoticeAt = Number(noFeatureNoticeAt.get(openid) ?? 0)
             if (Date.now() - lastNoticeAt > 10_000 && remember(blockedMsgId)) {
               noFeatureNoticeAt.set(openid, Date.now())
-              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请联系主人3645411938（chen3645411938@qq.com）或1174293395', { quote: true }).catch(() => {})
+              await sendReply('group', openid, blockedMsgId, '没有开启该功能，请联系主人3645411938（chen3645411938@qq.com）或1174293395', { quote: true, reference: refIdx }).catch(() => {})
             }
           }
           return
@@ -632,6 +632,7 @@ export function createChatChannel(deps) {
         const sponsorImage = String(sponsorReply.avatar ?? '')
         await sendReply(scope, openid, id, String(sponsorReply.text), {
           quote: true,
+          reference: refIdx,
           ...(sponsorImage.length > 0
             ? {
               avatar: sponsorImage,
@@ -656,7 +657,7 @@ export function createChatChannel(deps) {
       }
       if (verifyResult !== null && verifyResult.handled === true) {
         if (typeof verifyResult.reply === 'string' && verifyResult.reply.length > 0) {
-          await sendReply('group', openid, id, verifyResult.reply, { quote: true })
+          await sendReply('group', openid, id, verifyResult.reply, { quote: true, reference: refIdx })
         }
         if (typeof verifyResult.afterReply === 'function') {
           try {
@@ -707,7 +708,7 @@ export function createChatChannel(deps) {
       if (moderation !== null && moderation.handled === true) {
         if (typeof moderation.reply === 'string' && moderation.reply.length > 0) {
           try {
-            await sendReply('group', openid, id, moderation.reply, { quote: true })
+            await sendReply('group', openid, id, moderation.reply, { quote: true, reference: refIdx })
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
             setStatus({ lastError: message })
@@ -731,7 +732,7 @@ export function createChatChannel(deps) {
         : (infoReply !== null && typeof infoReply === 'object' ? infoReply : null)
       const infoText = String(info?.text ?? '')
       if (infoText.length > 0) {
-        await sendReply('group', openid, id, infoText, { avatar: info?.avatar, quote: true })
+        await sendReply('group', openid, id, infoText, { avatar: info?.avatar, quote: true, reference: refIdx })
         return
       }
     }
@@ -771,6 +772,7 @@ export function createChatChannel(deps) {
       if (checkinText.length > 0) {
         await sendReply('group', openid, id, checkinText, {
           quote: true,
+          reference: refIdx,
           ...(checkinAvatar.length > 0
             ? {
               avatar: checkinAvatar,
@@ -793,7 +795,7 @@ export function createChatChannel(deps) {
         logger.warn(`qq-free channel: 今日运势失败 ${error instanceof Error ? error.message : String(error)}`)
       }
       if (typeof fortuneReply === 'string' && fortuneReply.length > 0) {
-        await sendReply('group', openid, id, fortuneReply, { quote: true })
+        await sendReply('group', openid, id, fortuneReply, { quote: true, reference: refIdx })
         return
       }
     }
@@ -830,7 +832,7 @@ export function createChatChannel(deps) {
       if (typeof commandReply === 'string' && commandReply.length > 0) {
         status.messages += 1
         status.lastEventAt = new Date().toISOString()
-        await sendReply('group', openid, id, commandReply, { quote: true })
+        await sendReply('group', openid, id, commandReply, { quote: true, reference: refIdx })
         return
       }
     }
