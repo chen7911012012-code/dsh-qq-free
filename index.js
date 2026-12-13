@@ -1740,6 +1740,9 @@ export async function apply(ctx, config) {
       throw new Error(failure)
     }
     const messageId = body && typeof body.id === 'string' ? body.id : ''
+    // 引用气泡要的是索引：机器人自己发的消息用响应里的 ext_info.ref_idx（REFIDX_…），
+    // 不是 message_id。后面「文字 + 图片」拆两条发时靠它把图片引用到文字那条上。
+    const refIdx = body && typeof body.ext_info?.ref_idx === 'string' ? body.ext_info.ref_idx : ''
     const entry = {
       at: new Date().toISOString(),
       scope: target.scope,
@@ -1754,7 +1757,7 @@ export async function apply(ctx, config) {
     state.usage[key] = usageFor(target) + 1
     appendLog(entry)
     state.lastError = ''
-    return { messageId, entry }
+    return { messageId, refIdx, entry }
   }
 
   const MEDIA_LABELS = { 1: '图片', 2: '视频', 3: '语音', 4: '文件' }
@@ -1992,10 +1995,12 @@ export async function apply(ctx, config) {
     const sent = await sendText(target, trimmed, meta)
     try {
       const fileInfo = await uploadImageFile(target, avatar)
+      // 引用要填索引（REFIDX_…）：别拿 messageId 充数，平台不认，气泡不会出现
+      const quoteId = String(sent.refIdx ?? '').trim()
       await postTargetMessage(target, {
         msg_type: 7,
         media: { file_info: fileInfo },
-        ...(sent.messageId ? { message_reference: { message_id: sent.messageId } } : {}),
+        ...(quoteId.length > 0 ? { message_reference: { message_id: quoteId } } : {}),
       })
       return 'quoted'
     } catch (error) {
