@@ -1,4 +1,4 @@
-﻿/**
+/**
  * QQ 官方机器人「AI 对话」通道。
  *
  * 直连开放平台 WebSocket 网关，接收群 @ 消息与私聊消息，先用问答库、
@@ -474,6 +474,8 @@ export function createChatChannel(deps) {
 
   async function handleDispatch(type, data) {
     if (data === null || typeof data !== 'object') return
+    // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
+    const refIdx = messageRefIndex(data)
     if (type === 'GROUP_ADD_ROBOT') {
       status.lastEventAt = new Date().toISOString()
       if (typeof onGroupSeen === 'function' && data.group_openid) {
@@ -583,8 +585,6 @@ export function createChatChannel(deps) {
     }
     const id = String(data.id ?? '')
     if (id.length === 0 || !remember(id)) return
-    // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
-    const refIdx = messageRefIndex(data)
 
     if (scope === 'group' && asker.length > 0 && typeof onMemberSeen === 'function') {
       try {
