@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 本地冒烟测试：用假的 ctx / webServer / fetch / WebSocket 跑一遍插件逻辑。
  * 运行：node test/smoke.mjs
  */
@@ -1736,7 +1736,14 @@ if (ws) {
     { file: 'pool-b.png', character: '池子角色B', work: '池子作品B', width: 1100, height: 1500 },
   ]))
   const beforeCheckin = sent.length
-  ws.emit({ op: 0, s: 46, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN1', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN1', member_nickname: '签到员', member_role: 'member' } } })
+  ws.emit({
+    op: 0, s: 46, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-CHECKIN1', content: '签到', group_openid: GROUP, mentions: [],
+      message_scene: { source: 'default', ext: ['msg_idx=REFIDX_EVCHECKIN1==', 'auth_token=t'] },
+      author: { member_openid: 'CHECKIN1', member_nickname: '签到员', member_role: 'member' },
+    },
+  })
   await sleep(200)
   const checkinReply = sent.slice(beforeCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN1')
   const messageText = (item) => String(item?.body?.markdown?.content ?? item?.body?.content ?? '')
@@ -1752,8 +1759,8 @@ if (ws) {
   check('签到文字和配图在同一条消息里', checkinReply?.body?.msg_type === 2
     && checkinText.includes('签到成功')
     && /!\[签到配图 #\d+px #\d+px\]\(/.test(checkinMarkdown), JSON.stringify({ type: checkinReply?.body?.msg_type, md: checkinMarkdown.slice(0, 160) }))
-  check('签到图文消息同时带引用（msg_id）', checkinReply?.body?.msg_id === 'EV-CHECKIN1',
-    JSON.stringify({ msg_id: checkinReply?.body?.msg_id }))
+  check('签到图文消息同时带引用（REFIDX 索引）', checkinReply?.body?.message_reference?.message_id === 'REFIDX_EVCHECKIN1==',
+    JSON.stringify({ msg_id: checkinReply?.body?.msg_id, ref: checkinReply?.body?.message_reference }))
   check('签到配图是平台素材地址', /^qqbot-media:\/\/image\/v1\//.test(checkinImageUrl), checkinImageUrl)
   const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinMarkdown)
   check('签到配图按原图比例缩放（不是方形 100px）', Boolean(checkinSize)
@@ -1832,7 +1839,14 @@ if (ws) {
     JSON.stringify(silentReplies.map((item) => item.body?.content)).slice(0, 300))
   // 赞助：整群功能全关也照常回「谢谢赞助」+ 收款图，和文字同在一条 Markdown
   const beforeSponsor = sent.length
-  ws.emit({ op: 0, s: 55, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR', content: '<@BOT> 赞助', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
+  ws.emit({
+    op: 0, s: 55, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-SPONSOR', content: '<@BOT> 赞助', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'default', ext: ['msg_idx=REFIDX_EVSPONSOR==', 'auth_token=t'] },
+      author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' },
+    },
+  })
   await sleep(400)
   const sponsorReply = sent.slice(beforeSponsor).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-SPONSOR')
   const sponsorMarkdown = String(sponsorReply?.body?.markdown?.content ?? '')
@@ -1840,8 +1854,8 @@ if (ws) {
     && sponsorMarkdown.includes('谢谢赞助')
     && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorMarkdown),
     JSON.stringify({ type: sponsorReply?.body?.msg_type, md: sponsorMarkdown.slice(0, 160) }))
-  check('赞助图文消息同时带引用（msg_id）', sponsorReply?.body?.msg_id === 'EV-SPONSOR',
-    JSON.stringify({ msg_id: sponsorReply?.body?.msg_id }))
+  check('赞助图文消息同时带引用（REFIDX 索引）', sponsorReply?.body?.message_reference?.message_id === 'REFIDX_EVSPONSOR==',
+    JSON.stringify({ msg_id: sponsorReply?.body?.msg_id, ref: sponsorReply?.body?.message_reference }))
   const beforeSponsorPlain = sent.length
   ws.emit({ op: 0, s: 56, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-PLAIN', content: '赞助', group_openid: GROUP, mentions: [], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
   await sleep(300)
