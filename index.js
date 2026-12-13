@@ -9813,6 +9813,22 @@ export async function apply(ctx, config) {
       pendingJoins: state.pendingJoins.slice(-30).reverse(),
       blockedMembers: state.blockedMembers.slice(-100),
       blockedMentions: state.blockedMentions.slice(-100),
+      // OneBot 连接状态（主网页展示 + 群里 @机器人 /状态 用同一份数据）
+      oneBotStatus: (() => {
+        const st = napcatClient.status()
+        return {
+          connected: st.connected === true,
+          running: st.running === true,
+          loginUser: String(st.loginUser ?? ''),
+          loginNickname: String(st.loginNickname ?? ''),
+          wsUrl: String(st.wsUrl ?? st.url ?? ''),
+          calls: Number(st.calls) || 0,
+          messages: Number(st.events?.messages) || 0,
+          lastConnectedAt: String(st.lastConnectedAt ?? ''),
+          lastError: String(st.lastError ?? ''),
+          text: oneBotStatusText(),
+        }
+      })(),
       groupBlocks: state.groupBlocks.slice(-200),
       featureBlocks: state.featureBlocks.slice(-500),
       // 每个群开了哪些功能（新群默认全部关闭；获取信息恒开不在列表里），面板/主网页据此显示和创建分群网页链接
