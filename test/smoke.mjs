@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 本地冒烟测试：用假的 ctx / webServer / fetch / WebSocket 跑一遍插件逻辑。
  * 运行：node test/smoke.mjs
  */
@@ -1759,7 +1759,9 @@ if (ws) {
   check('签到文字和配图在同一条消息里', checkinReply?.body?.msg_type === 2
     && checkinText.includes('签到成功')
     && /!\[签到配图 #\d+px #\d+px\]\(/.test(checkinMarkdown), JSON.stringify({ type: checkinReply?.body?.msg_type, md: checkinMarkdown.slice(0, 160) }))
-  check('签到图文消息同时带引用（REFIDX 索引）', checkinReply?.body?.message_reference?.message_id === 'REFIDX_EVCHECKIN1==',
+  // 图优先：QQ 客户端遇到「引用 + Markdown 图」会把 Markdown 整段降级成纯文本，
+  // 图就没显示了（实测 2026-12-13：加引用后签到图消失，还多出一条重复文字）。
+  check('签到图文消息不带引用（保证图能显示）', checkinReply?.body?.message_reference === undefined,
     JSON.stringify({ msg_id: checkinReply?.body?.msg_id, ref: checkinReply?.body?.message_reference }))
   check('签到配图是平台素材地址', /^qqbot-media:\/\/image\/v1\//.test(checkinImageUrl), checkinImageUrl)
   const checkinSize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(checkinMarkdown)
@@ -1854,7 +1856,7 @@ if (ws) {
     && sponsorMarkdown.includes('谢谢赞助')
     && /!\[赞助码 #\d+px #\d+px\]\(qqbot-media:\/\/image\/v1\//.test(sponsorMarkdown),
     JSON.stringify({ type: sponsorReply?.body?.msg_type, md: sponsorMarkdown.slice(0, 160) }))
-  check('赞助图文消息同时带引用（REFIDX 索引）', sponsorReply?.body?.message_reference?.message_id === 'REFIDX_EVSPONSOR==',
+  check('赞助图文消息不带引用（保证收款图能显示）', sponsorReply?.body?.message_reference === undefined,
     JSON.stringify({ msg_id: sponsorReply?.body?.msg_id, ref: sponsorReply?.body?.message_reference }))
   const beforeSponsorPlain = sent.length
   ws.emit({ op: 0, s: 56, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-SPONSOR-PLAIN', content: '赞助', group_openid: GROUP, mentions: [], author: { member_openid: 'SPONSOR1', member_nickname: '赞助人', member_role: 'member' } } })
