@@ -5010,6 +5010,10 @@ export async function apply(ctx, config) {
     const targetOpenid = String(targetMention?.member_openid ?? '')
     const targetName = String(targetMention?.username ?? targetMention?.member_nickname ?? '')
 
+    // 状态：常开能力，不需要任何权限，也不受群功能开关/全部屏蔽影响
+    if (/^状态$/.test(text)) {
+      return oneBotStatusText()
+    }
     // 代管管理：只有主人、群主、群管理员可以添加/取消
     if (/^(添加代管|取消代管)$/.test(text)) {
       if (!canConfigureManagers(memberOpenid, role)) return '只有主人、群主或群管理员可以管理代管。'
@@ -7471,6 +7475,35 @@ export async function apply(ctx, config) {
     }
     return members
   }
+  /**
+   * OneBot 连接状态文本（群里 @机器人 /状态 和主网页共用同一份数据）。
+   * 常开能力：不需要权限、不受群功能开关影响。
+   */
+  function oneBotStatusText() {
+    const st = napcatClient.status()
+    const connected = st.connected === true
+    const running = st.running === true
+    const state = connected ? '已连接' : (running ? '连接中 / 未连接' : '未启用')
+    const lines = ['🤖 OneBot 状态', `连接：${state}`]
+    if (String(st.loginUser ?? '').length > 0) {
+      lines.push(`登录：${String(st.loginNickname ?? '').trim() || '未知'}（${st.loginUser}）`)
+    }
+    lines.push(`地址：${String(st.wsUrl ?? st.url ?? '').trim() || '未配置'}`)
+    const events = st.events ?? {}
+    lines.push(`已收消息事件：${Number(events.messages) || 0} 条`)
+    if (Number(st.calls) > 0) lines.push(`接口调用：${Number(st.calls)} 次`)
+    if (String(st.lastConnectedAt ?? '').length > 0) {
+      const at = new Date(st.lastConnectedAt)
+      if (!Number.isNaN(at.getTime())) lines.push(`上次连接：${at.toLocaleString('zh-CN', { hour12: false })}`)
+    }
+    if (String(st.lastError ?? '').length > 0) lines.push(`错误：${st.lastError}`)
+    const official = chatChannel.status?.()
+    if (official && typeof official.state === 'string') {
+      lines.push(`官方通道：${official.state === 'connected' ? '已连接' : official.state}`)
+    }
+    return lines.join('\n')
+  }
+
   /**
    * 群成员名单加载总开关。
    *
