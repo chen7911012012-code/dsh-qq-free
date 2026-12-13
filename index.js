@@ -255,7 +255,7 @@ const DEFAULT_CONFIG = {
   inactiveCleanupMonthDay: 1,
   tunnelEnabled: false,
   tunnelBin: '',
-  // NapCat / OneBot 只读同步：只用来读群成员昵称，不回复任何消息（电脑版 QQ 扫码登录 NapCat）
+  // OneBot 只读同步：只用来读群成员昵称，不回复任何消息（OneBot 通过 LLBot 登录 QQ）
   napcatSyncEnabled: false,
   napcatWsUrl: 'ws://127.0.0.1:3001',
   // 入群检测来源：official=官方机器人事件（默认），onebot=OneBot 事件；只能在主网页/面板里手动切换
@@ -576,7 +576,7 @@ export async function apply(ctx, config) {
    * 保存「面板 / 主网页」提交的整段配置。
    *
    * DSH 面板和主网页（远程网页）共用同一套校验和副作用：
-   * 换 AppID 要清旧账号数据、NapCat 设置要立刻生效、全局功能设置要写进各群开关。
+   * 换 AppID 要清旧账号数据、OneBot 设置要立刻生效、全局功能设置要写进各群开关。
    * 任何一处漏掉，都会出现「面板改了生效、主网页改了不生效」的错觉。
    */
   function applyPanelConfig(submitted) {
@@ -1854,9 +1854,9 @@ export async function apply(ctx, config) {
     return { messageId, fileInfo: uploadBody.file_info, type: fileType, label }
   }
 
-  // ── 头像：NapCat 拿 QQ 号 → QQ 头像直链 → 和文字并成一条消息 ─────────────
+  // ── 头像：OneBot 拿 QQ 号 → QQ 头像直链 → 和文字并成一条消息 ─────────────
 
-  /** 头像直链：QQ 号来自 NapCat（NapCat 本身没有头像接口），头像用 QQ 官方头像地址。 */
+  /** 头像直链：QQ 号来自 OneBot（OneBot 本身没有头像接口），头像用 QQ 官方头像地址。 */
   function avatarFromQq(qq) {
     return qqAvatarUrl(qq, 640)
   }
@@ -2954,7 +2954,7 @@ export async function apply(ctx, config) {
   /**
    * 申请人的 QQ 资料卡等级。
    * 资料卡（`get_stranger_info`）对陌生人也能查，所以申请人**没入群也能看到等级**；
-   * 只要 NapCat 连着、并且拿到了 QQ 号就行。
+   * 只要 OneBot 连着、并且拿到了 QQ 号就行。
    * @returns {Promise<boolean>} 是否拿到了等级
    */
   async function fetchStrangerLevel(entry) {
@@ -3027,7 +3027,7 @@ export async function apply(ctx, config) {
         }
         let joinQq = match ? requesterUin(match) : ''
         if (!/^\d{5,}$/.test(joinQq) && applicant.length > 0) {
-          // 申请列表里没有时，用 NapCat 实时推送的入群申请事件补 QQ 号
+          // 申请列表里没有时，用 OneBot 实时推送的入群申请事件补 QQ 号
           const eventMatch = [...napcatEventCache.requests].reverse().find((item) => /^\d{5,}$/.test(item.userId)
             && normalizeGroupName(item.nickname) === applicant)
           if (eventMatch) joinQq = eventMatch.userId
@@ -3037,7 +3037,7 @@ export async function apply(ctx, config) {
         // 申请列表拿不到时继续用本地记录里的 QQ号
       }
     }
-    // QQ号 不管是本地记录来的还是 NapCat 来的，都查一次资料卡等级（能查资料卡就能看到，未入群也显示）
+    // QQ号 不管是本地记录来的还是 OneBot 来的，都查一次资料卡等级（能查资料卡就能看到，未入群也显示）
     await fetchStrangerLevel(entry)
     persistState()
   }
@@ -3085,7 +3085,7 @@ export async function apply(ctx, config) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
     const groupLevelValue = Number(entry.level)
-    const qqLevelText = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知（NapCat 未取到资料卡）'
+    const qqLevelText = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知（OneBot 未取到资料卡）'
     const groupLevelText = Number.isFinite(groupLevelValue) ? `Lv ${groupLevelValue}` : '未入群'
     const lines = [
       '📥 新入群申请',
@@ -3106,7 +3106,7 @@ export async function apply(ctx, config) {
     return lines.join('\n')
   }
 
-  /** 官方用户信息接口里的头像：NapCat 没匹配到 QQ 号时用它兜底（失败就省略）。 */
+  /** 官方用户信息接口里的头像：OneBot 没匹配到 QQ 号时用它兜底（失败就省略）。 */
   async function fetchUserAvatar(...openids) {
     for (const openid of openids) {
       if (!openid) continue
@@ -3121,11 +3121,11 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 入群申请人的头像：优先用 NapCat 匹配到的 QQ 号拼 QQ 头像直链；
+   * 入群申请人的头像：优先用 OneBot 匹配到的 QQ 号拼 QQ 头像直链；
    * 拿不到 QQ 号时退回官方申请事件 / 用户信息接口给的头像。
    */
   async function resolveJoinAvatar(entry) {
-    // recordJoinRequest 已经补过一次 QQ号，这里只在缺的时候再查，避免重复请求 NapCat
+    // recordJoinRequest 已经补过一次 QQ号，这里只在缺的时候再查，避免重复请求 OneBot
     if (!/^\d{5,}$/.test(String(entry.qq ?? ''))) await enrichJoinRequest(entry).catch(() => {})
     const napcatAvatar = avatarFromQq(entry.qq)
     if (napcatAvatar.length > 0) return napcatAvatar
@@ -3408,7 +3408,7 @@ export async function apply(ctx, config) {
     try {
       official = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
     } catch {
-      // 群信息接口可能需要内邀权限，退回 NapCat / 本地信息
+      // 群信息接口可能需要内邀权限，退回 OneBot / 本地信息
     }
     let napcatDetail = null
     let napcatInfo = null
@@ -4020,7 +4020,7 @@ export async function apply(ctx, config) {
               groupResult.warning = '官方成员列表为空，改用本地已知成员'
             }
           }
-          // 等级以 NapCat 识别到的「本群等级」为准：一次拉全群名单，避免逐个请求
+          // 等级以 OneBot 识别到的「本群等级」为准：一次拉全群名单，避免逐个请求
           let napcatMembers = null
           try {
             napcatMembers = await napcatRosterForLevels(groupOpenid)
@@ -4038,7 +4038,7 @@ export async function apply(ctx, config) {
             const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
             const levelRaw = member.level ?? member.member_level ?? member.group_level ?? record?.level
             let level = Number(levelRaw)
-            // 官方接口没有等级、本地也还没同步到：用 NapCat 的成员列表识别真实本群等级
+            // 官方接口没有等级、本地也还没同步到：用 OneBot 的成员列表识别真实本群等级
             if (!Number.isFinite(level) && Array.isArray(napcatMembers) && napcatMembers.length > 0) {
               const napcatLevel = napcatLevelForMember(napcatMembers, groupOpenid, memberOpenid, member.username)
               if (Number.isFinite(napcatLevel)) {
@@ -4047,7 +4047,7 @@ export async function apply(ctx, config) {
               }
             }
             if (!Number.isFinite(level)) {
-              // NapCat 也识别不到时，才退回本地发言次数估算：少于 10 条按 1 级
+              // OneBot 也识别不到时，才退回本地发言次数估算：少于 10 条按 1 级
               level = (Number(member.local_count) || 0) >= 10 ? 2 : 1
               groupResult.unknownLevel += 1
             }
@@ -4709,8 +4709,8 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * OneBot 只做识别：在 NapCat 收到的消息里找到这条「撤回」指令，读它 `reply` 段里
-   * 被引用那条消息的**真实 message_id**（NapCat 的 id 是能直接 delete_msg 的整数）。
+   * OneBot 只做识别：在 OneBot 收到的消息里找到这条「撤回」指令，读它 `reply` 段里
+   * 被引用那条消息的**真实 message_id**（OneBot 的 id 是能直接 delete_msg 的整数）。
    *
    * 不依赖「QQ号匹配」——群名片/昵称经常和 openid 对不上，硬按 QQ 过滤会一条都找不到。
    * 匹配顺序：同群 + 带 reply 段 + 文本像「撤回」→ 时间最近的。
@@ -4735,7 +4735,7 @@ export async function apply(ctx, config) {
     const parsedAt = Date.parse(String(at ?? ''))
     const eventMs = Number.isFinite(parsedAt) && parsedAt > 0 ? parsedAt : Date.now()
     // 防误删：只认「跟这条指令时间对得上」的引用消息。
-    // 官方事件先到、NapCat 事件还没到时，历史里只能看到更早的「撤回」指令，
+    // 官方事件先到、OneBot 事件还没到时，历史里只能看到更早的「撤回」指令，
     // 那种情况绝不能拿去删（会删掉别人上一条被引用的消息）。
     const WINDOW_MS = 120_000
     const fresh = (seconds) => {
@@ -4743,9 +4743,9 @@ export async function apply(ctx, config) {
       if (!Number.isFinite(ms) || ms <= 0) return false
       return Math.abs(ms - eventMs) <= WINDOW_MS
     }
-    // 1) 内存缓存（NapCat 事件刚刚收过）：同群 + 有 reply 段 + 消息自身时间对得上
+    // 1) 内存缓存（OneBot 事件刚刚收过）：同群 + 有 reply 段 + 消息自身时间对得上
     //    注意用 item.time（消息发送时间，秒），不是 item.at（入库时间）——
-    //    NapCat 重连后补推旧消息时 at=现在，按 at 判断会把几小时前的旧指令当成新的。
+    //    OneBot 重连后补推旧消息时 at=现在，按 at 判断会把几小时前的旧指令当成新的。
     //    已经被用掉的引用 id 不再参与（连续两条「撤回」不能重复删同一条）。
     const cached = napcatEventCache.messages
       .filter((item) => String(item.groupId) === groupId)
@@ -4775,7 +4775,7 @@ export async function apply(ctx, config) {
       replyId: String(message.message.find((segment) => String(segment?.type ?? '') === 'reply')?.data?.id ?? '').trim(),
     })).filter((item) => item.replyId.length > 0)
     if (decorated.length === 0) return { id: '', reason: 'OneBot 的 reply 段里没有 id' }
-    // 时间对不上的引用消息一律排除（防止 NapCat 晚到时删错上一条）
+    // 时间对不上的引用消息一律排除（防止 OneBot 晚到时删错上一条）
     const inWindow = decorated
       .filter((item) => !quoteRecallUsed.has(`${groupId}:${item.replyId}`))
       .filter((item) => fresh(item.seconds))
@@ -4807,7 +4807,7 @@ export async function apply(ctx, config) {
   /**
    * 撤回一条群消息并**回查确认真的没了**。
    *
-   * 关键坑（实测）：NapCat 的 `delete_msg` 对「删不动的消息」也返回 retcode:0，
+   * 关键坑（实测）：OneBot 的 `delete_msg` 对「删不动的消息」也返回 retcode:0，
    * QQ 服务端是静默忽略的——机器人不是群管理员时删别人的消息、或超过时限，
    * 接口照样报成功，但消息纹丝不动。所以只看返回值会把「没删掉」当成「删掉了」。
    *
@@ -4820,7 +4820,7 @@ export async function apply(ctx, config) {
    * 两个编号体系不能混用：
    *   - 官方 id（事件里的 message_reference.message_id）→ 只能走官方 DELETE，它是权威的：
    *     不抛错就是平台真的删了（官方会明确报无权限/过期，不会静默忽略）
-   *   - OneBot id（NapCat reply 段里的整数）→ 只能走 OneBot delete_msg。
+   *   - OneBot id（OneBot reply 段里的整数）→ 只能走 OneBot delete_msg。
    *     而且它**不可信**：实测机器人不是群管理员时，删别人的消息它照样返回 retcode:0，
    *     消息却纹丝不动。所以必须用只读历史回查，历史里还有 = 没删掉。
    *
@@ -4936,7 +4936,7 @@ export async function apply(ctx, config) {
       steps.push(`官方 id ${officialIds[0].slice(0, 24)} → ${result.detail}`)
       if (result.ok) { recalled = true; removedId = officialIds[0] }
     }
-    // 2) OneBot 识别（官方没 id、或官方 id 删不掉时）——NapCat 的 id 只能走 OneBot
+    // 2) OneBot 识别（官方没 id、或官方 id 删不掉时）——OneBot 的 id 只能走 OneBot
     if (!recalled) {
       const onebot = await findQuotedIdViaOneBot({
         groupOpenid, memberOpenid, memberName, content, at: data?.timestamp ?? data?.time,
@@ -5353,7 +5353,7 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 官方事件里没有文字、但确实是合并转发/聊天记录的消息：用 NapCat 只读接口把里面**这一条**的文字展开。
+   * 官方事件里没有文字、但确实是合并转发/聊天记录的消息：用 OneBot 只读接口把里面**这一条**的文字展开。
    * 只认「同群 + 同一个 QQ 号 + 发送时间和这条消息对得上（±20 秒）+ 确实带合并转发段」的那条，
    * 绝不拿这个人上一条转发顶替，避免把普通消息误判成违规。
    */
@@ -5383,7 +5383,7 @@ export async function apply(ctx, config) {
     return ''
   }
 
-  /** 这条 NapCat 消息里有没有合并转发段（没有就不展开，免得把普通消息当转发）。 */
+  /** 这条 OneBot 消息里有没有合并转发段（没有就不展开，免得把普通消息当转发）。 */
   function hasForwardSegment(message) {
     const segments = Array.isArray(message?.message) ? message.message : []
     if (segments.some((segment) => segment && (segment.type === 'forward' || segment.type === 'node'))) return true
@@ -5391,7 +5391,7 @@ export async function apply(ctx, config) {
     return /\[CQ:forward/.test(raw)
   }
 
-  /** 把一条 NapCat 消息里的合并转发展开成纯文本。 */
+  /** 把一条 OneBot 消息里的合并转发展开成纯文本。 */
   async function expandForwardText(message) {
     const segments = Array.isArray(message?.message) ? message.message : []
     const ids = segments
@@ -5416,7 +5416,7 @@ export async function apply(ctx, config) {
     return lines.filter((line) => line.trim().length > 0)
   }
 
-  /** 官方撤回接口失败时，用 NapCat 兜底撤回：按「同群 + 同一 QQ 号 + 时间 ±20 秒 + 文本对得上」找到那条消息再删。 */
+  /** 官方撤回接口失败时，用 OneBot 兜底撤回：按「同群 + 同一 QQ 号 + 时间 ±20 秒 + 文本对得上」找到那条消息再删。 */
   async function recallViaNapCat(groupOpenid, memberOpenid, memberName, timestamp, contentText) {
     // 群没有开启「违禁词/自动撤回」能力时，绝不动别人的消息
     if (!featureEnabled(groupOpenid, 'moderation')
@@ -5515,7 +5515,7 @@ export async function apply(ctx, config) {
 
     let plain = stripMarkup(rawContent)
     let textOnly = cleanText(plain)
-    // 只有「确实是合并转发/聊天记录」的消息才去 NapCat 展开内容：普通表情/图片不探，
+    // 只有「确实是合并转发/聊天记录」的消息才去 OneBot 展开内容：普通表情/图片不探，
     // 免得把这个人上一条转发里的文字套到这条消息上。
     const anyAutoRecall = ['linkFilter', 'abuseFilter', 'contentFilter']
       .some((feature) => isGroupFeatureBlocked(groupOpenid, feature) === false)
@@ -6060,7 +6060,7 @@ export async function apply(ctx, config) {
       // 群成员详情接口目前是内邀能力，拿不到就用本地记录
     }
     if (joinedAt.length === 0) joinedAt = String(state.memberJoins[`${groupOpenid}:${memberOpenid}`] ?? '')
-    // QQ号 / QQ群等级：官方接口拿不到，用 NapCat 只读同步结果补
+    // QQ号 / QQ群等级：官方接口拿不到，用 OneBot 只读同步结果补
     const meta = await napcatMemberMeta(groupOpenid, memberOpenid, username).catch(() => null)
     let metaQq = String(meta?.qq ?? record?.qq ?? '').trim()
     let metaLevel = meta?.level ?? record?.level
@@ -6099,7 +6099,7 @@ export async function apply(ctx, config) {
     ]
     const note = operatorNote(data, memberOpenid)
     if (note.length > 0) lines.push(note)
-    // 头像：优先用 NapCat 同步到的 QQ 号（NapCat 没有头像接口，用 QQ 头像直链）；
+    // 头像：优先用 OneBot 同步到的 QQ 号（OneBot 没有头像接口，用 QQ 头像直链）；
     // 没有 QQ 号时退回官方用户信息接口；都拿不到就只发文字。
     const avatar = avatarFromQq(qq) || await fetchUserAvatar(memberOpenid)
     return { text: lines.join('\n'), avatar }
@@ -6549,14 +6549,14 @@ export async function apply(ctx, config) {
     return () => chatChannel.stop()
   }, 'qq-free.chat-channel')
 
-  // ── NapCat / OneBot 只读成员同步 + 撤回消息复述 ─────────────────────────
+  // ── OneBot / OneBot 只读成员同步 + 撤回消息复述 ─────────────────────────
   // 群消息事件：用于补全「openid → QQ号」，同时缓存原文供「撤回复述」使用；
-  // 入群申请事件：只用来补 QQ号，不回复。NapCat 必须用电脑版 QQ / OneBot 登录。
+  // 入群申请事件：只用来补 QQ号，不回复。OneBot 必须用电脑版 QQ / OneBot 登录。
   const napcatEventCache = { messages: [], requests: [] }
   // 撤回事件去重：同一个 message_id 只复述一次（保留 10 分钟）
   const recallHandled = new Map()
   // 引用撤回已用过的「被引用消息 id」：防止连续两条「撤回」重复删同一条消息
-  // （NapCat 缓存里那条引用还在，不去重就会第二次也命中它）
+  // （OneBot 缓存里那条引用还在，不去重就会第二次也命中它）
   const quoteRecallUsed = new Map()
   // 复述前的违规词检测：明显违反法律法规 / QQ 平台规定的词（和用户自己配的违禁词一起用）
   const RECALL_PROHIBITED_WORDS = [
@@ -7122,7 +7122,7 @@ export async function apply(ctx, config) {
     logger,
     onEvent: handleNapCatEvent,
     // 连接/重新登录后不再自动同步成员和等级：只在收到消息时补发消息人的 QQ号/等级，
-    // 或者用户手动点「同步群成员」。避免 NapCat 被后台请求刷爆。
+    // 或者用户手动点「同步群成员」。避免 OneBot 被后台请求刷爆。
     onLogin: () => {
       napcatGroupsCache = { at: 0, groups: [] }
       napcatRosterCache.clear()
@@ -7156,7 +7156,7 @@ export async function apply(ctx, config) {
       .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
   }
 
-  /** 官方入群事件时间 / ISO 时间 → Unix 秒（NapCat join_time 也是秒）。 */
+  /** 官方入群事件时间 / ISO 时间 → Unix 秒（OneBot join_time 也是秒）。 */
   function joinTimeSeconds(value) {
     const text = String(value ?? '').trim()
     if (text.length === 0) return 0
@@ -7170,7 +7170,7 @@ export async function apply(ctx, config) {
     return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0
   }
 
-  /** 官方群 openid → NapCat/QQ 群号：先用手动映射，再按群名精确/包含匹配。 */
+  /** 官方群 openid → OneBot/QQ 群号：先用手动映射，再按群名精确/包含匹配。 */
   function napcatGroupIdFor(target, groups, manualMap = {}) {
     const manual = String(manualMap[target.openid] ?? '').trim()
     if (manual.length > 0) return manual
@@ -7256,8 +7256,8 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 用 NapCat 的成员列表补全本地成员昵称：
-   * 官方事件不带昵称，靠「入群时间」（GROUP_MEMBER_ADD timestamp == NapCat join_time）
+   * 用 OneBot 的成员列表补全本地成员昵称：
+   * 官方事件不带昵称，靠「入群时间」（GROUP_MEMBER_ADD timestamp == OneBot join_time）
    * 把 openid 记录和 QQ 成员对上，再写入 nickname/card。只读、绝不发消息。
    */
   async function syncMemberNamesFromNapCat() {
@@ -7267,7 +7267,7 @@ export async function apply(ctx, config) {
     }
     const napcatStatus = napcatClient.status()
     if (napcatStatus.connected !== true) {
-      throw new Error('NapCat 未连接：请先在电脑上用 QQ 扫码登录 NapCat，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
+      throw new Error('OneBot 未连接：请先在电脑上用 QQ 扫码登录 OneBot，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
     }
     const groups = await napcatGroups()
     const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
@@ -7458,8 +7458,8 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * NapCat 群成员完整名单（只读，用于成员管理展示；只在内存缓存 5 分钟）。
-   * 注意：NapCat 只有 QQ 号，没有官方 openid，所以这份名单不能用于 @ 或踢人。
+   * OneBot 群成员完整名单（只读，用于成员管理展示；只在内存缓存 5 分钟）。
+   * 注意：OneBot 只有 QQ 号，没有官方 openid，所以这份名单不能用于 @ 或踢人。
    */
   const napcatRosterCache = new Map()
   const applyKnownLevels = (members) => {
@@ -7612,8 +7612,8 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 「同步群成员」统一入口：NapCat 已连接时用只读 NapCat（补昵称/QQ号/等级，不再打 11253 接口）；
-   * NapCat 未连接时才退回官方成员列表接口。
+   * 「同步群成员」统一入口：OneBot 已连接时用只读 OneBot（补昵称/QQ号/等级，不再打 11253 接口）；
+   * OneBot 未连接时才退回官方成员列表接口。
    */
   async function syncMembersSmart(groupOpenid) {
     if (napcatClient.status().connected === true) {
@@ -7639,10 +7639,10 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 查某个成员的 QQ号 / 群等级：优先用本地 NapCat 同步结果，缺失时按群名+入群时间/唯一昵称
+   * 查某个成员的 QQ号 / 群等级：优先用本地 OneBot 同步结果，缺失时按群名+入群时间/唯一昵称
    * 现查一次并写回成员记录。只读，不发消息。
    */
-  /** NapCat 群列表缓存 60 秒，避免每条消息都拉一次。 */
+  /** OneBot 群列表缓存 60 秒，避免每条消息都拉一次。 */
   let napcatGroupsCache = { at: 0, groups: [] }
   async function napcatGroups() {
     if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
@@ -7651,7 +7651,7 @@ export async function apply(ctx, config) {
     return groups
   }
 
-  /** 从 NapCat 群消息事件里按「同群 + 相同文本 + 时间接近」找发消息人的 QQ 号。 */
+  /** 从 OneBot 群消息事件里按「同群 + 相同文本 + 时间接近」找发消息人的 QQ 号。 */
   function stripMentionText(value) {
     return String(value ?? '')
       .replace(/<@!?[^>]+>/g, '')
@@ -7676,7 +7676,7 @@ export async function apply(ctx, config) {
     return String(candidates[candidates.length - 1].userId ?? '')
   }
 
-  /** 成员发言时自动把 openid 绑到 NapCat 的 QQ 号/等级（只在内存里补，不发消息）。 */
+  /** 成员发言时自动把 openid 绑到 OneBot 的 QQ 号/等级（只在内存里补，不发消息）。 */
   const memberLevelAttempts = new Map()
   async function bindMemberFromMessage(data) {
     if (napcatClient.status().connected !== true) return
@@ -7686,7 +7686,7 @@ export async function apply(ctx, config) {
     const qq = await napcatQqFromMessage(data.groupOpenid, data.content, data.timestamp).catch(() => '')
     if (!/^\d{5,}$/.test(qq)) return
     record.qq = qq
-    // 同一个人 5 分钟内只补一次等级（避免每条消息都去问 NapCat）
+    // 同一个人 5 分钟内只补一次等级（避免每条消息都去问 OneBot）
     const attemptKey = `${data.groupOpenid}:${data.memberOpenid}`
     const now = Date.now()
     if (now - (Number(memberLevelAttempts.get(attemptKey)) || 0) < 5 * 60_000) {
@@ -7755,7 +7755,7 @@ export async function apply(ctx, config) {
         if (found.length === 1) match = found[0]
       }
     }
-    // 还没有入群时间/名字时：用最近发言时间、首次出现时间分别对 NapCat 的 last_sent_time / join_time（±5 秒唯一）
+    // 还没有入群时间/名字时：用最近发言时间、首次出现时间分别对 OneBot 的 last_sent_time / join_time（±5 秒唯一）
     if (match === null) {
       const activity = state.memberActivity[`${groupOpenid}:${memberOpenid}`]
       const seconds = [joinTimeSeconds(activity?.lastAt), joinTimeSeconds(record?.at)].filter((value) => value > 0)
@@ -7823,8 +7823,8 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 沉默清理用：一次拉回 NapCat 的群成员列表（只读），批量识别真实本群等级。
-   * NapCat 没连、群对不上都返回 null，调用方退回本地估算。
+   * 沉默清理用：一次拉回 OneBot 的群成员列表（只读），批量识别真实本群等级。
+   * OneBot 没连、群对不上都返回 null，调用方退回本地估算。
    */
   async function napcatRosterForLevels(groupOpenid) {
     // 不再整表拉取群成员（用户要求）：沉默清理退回本地发言次数估算
@@ -7840,7 +7840,7 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 用 NapCat 成员列表匹配出「本群等级」：先按本地记录里的 QQ 号，再按入群时间（±2 秒唯一），
+   * 用 OneBot 成员列表匹配出「本群等级」：先按本地记录里的 QQ 号，再按入群时间（±2 秒唯一），
    * 最后按群名片/昵称唯一命中；都对不上返回 NaN。
    */
   function napcatLevelForMember(napcatMembers, groupOpenid, memberOpenid, memberName) {
@@ -8508,7 +8508,7 @@ export async function apply(ctx, config) {
         .map((item) => ({ ...item, name: memberDisplayName(item.name, item.openid) })),
       memberSync: memberSyncInfo(groupOpenid),
       napcatConnected: napcatClient.status().connected === true,
-      // NapCat 完整群成员（只读展示；没有 openid，不能用于 @ / 踢人）
+      // OneBot 完整群成员（只读展示；没有 openid，不能用于 @ / 踢人）
       napcatMembers: napcatClient.status().connected === true
         ? (await napcatRosterFor(groupOpenid).catch(() => null) ?? [])
         : [],
@@ -9746,7 +9746,7 @@ export async function apply(ctx, config) {
         useQa: liveConfig.chatUseQa === true,
         ...chatChannel.status(),
       },
-      // NapCat 只读同步状态（只读成员，不回复任何消息）
+      // OneBot 只读同步状态（只读成员，不回复任何消息）
       napcat: {
         enabled: liveConfig.napcatSyncEnabled === true,
         wsUrl: String(liveConfig.napcatWsUrl || 'ws://127.0.0.1:3001'),
@@ -10057,7 +10057,7 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // NapCat 只读成员同步：只补全昵称，不发送任何消息
+    // OneBot 只读成员同步：只补全昵称，不发送任何消息
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/napcat-sync',
@@ -10068,7 +10068,7 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // 手动触发一次 NapCat 登录后的检查/恢复（自动恢复失败时用）
+    // 手动触发一次 OneBot 登录后的检查/恢复（自动恢复失败时用）
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/napcat-recover',
@@ -10079,7 +10079,7 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // NapCat 群成员完整名单（只读展示，最多 500 人）
+    // OneBot 群成员完整名单（只读展示，最多 500 人）
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/napcat-roster',
