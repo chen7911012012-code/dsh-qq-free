@@ -583,6 +583,8 @@ export function createChatChannel(deps) {
     }
     const id = String(data.id ?? '')
     if (id.length === 0 || !remember(id)) return
+    // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
+    const refIdx = messageRefIndex(data)
 
     if (scope === 'group' && asker.length > 0 && typeof onMemberSeen === 'function') {
       try {
@@ -1090,12 +1092,13 @@ export function createChatChannel(deps) {
       }
     }
     if (answer.length === 0) return
-    // 群里回答必须 @ 提问的人，并且引用原消息（包括闲聊）：
-    // 用纯文本 + 文字 @，这样 QQ 客户端会显示「回复」样式，能看出在回哪条。
+    // 群里回答必须 @ 提问的人，并且**真正引用**原消息：
+    // msg_id 只让它成为被动回复，引用气泡靠 message_reference（事件里的 msg_idx 索引）。
     const sent = await sendReply(scope, openid, msgId, answer, {
       mention: scope === 'group' ? asker : '',
       mentionName: askerName,
       quote: true,
+      reference,
     })
     history.push({ role: 'user', text: question })
     history.push({ role: 'assistant', text: answer })
