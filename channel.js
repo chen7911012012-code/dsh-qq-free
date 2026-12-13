@@ -1025,7 +1025,7 @@ export function createChatChannel(deps) {
     return true
   }
 
-  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false }) {
+  async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false, reference = '' }) {
     const cfg = getConfig()
     const history = histories.get(key) ?? []
     let answer = ''
