@@ -49,7 +49,7 @@ const READONLY_ACTIONS = new Set([
 // 唯一允许的写操作：官方撤回接口失败时，用 OneBot 兜底撤回违规消息
 const RECALL_ACTIONS = new Set(['delete_msg'])
 
-export function createOneBotClient(deps = {}) {
+export function createNapCatClient(deps = {}) {
   const getConfig = deps.getConfig ?? (() => ({}))
   const logger = deps.logger ?? console
   const WebSocketImpl = deps.WebSocketImpl ?? globalThis.WebSocket
