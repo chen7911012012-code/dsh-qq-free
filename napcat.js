@@ -32,6 +32,9 @@ export function qqAvatarUrl(userId, size = 640) {
 
 const READONLY_ACTIONS = new Set([
   'get_login_info',
+  // OneBot 自身的运行状态（online/good/收发统计）与实现版本：/状态 和面板显示用
+  'get_status',
+  'get_version_info',
   'get_group_list',
   'get_group_member_list',
   'get_group_info',
