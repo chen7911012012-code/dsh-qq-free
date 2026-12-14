@@ -110,6 +110,10 @@ let groupMuted = false
 let richRejected = false
 /** 模拟官方撤回接口失败，验证 NapCat 兜底 */
 let deleteFails = false
+/** 模拟禁言接口对 op=add 报错（该成员已有禁言记录），验证会退一步用 op=update */
+let muteAddFails = false
+/** 模拟禁言接口彻底失败，验证失败原因写进日志与群消息 */
+let muteAllFails = false
 
 class MockWebSocket {
   static instances = []
@@ -368,6 +372,17 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (method === 'POST' && target.includes('/batch_remove_members')) {
       return new Response(JSON.stringify({ remove_members_result: 'success' }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (method === 'POST' && target.includes('/restrict_chat_setting')) {
+      const op = body?.members?.[0]?.op
+      if (muteAllFails === true) {
+        return new Response(JSON.stringify({ code: 40034105, message: '操作失败，成员状态异常' }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }
+      // 该成员已有禁言记录时平台对 op=add 报错，正确做法是退一步用 op=update
+      if (muteAddFails === true && op === 'add') {
+        return new Response(JSON.stringify({ code: 40034106, message: '成员已在禁言中' }), { status: 400, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
     }    if (body && typeof body.content === 'string' && body.content.includes('触发配额')) {
       return new Response(JSON.stringify({ code: 11244, message: '主动消息数量已达上限' }), { status: 400, headers: { 'content-type': 'application/json' } })
     }
@@ -1698,6 +1713,56 @@ if (ws) {
   const muteNoKick = !sent.slice(beforeMutePunish).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFYMUTE1'))
   check('验证失败按设置禁言自定义时长', Boolean(verifyMuteCall) && verifyMuteCall.body.members?.[0]?.op === 'add' && Boolean(muteReply) && muteNoKick,
     JSON.stringify({ muteCall: verifyMuteCall?.body, reply: muteReply?.body?.content }))
+
+  // 平台对「已经有禁言记录」的成员会拒 add：必须退一步用 update，否则超时该禁言却没禁上
+  muteAddFails = true
+  const beforeMuteRetry = sent.length
+  ws.emit({ op: 0, s: 39, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYMUTE2', username: '重复禁言', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(200)
+  const retryCode = readVerifyCode('VERIFYMUTE2')
+  const retryWrong = retryCode === '000000' ? '111111' : '000000'
+  ws.emit({ op: 0, s: 40, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MUTE2-1', content: '冒个泡', group_openid: GROUP, mentions: [], author: { member_openid: 'VERIFYMUTE2', member_role: 'member' } } })
+  await sleep(150)
+  ws.emit({ op: 0, s: 41, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MUTE2-2', content: `<@BOT> ${retryWrong}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFYMUTE2', member_role: 'member' } } })
+  await sleep(300)
+  const retryMuteCalls = sent.slice(beforeMuteRetry).filter((item) => item.method === 'POST'
+    && item.target.endsWith(`/v2/groups/${GROUP}/restrict_chat_setting`)
+    && JSON.stringify(item.body).includes('VERIFYMUTE2'))
+  const muteRetryLog = ((await call('/qq-free/state')).body.log || [])
+    .find((entry) => entry.kind === 'join-verify' && String(entry.text || '').includes('重复禁言'))
+  check('禁言 add 失败时自动改用 update 重试（超时也能禁上）',
+    retryMuteCalls.length === 2
+    && retryMuteCalls[0].body.members?.[0]?.op === 'add'
+    && retryMuteCalls[1].body.members?.[0]?.op === 'update'
+    && String(muteRetryLog?.text || '').includes('已禁言')
+    && muteRetryLog?.ok === true,
+    JSON.stringify({ calls: retryMuteCalls.map((item) => item.body), log: muteRetryLog?.text }))
+  muteAddFails = false
+
+  // 彻底禁言失败：原因要写进日志和群消息，管理员才知道得手动处理
+  muteAllFails = true
+  const beforeMuteFailAll = sent.length
+  ws.emit({ op: 0, s: 42, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYMUTE3', username: '禁言失败', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(200)
+  const failAllCode = readVerifyCode('VERIFYMUTE3')
+  const failAllWrong = failAllCode === '000000' ? '111111' : '000000'
+  ws.emit({ op: 0, s: 43, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MUTE3-1', content: '路过', group_openid: GROUP, mentions: [], author: { member_openid: 'VERIFYMUTE3', member_role: 'member' } } })
+  await sleep(150)
+  ws.emit({ op: 0, s: 44, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-MUTE3-2', content: `<@BOT> ${failAllWrong}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFYMUTE3', member_role: 'member' } } })
+  await sleep(350)
+  const failAllLog = ((await call('/qq-free/state')).body.log || [])
+    .find((entry) => entry.kind === 'join-verify' && String(entry.text || '').includes('禁言失败 验证失败'))
+  const failAllNotice = sent.slice(beforeMuteFailAll).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)
+    && String(item.body?.content ?? '').includes('执行失败'))
+  check('禁言彻底失败时日志和群消息都写明原因',
+    failAllLog?.ok === false
+    && String(failAllLog?.text || '').includes('30 分钟失败')
+    && String(failAllLog?.text || '').includes('成员状态异常')
+    && String(failAllLog?.error || '').includes('成员状态异常')
+    && String(failAllNotice?.body?.content || '').includes('成员状态异常'),
+    JSON.stringify({ log: failAllLog?.text, error: failAllLog?.error, notice: failAllNotice?.body?.content }))
+  muteAllFails = false
+
   await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
 
   const beforeCancel = sent.length
