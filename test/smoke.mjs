@@ -2079,6 +2079,13 @@ if (napcatSocket) {
   const STALE_NAPCAT_GID = 1760000001
   const napcatReplies = {
     get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
+    // OneBot 自身状态（不是 WS 连接状态）：/状态 和面板要显示这些
+    get_status: {
+      online: true,
+      good: true,
+      stat: { message_received: 4605, message_sent: 12, last_message_time: 1797259287, startup_time: 1797092251 },
+    },
+    get_version_info: { app_name: 'LLOneBot', app_version: '9.0.13', protocol_version: 'v11' },
     // 两个群：主测试群 + 「过期用例」专用群（避免互相干扰）
     get_group_list: [
       { group_id: 1107324121, group_name: napcatTargetName },
@@ -2849,6 +2856,20 @@ check('群功能列表里没有「状态」（常开）', !featureListBody.featu
     && typeof mainState.oneBotStatus.connected === 'boolean'
     && String(mainState.oneBotStatus.text ?? '').includes('OneBot'),
     JSON.stringify(mainState.oneBotStatus).slice(0, 200))
+  // 发送状态要显示 OneBot 自己的状态（get_status），不只是 WS 连接
+  check('OneBot 状态包含 get_status 的在线与收发统计', mainState.oneBotStatus.online === true
+    && mainState.oneBotStatus.good === true
+    && mainState.oneBotStatus.oneBotStat?.messageReceived === 4605
+    && mainState.oneBotStatus.oneBotStat?.messageSent === 12,
+    JSON.stringify(mainState.oneBotStatus).slice(0, 300))
+  check('OneBot 状态包含实现版本', mainState.oneBotStatus.oneBotVersion?.appName === 'LLOneBot'
+    && mainState.oneBotStatus.oneBotVersion?.appVersion === '9.0.13',
+    JSON.stringify(mainState.oneBotStatus.oneBotVersion))
+  check('群里 /状态 文本带 OneBot 在线/已收/已发', statusText.includes('OneBot 在线：是')
+    && statusText.includes('已收消息：4605 条')
+    && statusText.includes('已发消息：12 条')
+    && statusText.includes('LLOneBot 9.0.13'),
+    JSON.stringify(statusText.slice(0, 300)))
 }
 
 // 自主发言：配了图就把图和文字合成一条发；不配图按默认纯文字；都不引用任何消息
