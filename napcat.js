@@ -81,6 +81,12 @@ export function createNapCatClient(deps = {}) {
     lastError: '',
     lastConnectedAt: null,
     calls: 0,
+    // OneBot 自身状态（get_status 返回）：online/good/stat
+    online: false,
+    good: false,
+    oneBotStat: null,
+    oneBotVersion: null,
+    statusAt: null,
   }
 
   function setStatus(patch) {
@@ -135,6 +141,7 @@ export function createNapCatClient(deps = {}) {
       lastConnectedAt = new Date().toISOString()
       setStatus({ connected: true, lastError: '', lastConnectedAt })
       void refreshLogin()
+      void refreshOneBotStatus()
     }
     ws.onmessage = (event) => {
       let data
@@ -221,6 +228,46 @@ export function createNapCatClient(deps = {}) {
     }
   }
 
+  /**
+   * OneBot 自身的运行状态（不是 WebSocket 连接状态）：
+   * get_status → online / good / stat（message_received / message_sent / last_message_time / startup_time）
+   * get_version_info → app_name / app_version / protocol_version
+   */
+  async function refreshOneBotStatus() {
+    if (!socket || !connected) return
+    try {
+      const data = await call('get_status')
+      const stat = data && typeof data === 'object' ? (data.stat ?? {}) : {}
+      setStatus({
+        online: data?.online === true,
+        good: data?.good === true,
+        oneBotStat: {
+          messageReceived: Number(stat.message_received) || 0,
+          messageSent: Number(stat.message_sent) || 0,
+          lastMessageTime: Number(stat.last_message_time) || 0,
+          startupTime: Number(stat.startup_time) || 0,
+        },
+        statusAt: new Date().toISOString(),
+      })
+    } catch {
+      // get_status 不被支持时保留旧值
+    }
+    try {
+      const version = await call('get_version_info')
+      if (version && typeof version === 'object') {
+        setStatus({
+          oneBotVersion: {
+            appName: String(version.app_name ?? ''),
+            appVersion: String(version.app_version ?? ''),
+            protocolVersion: String(version.protocol_version ?? ''),
+          },
+        })
+      }
+    } catch {
+      // 同上
+    }
+  }
+
   return {
     start() {
       if (running) return status
@@ -228,8 +275,11 @@ export function createNapCatClient(deps = {}) {
       setStatus({ running: true, lastError: '' })
       if (heartbeatTimer === null) {
         // 连接着但还没拿到登录信息时，每分钟重试一次；QQ 重新登录后能自动恢复
+        // 同时刷新 OneBot 自身状态（online/good/收发统计），面板和 /状态 才能显示真实状态
         heartbeatTimer = setInterval(() => {
-          if (connected && !loginNotified) void refreshLogin()
+          if (!connected) return
+          if (!loginNotified) void refreshLogin()
+          void refreshOneBotStatus()
         }, 60_000)
         heartbeatTimer.unref?.()
       }
