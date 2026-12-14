@@ -3548,45 +3548,61 @@ export async function apply(ctx, config) {
     clearVerification(entry)
     const action = joinVerifyFailAction()
     let ok = true
+    let detail = ''
     if (action === 'mute') {
       const minutes = joinVerifyMuteMinutes()
-      try {
-        await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/restrict_chat_setting`, {
-          members: [{
-            op: 'add',
-            member_openid: entry.memberOpenid,
-            mute_expire_at: new Date(Date.now() + minutes * 60_000).toISOString(),
-          }],
-        })
-      } catch (error) {
-        ok = false
-        logger.warn(`qq-free: 验证失败禁言失败 ${error instanceof Error ? error.message : String(error)}`)
+      const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
+      const member = {
+        op: 'add',
+        member_openid: entry.memberOpenid,
+        mute_expire_at: new Date(Date.now() + minutes * 60_000).toISOString(),
       }
+      try {
+        await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [member] })
+      } catch (error) {
+        detail = error instanceof Error ? error.message : String(error)
+        // 同一个人之前已经有禁言记录（或被别的机器人抢先禁言）时，QQ 平台对 add 会报错，
+        // 这里按群管理里「禁言」命令同样的做法退一步用 update，避免超时该禁言却没禁上。
+        try {
+          await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [{ ...member, op: 'update' }] })
+          ok = true
+          detail = ''
+        } catch (retryError) {
+          ok = false
+          detail = detail.length > 0 ? detail : (retryError instanceof Error ? retryError.message : String(retryError))
+        }
+      }
+      if (!ok) logger.warn(`qq-free: 验证失败禁言失败 ${detail}`)
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
-        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? `已禁言 ${minutes} 分钟` : `禁言 ${minutes} 分钟失败`}`,
+        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? `已禁言 ${minutes} 分钟` : `禁言 ${minutes} 分钟失败`}${ok ? '' : `：${detail}`}`,
         ok, kind: 'join-verify',
+        ...(ok ? {} : { error: detail }),
       })
     } else {
       try {
         await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/batch_remove_members`, { member_openids: [entry.memberOpenid] })
       } catch (error) {
         ok = false
-        logger.warn(`qq-free: 验证失败踢人失败 ${error instanceof Error ? error.message : String(error)}`)
+        detail = error instanceof Error ? error.message : String(error)
+        logger.warn(`qq-free: 验证失败踢人失败 ${detail}`)
       }
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
-        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? '已移出群聊' : '移出群聊失败'}`,
+        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? '已移出群聊' : `移出群聊失败：${detail}`}`,
         ok, kind: 'join-verify',
+        ...(ok ? {} : { error: detail }),
       })
     }
     if (reason) {
       try {
-        await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' }, joinVerifyFailureText(entry, reason), { kind: 'join-verify', ignoreDailyLimit: true })
+        const note = ok ? '' : `\n（执行失败：${detail}；请管理员手动处理）`
+        await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' }, `${joinVerifyFailureText(entry, reason)}${note}`, { kind: 'join-verify', ignoreDailyLimit: true })
       } catch {
         // ignore
       }
     }
+    return ok
   }
 
   function scheduleVerification(entry) {
@@ -5019,6 +5035,8 @@ export async function apply(ctx, config) {
 
     // 状态：常开能力，不需要任何权限，也不受群功能开关/全部屏蔽影响
     if (/^状态$/.test(text)) {
+      // 每次查状态都向 OneBot 拉一次最新的 get_status（online/good/收发统计），拿不到才用缓存
+      await napcatClient.refreshStatus?.()
       return oneBotStatusText()
     }
     // 代管管理：只有主人、群主、群管理员可以添加/取消
@@ -7514,6 +7532,7 @@ export async function apply(ctx, config) {
       lines.push(`登录：${String(st.loginNickname ?? '').trim() || '未知'}（${st.loginUser}）`)
     }
     lines.push(`地址：${String(st.wsUrl ?? st.url ?? '').trim() || '未配置'}`)
+    // 「已收消息事件」是插件收到的群消息事件缓存数，不是 OneBot 的 get_status 统计
     const events = { messages: Array.isArray(napcatEventCache?.messages) ? napcatEventCache.messages.length : 0 }
     lines.push(`已收消息事件：${Number(events.messages) || 0} 条`)
     if (Number(st.calls) > 0) lines.push(`接口调用：${Number(st.calls)} 次`)
