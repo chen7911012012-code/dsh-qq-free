@@ -2153,6 +2153,23 @@ if (napcatSocket) {
     }
   }, 10)
   await sleep(400)
+  // 发送状态要显示 OneBot 自己的状态（get_status），不只是 WS 连接
+  {
+    const oneBotLive = (await call('/qq-free/state')).body.oneBotStatus
+    check('OneBot 状态包含 get_status 的在线与收发统计', oneBotLive.online === true
+      && oneBotLive.good === true
+      && oneBotLive.oneBotStat?.messageReceived === 4605
+      && oneBotLive.oneBotStat?.messageSent === 12,
+      JSON.stringify(oneBotLive).slice(0, 300))
+    check('OneBot 状态包含实现版本', oneBotLive.oneBotVersion?.appName === 'LLOneBot'
+      && oneBotLive.oneBotVersion?.appVersion === '9.0.13',
+      JSON.stringify(oneBotLive.oneBotVersion))
+    check('OneBot 状态文本带 OneBot 在线/已收/已发', String(oneBotLive.text ?? '').includes('OneBot 在线：是')
+      && String(oneBotLive.text ?? '').includes('已收消息：4605 条')
+      && String(oneBotLive.text ?? '').includes('已发消息：12 条')
+      && String(oneBotLive.text ?? '').includes('LLOneBot 9.0.13'),
+      JSON.stringify(String(oneBotLive.text ?? '').slice(0, 300)))
+  }
   const beforeNapcatInfo = sent.length
   ws.emit({
     op: 0, s: 88, t: 'GROUP_MESSAGE_CREATE',
