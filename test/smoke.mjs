@@ -368,8 +368,7 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (method === 'POST' && target.includes('/batch_remove_members')) {
       return new Response(JSON.stringify({ remove_members_result: 'success' }), { status: 200, headers: { 'content-type': 'application/json' } })
-    }
-    if (body && typeof body.content === 'string' && body.content.includes('触发配额')) {
+    }    if (body && typeof body.content === 'string' && body.content.includes('触发配额')) {
       return new Response(JSON.stringify({ code: 11244, message: '主动消息数量已达上限' }), { status: 400, headers: { 'content-type': 'application/json' } })
     }
     const sentId = `MSG-${sent.length}`
