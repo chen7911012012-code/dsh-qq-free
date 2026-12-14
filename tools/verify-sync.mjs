@@ -10,7 +10,7 @@ const repo = config.githubRepo || 'dsh-qq-free'
 
 const ROOT_FILES = [
   'index.js', 'channel.js', 'remote.js', 'remote-page.js', 'client.js', 'cloud.js', 'github.js', 'tunnel.js',
-  'verification-image.js', 'group-page.js', 'napcat.js', 'public-url.js', 'onebot-login.js',
+  'verification-image.js', 'group-page.js', 'napcat.js', 'public-url.js',
   'package.json', 'cordis.patch.yml', 'icon.svg', 'README.md', 'LICENSE', 'NOTICE.md', 'AUTHORS.md', 'CHANGELOG.md',
   'index.html', '.gitignore',
 ]
