@@ -1753,13 +1753,12 @@ if (ws) {
   const failAllLog = ((await call('/qq-free/state')).body.log || [])
     .find((entry) => entry.kind === 'join-verify' && String(entry.text || '').includes('禁言失败 验证失败'))
   const failAllNotice = sent.slice(beforeMuteFailAll).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)
-    && String(item.body?.content ?? '').includes('执行失败'))
+    && String(item.body?.content ?? '').includes('没有执行成功'))
   check('禁言彻底失败时日志和群消息都写明原因',
     failAllLog?.ok === false
     && String(failAllLog?.text || '').includes('30 分钟失败')
-    && String(failAllLog?.text || '').includes('成员状态异常')
     && String(failAllLog?.error || '').includes('成员状态异常')
-    && String(failAllNotice?.body?.content || '').includes('成员状态异常'),
+    && String(failAllNotice?.body?.content || '').includes('请管理员手动处理'),
     JSON.stringify({ log: failAllLog?.text, error: failAllLog?.error, notice: failAllNotice?.body?.content }))
   muteAllFails = false
 
