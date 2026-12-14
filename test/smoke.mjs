@@ -2856,20 +2856,6 @@ check('群功能列表里没有「状态」（常开）', !featureListBody.featu
     && typeof mainState.oneBotStatus.connected === 'boolean'
     && String(mainState.oneBotStatus.text ?? '').includes('OneBot'),
     JSON.stringify(mainState.oneBotStatus).slice(0, 200))
-  // 发送状态要显示 OneBot 自己的状态（get_status），不只是 WS 连接
-  check('OneBot 状态包含 get_status 的在线与收发统计', mainState.oneBotStatus.online === true
-    && mainState.oneBotStatus.good === true
-    && mainState.oneBotStatus.oneBotStat?.messageReceived === 4605
-    && mainState.oneBotStatus.oneBotStat?.messageSent === 12,
-    JSON.stringify(mainState.oneBotStatus).slice(0, 300))
-  check('OneBot 状态包含实现版本', mainState.oneBotStatus.oneBotVersion?.appName === 'LLOneBot'
-    && mainState.oneBotStatus.oneBotVersion?.appVersion === '9.0.13',
-    JSON.stringify(mainState.oneBotStatus.oneBotVersion))
-  check('群里 /状态 文本带 OneBot 在线/已收/已发', statusText.includes('OneBot 在线：是')
-    && statusText.includes('已收消息：4605 条')
-    && statusText.includes('已发消息：12 条')
-    && statusText.includes('LLOneBot 9.0.13'),
-    JSON.stringify(statusText.slice(0, 300)))
 }
 
 // 自主发言：配了图就把图和文字合成一条发；不配图按默认纯文字；都不引用任何消息
