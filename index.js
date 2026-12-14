@@ -3822,9 +3822,21 @@ export async function apply(ctx, config) {
       return {
         handled: true,
         reply: joinVerifyFailAction() === 'mute'
-          ? `验证失败 2 次，已将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
-          : `验证失败 2 次，已将 ${name} 移出群聊。`,
-        afterReply: async () => { await penalizeUnverified(entry) },
+          ? `验证失败 2 次，正在将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
+          : `验证失败 2 次，正在将 ${name} 移出群聊。`,
+        // 处罚结果要回写到群里：禁言/踢人失败时管理员才知道得手动处理
+        afterReply: async () => {
+          const ok = await penalizeUnverified(entry)
+          if (ok === false) {
+            try {
+              await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' },
+                `⚠️ ${name} 的验证失败处理没有执行成功（${joinVerifyFailAction() === 'mute' ? '禁言' : '移出群聊'}），请管理员手动处理。`,
+                { kind: 'join-verify', ignoreDailyLimit: true })
+            } catch {
+              // ignore
+            }
+          }
+        },
       }
     }
     return {
