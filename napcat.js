@@ -309,6 +309,10 @@ export function createNapCatClient(deps = {}) {
     status() {
       return { ...status }
     },
+    /** 主动刷新 OneBot 自身状态（/状态 命令、面板刷新时调用；失败保留旧值）。 */
+    refreshStatus() {
+      return refreshOneBotStatus()
+    },
     async listGroups() {
       const data = await call('get_group_list')
       return Array.isArray(data) ? data : []
