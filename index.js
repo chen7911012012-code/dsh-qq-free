@@ -9590,7 +9590,8 @@ export async function apply(ctx, config) {
 
   // 定时核对「机器人在不在群里」：不在的群从后台隐藏（分群链接保留），重新进群自动恢复显示。
   ctx.effect(() => {
-    const sweepDelay = Math.max(500, Number(process.env.QQF_MEMBERSHIP_SWEEP_MS) || 8_000)
+    if (process.env.QQF_DISABLE_MEMBERSHIP_SWEEP === '1') return () => {}
+    const sweepDelay = Math.max(500, Number(process.env.QQF_MEMBERSHIP_SWEEP_DELAY_MS) || 8_000)
     const sweepEvery = Math.max(1000, Number(process.env.QQF_MEMBERSHIP_SWEEP_MS) || GROUP_MEMBERSHIP_TTL_MS)
     const first = setTimeout(() => {
       safeBackground(sweepGroupMembership(), '核对机器人群成员状态')
