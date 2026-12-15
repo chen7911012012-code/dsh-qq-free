@@ -9766,7 +9766,9 @@ export async function apply(ctx, config) {
     }
     const text = String(input ?? '').trim()
     if (text.length === 0) {
-      const fallback = findTarget(liveConfig.defaultTarget) ?? state.targets[0] ?? null
+      const fallback = findTarget(liveConfig.defaultTarget)
+        ?? state.targets.find((target) => target.notMember !== true)
+        ?? null
       if (fallback === null) throw new Error('还没有可用的会话目标，请先在「会话目标」里添加一个群或私聊')
       return { scope: fallback.scope, openid: fallback.openid, name: fallback.name }
     }
@@ -9807,7 +9809,9 @@ export async function apply(ctx, config) {
       if (saved === null) throw new Error('自动发言的目标已经不存在了，请在「自动发言」里重新选择')
       return [{ scope: saved.scope, openid: saved.openid, name: saved.name }]
     }
-    const fallback = findTarget(liveConfig.defaultTarget) ?? state.targets[0] ?? null
+    const fallback = findTarget(liveConfig.defaultTarget)
+      ?? state.targets.find((target) => target.notMember !== true)
+      ?? null
     if (fallback === null) throw new Error('还没有可用的会话目标，请先在「会话目标」里添加一个群或私聊')
     return [{ scope: fallback.scope, openid: fallback.openid, name: fallback.name }]
   }
