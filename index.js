@@ -3659,7 +3659,8 @@ export async function apply(ctx, config) {
     const weekday = now.getDay() === 0 ? 7 : now.getDay()
     const recurring = Array.isArray(rule?.recurring_rules) ? rule.recurring_rules : []
     const schedules = Array.isArray(rule?.schedule_rules) ? rule.schedule_rules : []
-    if (recurring.length === 0 && schedules.length === 0) return true
+    // mode=schedule 但没有规则：不算禁言（以前这里会当成一直禁言，导致新成员永远被挂着）
+    if (recurring.length === 0 && schedules.length === 0) return false
     const recurringActive = recurring.some((item) => {
       if (item.enabled === false) return false
       const days = Array.isArray(item.weekdays) ? item.weekdays.map(Number) : []
