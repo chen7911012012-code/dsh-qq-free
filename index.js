@@ -1327,6 +1327,7 @@ export async function apply(ctx, config) {
   function rememberGroupTarget({ groupOpenid, groupName, defaultBlock, botAdded }) {
     const openid = String(groupOpenid ?? '').trim()
     if (!/^[A-Za-z0-9_-]{8,}$/.test(openid)) return
+    markGroupMember(openid)
     const existing = state.targets.find((target) => target.scope === 'group' && target.openid === openid)
     if (existing) {
       if (groupName && (!existing.name || existing.name.startsWith('QQ 群 '))) {
@@ -6641,13 +6642,10 @@ export async function apply(ctx, config) {
     onMemberAdd: (data) => { if (joinDetectSource() === 'official') return handleMemberAdd(data) },
     onMemberRemove: (data) => { if (joinDetectSource() === 'official') handleMemberRemove(data) },
     onBotRemoved: (data) => {
-      // 机器人被移出群：清掉「已发过提示」的记录，下次再进群会重新发
+      // 机器人被移出群：清掉「已发过提示」的记录，下次再进群会重发；
+      // 同时标记 notMember，后台不再显示这个群（分群链接保留）
       const openid = String(data?.groupOpenid ?? '').trim()
-      if (openid.length > 0 && state.joinBanners[openid] === true) {
-        delete state.joinBanners[openid]
-        persistState()
-        logger.info(`qq-free: 机器人被移出群 ${openid}，已重置开功能提示记录（再次进群会重发）`)
-      }
+      if (openid.length > 0) markGroupNotMember(openid, '收到被移出群事件')
     },
     onJoinRequest: (data) => recordJoinRequest(data),
     onGroupCommand: (data) => handleGroupCommand(data),
@@ -7162,13 +7160,13 @@ export async function apply(ctx, config) {
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
     const selfId = String(napcatClient.status().loginUser ?? '')
-    // 机器人自己被移出群：清掉「已发过提示」的记录，下次再进群会重新发
+    // 机器人自己被移出群：清掉「已发过提示」的记录，标记不在群
     if (selfId.length > 0 && userId === selfId) {
       const target = await targetForOneBotGroup(groupId).catch(() => null)
-      if (target !== null && state.joinBanners[target.openid] === true) {
-        delete state.joinBanners[target.openid]
-        persistState()
-        logger.info(`qq-free: OneBot 检测到机器人被移出群 ${target.name}，已重置开功能提示记录`)
+      if (target !== null) markGroupNotMember(target.openid, 'OneBot 检测到被移出群')
+      else {
+        const mapped = Object.entries(state.napcatGroupMap ?? {}).find(([, gid]) => String(gid) === groupId)?.[0]
+        if (mapped) markGroupNotMember(mapped, 'OneBot 检测到被移出群')
       }
       return
     }
@@ -9581,6 +9579,22 @@ export async function apply(ctx, config) {
     }
   }, 'qq-free.public-url')
 
+  // 定时核对「机器人在不在群里」：不在的群从后台隐藏（分群链接保留），重新进群自动恢复显示。
+  ctx.effect(() => {
+    const first = setTimeout(() => {
+      safeBackground(sweepGroupMembership(), '核对机器人群成员状态')
+    }, 8_000)
+    const timer = setInterval(() => {
+      safeBackground(sweepGroupMembership(), '核对机器人群成员状态')
+    }, GROUP_MEMBERSHIP_TTL_MS)
+    first.unref?.()
+    timer.unref?.()
+    return () => {
+      clearTimeout(first)
+      clearInterval(timer)
+    }
+  }, 'qq-free.group-membership')
+
   const githubSync = createGitHubSync({
     pluginDir: PLUGIN_DIR,
     getConfig: () => liveConfig,
@@ -9919,7 +9933,9 @@ export async function apply(ctx, config) {
       },
       persona: cfg.persona || '',
       defaultTarget: cfg.defaultTarget || '',
-      targets: state.targets,
+      // 后台只显示机器人仍在的群：官方 bot_state / 移出群事件确认不在的群标 notMember 并隐藏
+      // （state.targets 本身保留，分群链接与配置不受影响）
+      targets: state.targets.filter((target) => target.scope !== 'group' || target.notMember !== true),
       auto: {
         enabled: Boolean(cfg.autoEnabled),
         targetId: autoTarget ? autoTarget.id : '',
