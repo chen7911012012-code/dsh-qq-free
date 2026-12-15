@@ -12,6 +12,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>QQ机器人控制台</title>
+<link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -2838,7 +2839,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     var queryToken = new URLSearchParams(location.search).get('token')
     if (queryToken) token = queryToken
     if (!token) { showLogin(''); return }
-    var kind = await jumpToGroupPage(token)
+    // 已经保存在本机的主网页口令不用再问一次 /gapi/state：
+    // 分群口令在保存前就会被 jumpToGroupPage 跳走，能存下来的只有主网页口令。
+    var kind = token === localStorage.getItem('qqf_remote_token') ? '' : await jumpToGroupPage(token)
     if (kind === 'group') return
     if (kind === 'expired') { showLogin('这个分群网页链接已过期，请让管理员重新生成'); return }
     localStorage.setItem('qqf_remote_token', token)
