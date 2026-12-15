@@ -106,6 +106,8 @@ let llmFail = false
 let llmEmpty = false
 let membersDenied = false
 let groupMuted = false
+/** 覆盖官方 GET restrict_chat_setting 的 global_rule（定时/周期禁言测试用） */
+let muteRuleOverride = null
 /** 模拟平台拒绝「一条消息里同时有文字和图片」的图文混排 */
 let richRejected = false
 /** 模拟官方撤回接口失败，验证 NapCat 兜底 */
@@ -329,7 +331,7 @@ globalThis.fetch = async (url, init = {}) => {
     }
     if (method === 'GET' && target.includes('/restrict_chat_setting')) {
       return new Response(JSON.stringify({
-        global_rule: { mode: groupMuted ? 'all' : 'none', schedule_rules: [], recurring_rules: [] },
+        global_rule: muteRuleOverride ?? { mode: groupMuted ? 'always' : 'none', schedule_rules: [], recurring_rules: [] },
         members: [],
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
