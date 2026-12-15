@@ -1377,6 +1377,105 @@ export async function apply(ctx, config) {
     if (botAdded === true) safeBackground(sendJoinBanner(openid, target.name), '新群开功能提示')
   }
 
+  // ── 群成员状态：机器人不在的群，后台不再显示（分群网页链接保持原样） ──────
+  const groupMembershipCache = new Map()
+  const GROUP_MEMBERSHIP_TTL_MS = 5 * 60_000
+
+  /** 官方 bot_state：200=在群，11293=非群成员，11255=群已注销；其他错误返回 null（不下结论）。 */
+  async function checkBotInGroup(groupOpenid, force = false) {
+    const cached = groupMembershipCache.get(groupOpenid)
+    if (!force && cached !== undefined && Date.now() - cached.at < GROUP_MEMBERSHIP_TTL_MS) return cached.inGroup
+    if (!liveConfig.appId || !liveConfig.appSecret) return null
+    try {
+      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`)
+      groupMembershipCache.set(groupOpenid, { at: Date.now(), inGroup: true })
+      return true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/11293|非群成员|11255|已注销|不存在/.test(message)) {
+        groupMembershipCache.set(groupOpenid, { at: Date.now(), inGroup: false })
+        return false
+      }
+      return null
+    }
+  }
+
+  /** 标记「机器人已不在这个群」：后台目标列表隐藏它，但 state / 分群链接都保留。 */
+  function markGroupNotMember(groupOpenid, reason = '') {
+    const openid = String(groupOpenid ?? '').trim()
+    if (openid.length === 0) return false
+    const target = state.targets.find((item) => item.scope === 'group' && item.openid === openid)
+    let changed = false
+    if (target && target.notMember !== true) {
+      target.notMember = true
+      target.leftAt = new Date().toISOString()
+      changed = true
+    }
+    if (state.joinBanners[openid] === true) {
+      delete state.joinBanners[openid]
+      changed = true
+    }
+    // 这个群的入群验证倒计时停掉，避免给不在的群继续排队处罚
+    const pending = state.joinVerifications.filter((item) => item.groupOpenid === openid)
+    for (const item of pending) {
+      const timer = verificationTimers.get(verificationKey(item.groupOpenid, item.memberOpenid))
+      if (timer !== undefined) clearTimeout(timer)
+      verificationTimers.delete(verificationKey(item.groupOpenid, item.memberOpenid))
+    }
+    if (pending.length > 0) {
+      state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== openid)
+      changed = true
+    }
+    if (changed) {
+      persistState()
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid, name: target?.name || openid,
+        text: `机器人已不在群${reason ? `（${reason}）` : ''}，后台不再显示该群`,
+        ok: true, kind: 'group-membership',
+      })
+      logger.info(`qq-free: 机器人已不在群 ${target?.name || openid}，后台不再显示（链接保留）`)
+    }
+    groupMembershipCache.set(openid, { at: Date.now(), inGroup: false })
+    return changed
+  }
+
+  /** 机器人重新进群 / 在群里出现：恢复显示。 */
+  function markGroupMember(groupOpenid) {
+    const openid = String(groupOpenid ?? '').trim()
+    const target = state.targets.find((item) => item.scope === 'group' && item.openid === openid)
+    if (target && target.notMember === true) {
+      delete target.notMember
+      delete target.leftAt
+      persistState()
+      logger.info(`qq-free: 机器人重新在群 ${target.name || openid}`)
+    }
+    if (target) groupMembershipCache.set(openid, { at: Date.now(), inGroup: true })
+  }
+
+  let membershipSweepBusy = false
+  /** 逐个群查 bot_state：不在的群标 notMember；重新进群的恢复显示。 */
+  async function sweepGroupMembership({ force = false } = {}) {
+    if (membershipSweepBusy) return { checked: 0, hidden: 0, restored: 0 }
+    if (!liveConfig.appId || !liveConfig.appSecret) return { checked: 0, hidden: 0, restored: 0 }
+    membershipSweepBusy = true
+    const stats = { checked: 0, hidden: 0, restored: 0 }
+    try {
+      const targets = state.targets.filter((item) => item.scope === 'group')
+      for (const target of targets) {
+        const inGroup = await checkBotInGroup(target.openid, force)
+        stats.checked += 1
+        if (inGroup === false && markGroupNotMember(target.openid, 'bot_state 检查')) stats.hidden += 1
+        else if (inGroup === true && target.notMember === true) {
+          markGroupMember(target.openid)
+          stats.restored += 1
+        }
+      }
+    } finally {
+      membershipSweepBusy = false
+    }
+    return stats
+  }
+
   // ── 问答库 ───────────────────────────────────────────────────────────────
 
   let qa = readJson(QA_FILE, [])
