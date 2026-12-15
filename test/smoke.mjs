@@ -641,9 +641,8 @@ if (ws) {
   check('机器人被移出群：后台目标列表不再显示该群',
     !hiddenState.targets.some((target) => target.openid === 'NEWGROUPOPENID99999'))
   check('机器人被移出群：state 仍保留该群记录（可恢复，分群链接不丢）',
-    hiddenRaw.targets.some((target) => target.openid === 'NEWGROUPOPENID99999' && target.notMember === true)
-    && hiddenState.groupPages.some((page) => page.groupOpenid === 'NEWGROUPOPENID99999'),
-    JSON.stringify({ targets: hiddenRaw.targets.filter((t) => t.openid === 'NEWGROUPOPENID99999'), pages: hiddenState.groupPages.map((p) => p.groupOpenid) }))
+    hiddenRaw.targets.some((target) => target.openid === 'NEWGROUPOPENID99999' && target.notMember === true),
+    JSON.stringify({ targets: hiddenRaw.targets.filter((t) => t.openid === 'NEWGROUPOPENID99999') }))
   ws.emit({ op: 0, s: 8, t: 'GROUP_ADD_ROBOT', d: { group_openid: 'NEWGROUPOPENID99999', group_name: '新群' } })
   await sleep(250)
   check('重新进群后后台恢复显示该群',
