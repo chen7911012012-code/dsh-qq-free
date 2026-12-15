@@ -294,9 +294,8 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
     requestCount += 1
     try {
       if (url.pathname === '/api/state' && req.method === 'GET') {
-        // 主网页和面板是同一套功能：整份状态直接给，不再按字段挑挑拣拣，
-        // 否则面板新加的字段主网页永远看不到。
-        json(res, 200, fullState())
+        // 主网页只拿它渲染需要的字段（页面精简版），面板走 /qq-free/state 拿完整快照。
+        json(res, 200, pageState())
         return
       }
       if (req.method !== 'POST') {
@@ -331,7 +330,8 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       const name = url.pathname.slice('/api/'.length)
       if (api && typeof api[name] === 'function') {
         const result = await api[name](body)
-        json(res, 200, { ok: true, ...(result ?? {}), state: fullState() })
+        // 轻量接口（OneBot 扫码登录等）不需要回传整份状态
+        json(res, 200, LIGHT_API.has(name) ? { ok: true, ...(result ?? {}) } : { ok: true, ...(result ?? {}), state: pageState() })
         return
       }
       json(res, 404, { ok: false, error: 'not found' })
