@@ -838,7 +838,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   }
   async function post(path, body) {
     var data = await request(path, { method: 'POST', headers: headers(), body: JSON.stringify(body || {}) })
-    if (data.state) state = data.state
+    // 只有真正的应用状态（带 targets 数组）才替换本地 state；
+    // OneBot 登录状态接口的 state 是 LLBot 自己的登录状态，不能拿来覆盖页面状态。
+    if (data.state && Array.isArray(data.state.targets)) state = data.state
     render()
     return data
   }
