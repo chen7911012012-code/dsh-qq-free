@@ -2274,10 +2274,13 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
   document.querySelectorAll('.tab').forEach(function (tabBtn) {
     tabBtn.onclick = function () {
+      activeTab = tabBtn.dataset.tab
       document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('on', b === tabBtn) })
       ;['overview', 'send', 'auto', 'manage', 'features', 'settings', 'logs'].forEach(function (name) {
-        $('pane-' + name).classList.toggle('hidden', name !== tabBtn.dataset.tab)
+        $('pane-' + name).classList.toggle('hidden', name !== activeTab)
       })
+      render()
+      if (activeTab === 'settings') loadOnebotLogin()
     }
   })
 
@@ -2837,8 +2840,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (kind === 'group') return
     if (kind === 'expired') { showLogin('这个分群网页链接已过期，请让管理员重新生成'); return }
     localStorage.setItem('qqf_remote_token', token)
+    // 先只拉状态把页面显示出来；OneBot 扫码登录状态等切到「设置」页签再查
+    // （以前打开页面就并发查一次 LLBot 接口，慢的时候要等它 1 秒多，还白白占一个公网请求）。
     loadState(false)
-    loadOnebotLogin()
   })()
 })()
 </script>
