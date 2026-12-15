@@ -1630,6 +1630,7 @@ if (ws) {
   const readVerifyCode = (memberOpenid) => JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8'))
     .joinVerifications.find((entry) => entry.memberOpenid === memberOpenid)?.code ?? ''
 
+  // 全体禁言：检查群级禁言规则（官方文档：mode=always 才是始终禁言；schedule 按规则命中）
   groupMuted = true
   const beforeMuted = sent.length
   ws.emit({ op: 0, s: 29, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'DEFER001', username: '禁言新人', member_role: 'member', timestamp: new Date().toISOString() } })
@@ -1646,6 +1647,51 @@ if (ws) {
   check('禁言结束后第一条消息立即撤回并 @ 对方验证', Boolean(deferredRecall) && Boolean(deferredChallenge))
   await call('/qq-free/join-verify/cancel', 'POST', {})
   groupMuted = false
+
+  // 定时禁言（官方真实返回：mode=schedule + recurring_rules，命中时段才算禁言）
+  muteRuleOverride = {
+    mode: 'schedule',
+    schedule_rules: [],
+    recurring_rules: [{
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
+      start_time: new Date(Date.now() - 5 * 60_000).toTimeString().slice(0, 5),
+      end_time: new Date(Date.now() + 5 * 60_000).toTimeString().slice(0, 5),
+      enabled: true,
+    }],
+  }
+  const beforeScheduled = sent.length
+  ws.emit({ op: 0, s: 291, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'DEFER002', username: '定时禁言新人', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(150)
+  const scheduledNotice = sent.slice(beforeScheduled).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && JSON.stringify(item.body).includes('检测到禁言'))
+  check('定时禁言命中时段也延后验证', Boolean(scheduledNotice), JSON.stringify(scheduledNotice?.body))
+  // 时段外：不应该延后，应该正常发验证码
+  muteRuleOverride = {
+    mode: 'schedule',
+    schedule_rules: [],
+    recurring_rules: [{
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
+      start_time: new Date(Date.now() + 30 * 60_000).toTimeString().slice(0, 5),
+      end_time: new Date(Date.now() + 60 * 60_000).toTimeString().slice(0, 5),
+      enabled: true,
+    }],
+  }
+  const beforeUnmutedSchedule = sent.length
+  ws.emit({ op: 0, s: 292, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'DEFER003', username: '时段外新人', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(200)
+  const unmutedScheduleCode = readVerifyCode('DEFER003')
+  check('定时禁言时段外正常发验证码（2 分钟）', unmutedScheduleCode.length === 6, unmutedScheduleCode)
+  // 定时规则全禁用：mode=schedule 但没有生效规则 → 不算禁言
+  muteRuleOverride = {
+    mode: 'schedule',
+    schedule_rules: [],
+    recurring_rules: [{ weekdays: [1, 2, 3, 4, 5, 6, 7], start_time: '00:00', end_time: '23:59', enabled: false }],
+  }
+  const beforeDisabledRule = sent.length
+  ws.emit({ op: 0, s: 293, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'DEFER004', username: '规则禁用新人', member_role: 'member', timestamp: new Date().toISOString() } })
+  await sleep(200)
+  check('mode=schedule 但规则禁用不算禁言', readVerifyCode('DEFER004').length === 6, readVerifyCode('DEFER004'))
+  muteRuleOverride = null
+  await call('/qq-free/join-verify/cancel', 'POST', {})
 
   const beforeVerify = sent.length
   ws.emit({ op: 0, s: 30, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFY01', username: '新人一', member_role: 'member', timestamp: new Date().toISOString() } })
