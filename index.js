@@ -3644,7 +3644,7 @@ export async function apply(ctx, config) {
   function isMuteRuleActive(rule) {
     const mode = String(rule?.mode ?? 'none')
     if (mode.length === 0 || mode === 'none') return false
-    if (mode === 'always') return true
+    if (mode === 'always' || mode === 'all') return true
     const now = new Date()
     const nowMinute = now.getHours() * 60 + now.getMinutes()
     const parseClock = (value) => {
