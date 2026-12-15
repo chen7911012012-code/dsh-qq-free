@@ -14,6 +14,8 @@ import { assessCandidate, checkPresentable, portraitOk, styleScore } from '../ch
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
 process.env.DSH_PROFILE_DIR = dataRoot
+// 冒烟测试不跑定时成员巡检（会并发调 bot_state 干扰 sent 断言），成员状态由事件用例单独验证
+process.env.QQF_DISABLE_MEMBERSHIP_SWEEP = '1'
 /** 签到精选池目录（人工挑过的图放这里；签到优先从池里抽） */
 const poolDir = join(dataRoot, '.qq-free', 'checkin-pool')
 
@@ -631,11 +633,21 @@ if (ws) {
   check('同一个群只提示一次，不重复刷',
     sent.slice(beforeBannerAgain).filter((item) => String(item.target).includes('NEWGROUPOPENID99999')).length === 0,
     JSON.stringify(sent.slice(beforeBannerAgain).map((item) => item.target)))
-  // 机器人被移出群后再次进群：要重新发提示
+  // 机器人被移出群后再次进群：要重新发提示；移出期间后台不再显示这个群（链接保留）
   ws.emit({ op: 0, s: 7, t: 'GROUP_DEL_ROBOT', d: { group_openid: 'NEWGROUPOPENID99999' } })
   await sleep(150)
+  const hiddenState = (await call('/qq-free/state')).body
+  const hiddenRaw = JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8'))
+  check('机器人被移出群：后台目标列表不再显示该群',
+    !hiddenState.targets.some((target) => target.openid === 'NEWGROUPOPENID99999'))
+  check('机器人被移出群：state 仍保留该群记录（可恢复，分群链接不丢）',
+    hiddenRaw.targets.some((target) => target.openid === 'NEWGROUPOPENID99999' && target.notMember === true)
+    && hiddenState.groupPages.some((page) => page.groupOpenid === 'NEWGROUPOPENID99999'),
+    JSON.stringify({ targets: hiddenRaw.targets.filter((t) => t.openid === 'NEWGROUPOPENID99999'), pages: hiddenState.groupPages.map((p) => p.groupOpenid) }))
   ws.emit({ op: 0, s: 8, t: 'GROUP_ADD_ROBOT', d: { group_openid: 'NEWGROUPOPENID99999', group_name: '新群' } })
   await sleep(250)
+  check('重新进群后后台恢复显示该群',
+    (await call('/qq-free/state')).body.targets.some((target) => target.openid === 'NEWGROUPOPENID99999'))
   check('被移出群后再次进群会重发提示',
     sent.some((item) => item.target.endsWith('/v2/groups/NEWGROUPOPENID99999/messages') && item.body?.content === '请加主人3645411938开启功能'
       && sent.filter((entry) => entry.target.endsWith('/v2/groups/NEWGROUPOPENID99999/messages') && entry.body?.content === '请加主人3645411938开启功能').length === 2))
