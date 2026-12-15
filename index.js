@@ -5889,7 +5889,10 @@ export async function apply(ctx, config) {
    * 启动时跑一次、每次保存群开关后跑一次，杜绝「群功能开了、群管理里看不到」的两边不一致。
    */
   function reconcileFeatureConfig({ persist = true } = {}) {
-    const groups = state.targets.filter((item) => item.scope === 'group').map((item) => item.openid)
+    // 机器人已不在的群（notMember）后台不显示，也不参与全局开关/名单推导
+    const groups = state.targets
+      .filter((item) => item.scope === 'group' && item.notMember !== true)
+      .map((item) => item.openid)
     // 还没有任何群时不做推导：否则会把默认打开的全局开关（入群欢迎/申请通知/运势/违禁词）清零，
     // 后面新群进来时「按默认值初始化」的那一步就会拿到错误的基线。
     if (groups.length === 0) return { changed: false, patch: {} }
@@ -10038,7 +10041,7 @@ export async function apply(ctx, config) {
       featureBlocks: state.featureBlocks.slice(-500),
       // 每个群开了哪些功能（新群默认全部关闭；获取信息恒开不在列表里），面板/主网页据此显示和创建分群网页链接
       groupFeatureStates: state.targets
-        .filter((target) => target.scope === 'group')
+        .filter((target) => target.scope === 'group' && target.notMember !== true)
         .map((target) => {
           const page = state.groupPages.find((item) => item.groupOpenid === target.openid)
           return {
