@@ -274,13 +274,17 @@ export function createNapCatClient(deps = {}) {
       running = true
       setStatus({ running: true, lastError: '' })
       if (heartbeatTimer === null) {
-        // 连接着但还没拿到登录信息时，每分钟重试一次；QQ 重新登录后能自动恢复
-        // 同时刷新 OneBot 自身状态（online/good/收发统计），面板和 /状态 才能显示真实状态
+        // 连接着但还没拿到登录信息时重试一次；同时刷新 OneBot 自身状态（online/good/收发统计），
+        // 面板和 /状态 才能显示真实状态。
+        // 默认 5 分钟一次（napcatStatusRefreshSeconds 可调，60~3600 秒）：以前每分钟查
+        // get_status + get_version_info，LLBot 的控制台就会每分钟刷三条「收到正向 Websocket 消息」。
+        // 群里 /状态 仍然是点一次实时刷新（refreshStatus）。
+        const refreshSeconds = Math.max(60, Math.min(3600, Number(getConfig().napcatStatusRefreshSeconds) || 300))
         heartbeatTimer = setInterval(() => {
           if (!connected) return
           if (!loginNotified) void refreshLogin()
           void refreshOneBotStatus()
-        }, 60_000)
+        }, refreshSeconds * 1000)
         heartbeatTimer.unref?.()
       }
       connect()
