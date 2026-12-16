@@ -3685,7 +3685,7 @@ export async function apply(ctx, config) {
   async function groupAnnouncementsReply(groupOpenid) {
     const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/announces?limit=5`)
     const list = Array.isArray(data?.announces) ? data.announces : []
-    if (list.length === 0) return '📢 当前群没有公告或入群须知。'
+    if (list.length === 0) return '📢 群公告：当前群没有公告或入群须知。'
     const lines = [`📢 群公告（${list.length} 条）`]
     list.forEach((item, index) => {
       const kind = item?.type === 'instruction' ? '入群须知' : '公告'
