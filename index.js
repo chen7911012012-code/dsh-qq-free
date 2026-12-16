@@ -6274,7 +6274,7 @@ export async function apply(ctx, config) {
     let metaQqLevel = meta?.qqLevel ?? record?.qqLevel
     const qq = metaQq
     // 入群时间 / QQ 资料卡等级：官方接口不开放，用 OneBot 的群成员资料补（资料卡上就有）
-    if (qq.length > 0 && (joinedAt.length === 0 || !(Number(metaQqLevel) > 0))) {
+    if (qq.length > 0 && (joinedAt.length === 0 || !qqLevelKnown(metaQqLevel))) {
       try {
         const groups = await napcatGroups()
         const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
@@ -6286,15 +6286,14 @@ export async function apply(ctx, config) {
             joinedAt = new Date(joinTime * 1000).toISOString()
           }
           const levelValue2 = Number(detail?.qq_level)
-          if (Number.isFinite(levelValue2) && levelValue2 > 0) metaQqLevel = levelValue2
+          if (Number.isFinite(levelValue2) && levelValue2 >= 0) metaQqLevel = levelValue2
         }
       } catch {
         // 取不到就保持未知
       }
     }
     const levelValue = Number(metaLevel)
-    const qqLevelValue = Number(metaQqLevel)
-    const qqLevel = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知'
+    const qqLevel = formatQqLevel(metaQqLevel)
     const groupLevel = Number.isFinite(levelValue) ? `Lv ${levelValue}` : '未知'
     const lines = [
       `📋 ${memberDisplayName(username, memberOpenid)} 的信息`,
@@ -7197,7 +7196,7 @@ export async function apply(ctx, config) {
         fromOneBot: true,
         username: name || '',
         qq: userId,
-        qqLevel: Number(info?.qq_level) || 0,
+        qqLevel: qqLevelKnown(info?.qq_level) ? Number(info.qq_level) : NaN,
         level: Number(info?.level),
         timestamp: new Date().toISOString(),
       }).catch(() => {})
@@ -8024,27 +8023,34 @@ export async function apply(ctx, config) {
       const groupId = groupTarget ? await resolveNapcatGroupIdSmart(groupTarget, groups) : ''
       if (groupId.length > 0) {
         const info = await napcatClient.getMemberInfo(groupId, qq)
-        const level = Number(info?.level)
-        const qqLevel = Number(info?.qq_level)
-        if (Number.isFinite(level)) record.level = level
-        if (Number.isFinite(qqLevel) && qqLevel > 0) record.qqLevel = qqLevel
-        if (String(record.name ?? '').trim().length === 0) {
-          const name = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
-          if (name.length > 0) record.name = name.slice(0, 80)
+        if (info) {
+          const level = Number(info.level)
+          const qqLevel = Number(info.qq_level)
+          if (Number.isFinite(level)) record.level = level
+          // 0 也是有效等级（新号/活跃天数不足）
+          if (Number.isFinite(qqLevel) && qqLevel >= 0) record.qqLevel = qqLevel
+          if (String(record.name ?? '').trim().length === 0) {
+            const name = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
+            if (name.length > 0) record.name = name.slice(0, 80)
+          }
         }
       }
     } catch {
       // 群成员详情失败时继续尝试资料卡
     }
-    if (!(Number(record.qqLevel) > 0)) {
+    if (!qqLevelKnown(record.qqLevel)) {
       try {
         const stranger = await napcatClient.getStrangerInfo(qq)
-        const value = Number(stranger?.qqLevel ?? stranger?.level)
-        if (Number.isFinite(value) && value > 0) record.qqLevel = value
+        const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
+        if (raw !== undefined && raw !== null && raw !== '') {
+          const value = Number(raw)
+          if (Number.isFinite(value) && value >= 0) record.qqLevel = value
+        }
       } catch {
         // 忽略
       }
     }
+    if (qqLevelKnown(record.qqLevel)) state.napcatLevels[qq] = Number(record.qqLevel)
     persistState()
   }
 
@@ -8099,15 +8105,23 @@ export async function apply(ctx, config) {
       let qqLevel = record.qqLevel
       try {
         const stranger = await napcatClient.getStrangerInfo(qq)
-        const value = Number(stranger?.qqLevel ?? stranger?.level)
-        if (Number.isFinite(value) && value > 0) { qqLevel = value; record.qqLevel = value; persistState() }
+        const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
+        if (raw !== undefined && raw !== null && raw !== '') {
+          const value = Number(raw)
+          if (Number.isFinite(value) && value >= 0) {
+            qqLevel = value
+            record.qqLevel = value
+            state.napcatLevels[qq] = value
+            persistState()
+          }
+        }
       } catch {
         // 保持原值
       }
       return { qq, level: record.level, qqLevel, name: record.name }
     }
     const qq = String(match.user_id ?? '')
-    // 成员列表里的 qq_level 常是 0，单独取成员详情才能拿到真实 QQ 等级
+    // 成员列表里的 qq_level 恒为 0（不可信），只有成员详情 / 资料卡才带真实 QQ 等级。
     let detail = null
     try {
       detail = await napcatClient.getMemberInfo(groupId, match.user_id)
@@ -8116,21 +8130,32 @@ export async function apply(ctx, config) {
     }
     const info = detail || match
     const level = Number(info.level)
-    let qqLevel = Number(info.qq_level)
-    if (!Number.isFinite(qqLevel) || qqLevel <= 0) {
-      // 成员详情偶尔不带 qq_level，再从资料卡拿一次
+    let qqLevel = NaN
+    if (detail) {
+      const qqLevelValue = Number(detail.qq_level)
+      // 0 也是有效等级（新号/活跃天数不足）：详情接口返回 0 就按 Lv 0 记，不再当未知
+      if (Number.isFinite(qqLevelValue) && qqLevelValue >= 0) qqLevel = qqLevelValue
+    }
+    if (!qqLevelKnown(qqLevel)) {
+      // 成员详情没拿到 / 不带 qq_level，再从资料卡拿一次
       try {
         const stranger = await napcatClient.getStrangerInfo(qq)
-        const value = Number(stranger?.qqLevel ?? stranger?.level)
-        if (Number.isFinite(value)) qqLevel = value
+        const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
+        if (raw !== undefined && raw !== null && raw !== '') {
+          const value = Number(raw)
+          if (Number.isFinite(value) && value >= 0) qqLevel = value
+        }
       } catch {
-        // 保持 0
+        // 保持未知
       }
     }
     if (record) {
       if (qq.length > 0) record.qq = qq
       if (Number.isFinite(level)) record.level = level
-      if (Number.isFinite(qqLevel) && qqLevel > 0) record.qqLevel = qqLevel
+      if (qqLevelKnown(qqLevel)) {
+        record.qqLevel = Number(qqLevel)
+        if (qq.length > 0) state.napcatLevels[qq] = Number(qqLevel)
+      }
       if (String(record.name ?? '').trim().length === 0) {
         const name = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
         if (name.length > 0) record.name = name.slice(0, 80)
@@ -8140,7 +8165,7 @@ export async function apply(ctx, config) {
     return {
       qq,
       level: Number.isFinite(level) ? level : undefined,
-      qqLevel: Number.isFinite(qqLevel) && qqLevel > 0 ? qqLevel : undefined,
+      qqLevel: qqLevelKnown(qqLevel) ? Number(qqLevel) : undefined,
       name: record?.name,
     }
   }
@@ -8150,8 +8175,6 @@ export async function apply(ctx, config) {
    * OneBot 没连、群对不上都返回 null，调用方退回本地估算。
    */
   async function napcatRosterForLevels(groupOpenid) {
-    // 不再整表拉取群成员（用户要求）：沉默清理退回本地发言次数估算
-    if (MEMBER_ROSTER_DISABLED) return null
     if (napcatClient.status().connected !== true) return null
     const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
     if (!target) return null
