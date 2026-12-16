@@ -3588,11 +3588,13 @@ export async function apply(ctx, config) {
   /** 把接口报错翻译成「缺什么权限」。 */
   function explainPermissionError(message) {
     const text = String(message ?? '')
+    if (/群主未开启|未开启.*主动发言/.test(text)) return '群主未在群设置里开启「允许机器人主动发言」'
     if (/11253|没有.*权限|permission|forbidden|403/i.test(text)) return '缺少该接口权限（QQ 开放平台未开通）'
     if (/40034105|主动消息/.test(text)) return '缺少「主动消息」权限/额度（QQ 开放平台）'
     if (/40054002|禁言/.test(text)) return '机器人在本群被禁言'
     if (/未连接|OneBot/.test(text)) return 'OneBot 未连接'
     if (/群名没有对上/.test(text)) return '群名与 OneBot 群不匹配'
+    if (/11001|不支持的调用/.test(text)) return '平台不支持该接口调用（接口地址或能力已变更）'
     if (/超时|timeout/i.test(text)) return '接口超时（网络或平台限流）'
     if (/401|token/i.test(text)) return '机器人凭据失效（appId/appSecret）'
     return '接口调用失败'
@@ -3651,7 +3653,53 @@ export async function apply(ctx, config) {
       `群成员：${memberCount !== null ? `${memberCount} 人` : '未知'}`,
       `群 openid：${groupOpenid}`,
     ]
-    if (official?.group_founder_openid) lines.push(`群主 openid：${official.group_founder_openid}`)
+    // 2026-12-11 起官方群信息接口带 owner_openid（群主）；旧字段 group_founder_openid 兜底
+    const ownerOpenid = String(official?.owner_openid ?? official?.group_founder_openid ?? '').trim()
+    if (ownerOpenid.length > 0) lines.push(`群主 openid：${ownerOpenid}`)
+    const botState = state.botStates?.[groupOpenid]
+    if (botState && typeof botState === 'object') {
+      lines.push(`机器人：${botStateText({
+        member_role: botState.role,
+        allow_proactive_msg: botState.allowProactiveMsg,
+        recv_msg_setting: botState.recvScope,
+        admin_permissions: botState.adminPermissions,
+      })}`)
+    }
+    // 2026-12-11 新增「查询群公告列表」：顺手显示最新一条（没有权限/接口不可用时省略）
+    try {
+      const ann = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/announces?limit=1`)
+      const first = Array.isArray(ann?.announces) ? ann.announces[0] : null
+      if (first) {
+        const kind = first.type === 'instruction' ? '入群须知' : '群公告'
+        const text = String(first.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
+        const date = String(first.publish_time ?? '').replace('T', ' ').slice(0, 16)
+        lines.push(`最新${kind}：${text || '（无文字）'}${date ? `（${date}）` : ''}`)
+      }
+    } catch {
+      // 没有公告接口权限时省略
+    }
+    return lines.join('\n')
+  }
+
+  /** 查询群公告列表（官方 2026-12-11 新增接口）：只读展示最新 5 条，含入群须知。 */
+  async function groupAnnouncementsReply(groupOpenid) {
+    const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/announces?limit=5`)
+    const list = Array.isArray(data?.announces) ? data.announces : []
+    if (list.length === 0) return '📢 当前群没有公告或入群须知。'
+    const lines = [`📢 群公告（${list.length} 条）`]
+    list.forEach((item, index) => {
+      const kind = item?.type === 'instruction' ? '入群须知' : '公告'
+      const pinned = item?.pinned === true ? '📌置顶 ' : ''
+      const content = String(item?.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+      const images = Array.isArray(item?.images) ? item.images.length : 0
+      const meta = [
+        String(item?.publish_time ?? '').replace('T', ' ').slice(0, 16),
+        String(item?.publisher_name ?? '').trim() ? `发布人：${String(item.publisher_name).trim()}` : '',
+        Number(item?.read_count) > 0 ? `已读 ${Number(item.read_count)}` : '',
+      ].filter(Boolean).join(' · ')
+      lines.push(`${index + 1}. [${kind}]${pinned}${content || '（无文字）'}${images > 0 ? `（${images} 张图）` : ''}${meta ? `\n   ${meta}` : ''}`)
+    })
+    if (String(data?.next_cursor ?? '').length > 0) lines.push('（还有更多公告，仅显示最新 5 条）')
     return lines.join('\n')
   }
 
@@ -5278,6 +5326,10 @@ export async function apply(ctx, config) {
     if (text === '群信息' || text === '获取群信息') {
       if (!manager) return '只有群主、管理员或代管可以获取群信息。'
       return `${await groupInfoReply(groupOpenid)}\n${operatorNote(data)}`
+    }
+    if (text === '群公告' || text === '查看群公告') {
+      if (!manager) return '只有群主、管理员或代管可以查看群公告。'
+      return `${await groupAnnouncementsReply(groupOpenid)}\n${operatorNote(data)}`
     }
 
     // 引用（回复）一条消息 + 发「撤回」→ 撤回被引用的那条消息（不需要 @机器人）。
@@ -7495,6 +7547,74 @@ export async function apply(ctx, config) {
     state.botStates[openid] = next
     persistState()
     return next
+  }
+
+  /**
+   * 处理官方 2026-12-11 新增的 4 类机器人状态事件：
+   * GROUP_MEMBER_ROLE_CHANGE / GROUP_BOT_PERMISSION_CHANGE /
+   * GROUP_BOT_PROACTIVE_MSG_CHANGE / GROUP_BOT_RECV_SCOPE_CHANGE。
+   * 只更新缓存 + 写运行日志，不主动发消息。
+   */
+  function handleBotStateEvent(event) {
+    const type = String(event?.type ?? '')
+    const data = event?.data ?? {}
+    const groupOpenid = String(data?.group_openid ?? '').trim()
+    if (groupOpenid.length === 0) return
+    const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || groupOpenid
+    const log = (text) => {
+      appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: groupName, text, ok: true, kind: 'bot-state' })
+      logger.info(`qq-free: ${groupName} ${text}`)
+    }
+    if (type === 'GROUP_MEMBER_ROLE_CHANGE') {
+      const role = String(data?.member_role ?? '')
+      const previous = String(data?.previous_member_role ?? '')
+      rememberBotState(groupOpenid, {
+        role,
+        adminPermissions: normalizeAdminPermissions(data?.admin_permissions),
+      })
+      const memberOpenid = String(data?.member_openid ?? '')
+      if (memberOpenid.length > 0 && role.length > 0) {
+        const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+        if (record) {
+          record.role = role
+          persistState()
+        }
+      }
+      log(`机器人群角色变更：${botRoleLabel(previous)} → ${botRoleLabel(role)}`)
+      return
+    }
+    if (type === 'GROUP_BOT_PERMISSION_CHANGE') {
+      const prev = state.botStates?.[groupOpenid]?.adminPermissions
+      const merged = new Map()
+      for (const item of Array.isArray(prev) ? prev : []) merged.set(String(item.permission ?? ''), item.group_authorized === true)
+      const changes = Array.isArray(data?.changes) ? data.changes : []
+      for (const change of changes) {
+        const permission = String(change?.permission ?? '').trim()
+        if (permission.length === 0) continue
+        merged.set(permission, change?.enabled === true)
+      }
+      const adminPermissions = [...merged.entries()]
+        .filter(([permission]) => permission.length > 0)
+        .map(([permission, groupAuthorized]) => ({ permission, group_authorized: groupAuthorized }))
+      rememberBotState(groupOpenid, { adminPermissions })
+      const text = changes
+        .map((change) => `${botPermissionLabel(change?.permission)}${change?.enabled === true ? '开启' : '关闭'}`)
+        .join('、')
+      log(`机器人管理员权限变更：${text || '已更新'}`)
+      return
+    }
+    if (type === 'GROUP_BOT_PROACTIVE_MSG_CHANGE') {
+      const allow = data?.allow_proactive_msg === true
+      rememberBotState(groupOpenid, { allowProactiveMsg: allow })
+      log(`机器人主动消息：${allow ? '群主已允许' : '已关闭'}${data?.previous_allow_proactive_msg === true && !allow ? '（之前允许）' : ''}`)
+      return
+    }
+    if (type === 'GROUP_BOT_RECV_SCOPE_CHANGE') {
+      const scope = String(data?.recv_msg_setting ?? '')
+      rememberBotState(groupOpenid, { recvScope: scope })
+      log(`机器人接收消息范围：${recvScopeLabel(scope)}${scope === 'all' ? '' : '（非全量消息时读不到所有群消息，违禁词/撤回复述会受影响）'}`)
+      return
+    }
   }
 
   /** 官方群 openid → OneBot/QQ 群号：先用手动映射，再按群名精确/包含匹配。 */
