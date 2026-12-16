@@ -10363,6 +10363,8 @@ export async function apply(ctx, config) {
           text: oneBotStatusText(),
         }
       })(),
+      // 官方 bot_state 缓存（管理员权限 / 主动消息开关 / 接收消息范围）
+      botStates: state.botStates,
       groupBlocks: state.groupBlocks.slice(-200),
       featureBlocks: state.featureBlocks.slice(-500),
       // 每个群开了哪些功能（新群默认全部关闭；获取信息恒开不在列表里），面板/主网页据此显示和创建分群网页链接
