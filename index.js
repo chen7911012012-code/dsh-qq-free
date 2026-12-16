@@ -1392,7 +1392,17 @@ export async function apply(ctx, config) {
     if (!force && cached !== undefined && Date.now() - cached.at < GROUP_MEMBERSHIP_TTL_MS) return cached.inGroup
     if (!liveConfig.appId || !liveConfig.appSecret) return null
     try {
-      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`)
+      const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`)
+      // 2026-12-11 起 bot_state 带 admin_permissions / allow_proactive_msg / recv_msg_setting / member_role：
+      // 顺手缓存下来，群信息、/状态、权限自检和事件处理共用
+      rememberBotState(groupOpenid, {
+        memberOpenid: String(data?.member_openid ?? ''),
+        joinedAt: String(data?.joined_at ?? ''),
+        role: String(data?.member_role ?? ''),
+        allowProactiveMsg: typeof data?.allow_proactive_msg === 'boolean' ? data.allow_proactive_msg : undefined,
+        recvScope: String(data?.recv_msg_setting ?? ''),
+        adminPermissions: normalizeAdminPermissions(data?.admin_permissions),
+      })
       groupMembershipCache.set(groupOpenid, { at: Date.now(), inGroup: true })
       return true
     } catch (error) {
@@ -3473,6 +3483,20 @@ export async function apply(ctx, config) {
       return String(info?.group_name ?? info?.name ?? 'OK')
     })
 
+    // 1.5 机器人群内状态与管理员权限（2026-12-11 官方更新：bot_state 返回 admin_permissions 等）
+    await probe('bot-state', '机器人群内状态与权限', null, async () => {
+      const st = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`)
+      rememberBotState(groupOpenid, {
+        memberOpenid: String(st?.member_openid ?? ''),
+        joinedAt: String(st?.joined_at ?? ''),
+        role: String(st?.member_role ?? ''),
+        allowProactiveMsg: typeof st?.allow_proactive_msg === 'boolean' ? st.allow_proactive_msg : undefined,
+        recvScope: String(st?.recv_msg_setting ?? ''),
+        adminPermissions: normalizeAdminPermissions(st?.admin_permissions),
+      })
+      return botStateText(st)
+    })
+
     // 2. 群成员详情（「获取信息」命令依赖）
     await probe('member-detail', '读取群成员资料', 'commands', async () => {
       const owner = String(liveConfig.ownerOpenid ?? '').trim()
@@ -3481,10 +3505,11 @@ export async function apply(ctx, config) {
       return String(info?.username ?? 'OK')
     })
 
-    // 3. 群成员列表：已按用户要求停止主动加载，这里只报告 OneBot 连通性
-    await probe('member-list', '获取群成员列表（已停止加载）', 'commands', async () => {
-      if (napcatClient.status().connected !== true) throw new Error('OneBot 未连接')
-      return '已按设置停止加载群成员（仅靠入群/发言事件累积）'
+    // 3. 群成员列表：不再自动整表加载；手动同步/加载名单走 OneBot 只读接口
+    await probe('member-list', '获取群成员列表（OneBot 只读同步）', 'commands', async () => {
+      const st = napcatClient.status()
+      if (st.connected !== true) throw new Error('OneBot 未连接')
+      return 'OneBot 已连接：可在后台手动「同步群成员 / 加载群成员名单」（不自动整表加载）'
     })
 
     // 4. 禁言/解除禁言（群管理依赖，常开）
@@ -3494,17 +3519,25 @@ export async function apply(ctx, config) {
       return '可读取禁言规则'
     })
 
-    // 5. 主动消息（入群欢迎、定时公告依赖）
+    // 5. 主动消息（入群欢迎、定时公告依赖）：bot_state 现在直接给出群主是否允许主动消息
     await probe('proactive', '发送主动消息（欢迎/公告）', 'welcome', async () => {
-      // 不真发消息，只确认凭据可用；主动消息权限只能靠实际发送体现，这里标注为需实测
-      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
-      return info ? '凭据可用（主动消息额度需实际发送才能确认）' : '未知'
+      const st = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`).catch(() => null)
+      if (st) {
+        rememberBotState(groupOpenid, {
+          allowProactiveMsg: typeof st.allow_proactive_msg === 'boolean' ? st.allow_proactive_msg : undefined,
+        })
+      }
+      if (st && st.allow_proactive_msg === false) {
+        throw new Error('群主未开启「允许机器人主动发言」（在 QQ 群设置里打开后才能发欢迎/公告）')
+      }
+      if (st && st.allow_proactive_msg === true) return '群主已允许机器人主动发言'
+      return '凭据可用（主动消息额度需实际发送才能确认）'
     })
 
-    // 6. 入群申请处理
+    // 6. 入群申请处理（官方接口是 join_request_list，之前误写成 join_requests 一直 404）
     await probe('join-request', '处理入群申请', 'joinRequest', async () => {
-      const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/join_requests`)
-      const list = Array.isArray(data?.requests) ? data.requests : (Array.isArray(data) ? data : [])
+      const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/join_request_list`)
+      const list = Array.isArray(data?.list) ? data.list : (Array.isArray(data?.requests) ? data.requests : [])
       return `待处理 ${list.length} 条`
     })
 
@@ -7108,7 +7141,7 @@ export async function apply(ctx, config) {
       }
       const members = state.members
       const withQq = members.filter((item) => /^\d{5,}$/.test(String(item.qq ?? '').trim())).length
-      const withQqLevel = members.filter((item) => Number(item.qqLevel) > 0).length
+      const withQqLevel = members.filter((item) => qqLevelKnown(item.qqLevel)).length
       const featureState = (openid, feature) => {
         const block = state.groupBlocks.find((item) => item.groupOpenid === openid)
         return !(block && (block.all === true || (Array.isArray(block.features) && block.features.includes(feature))))
@@ -7428,6 +7461,24 @@ export async function apply(ctx, config) {
       only_mention: '仅 @机器人 消息',
       mention_and_context: '@机器人 及上下文',
     }[String(scope ?? '')] || (String(scope ?? '') || '未知')
+  }
+
+  /** 官方 bot_state 响应 → 一句话摘要（权限自检 / 群信息共用）。 */
+  function botStateText(st) {
+    if (!st || typeof st !== 'object') return '未返回状态'
+    const role = botRoleLabel(st.member_role)
+    const proactive = typeof st.allow_proactive_msg === 'boolean'
+      ? (st.allow_proactive_msg ? '允许' : '未开启')
+      : '未知'
+    const parts = [`身份：${role}`, `主动消息：${proactive}`, `接收范围：${recvScopeLabel(st.recv_msg_setting)}`]
+    const perms = Array.isArray(st.admin_permissions) ? st.admin_permissions : []
+    if (perms.length > 0) {
+      const yes = perms.filter((p) => p && p.group_authorized === true).map((p) => botPermissionLabel(p.permission))
+      const no = perms.filter((p) => p && p.group_authorized !== true).map((p) => botPermissionLabel(p.permission))
+      parts.push(`已授权：${yes.length > 0 ? yes.join('、') : '无'}`)
+      if (no.length > 0) parts.push(`未授权：${no.join('、')}`)
+    }
+    return parts.join('；')
   }
 
   /** 把官方 bot_state 响应写进 state.botStates（跨重启保留，/状态、群信息、权限自检共用）。 */
@@ -8862,9 +8913,10 @@ export async function apply(ctx, config) {
         .map((item) => ({ ...item, name: memberDisplayName(item.name, item.openid) })),
       memberSync: memberSyncInfo(groupOpenid),
       napcatConnected: napcatClient.status().connected === true,
-      // OneBot 完整群成员（只读展示；没有 openid，不能用于 @ / 踢人）
+      // OneBot 完整群成员（只读展示；没有 openid，不能用于 @ / 踢人）。
+      // 只读缓存，不在打开分群网页时自动整表拉取（要刷新请在后台点「加载群成员名单」）。
       napcatMembers: napcatClient.status().connected === true
-        ? (await napcatRosterFor(groupOpenid).catch(() => null) ?? [])
+        ? (napcatRosterCache.get(groupOpenid)?.members ?? [])
         : [],
       napcatLevelSync: { ...levelSync },
       // 还没有昵称的成员数（官方入群事件不带昵称，等发言/被 @ 或拿到成员列表权限后补全）
