@@ -6790,6 +6790,7 @@ export async function apply(ctx, config) {
       const openid = String(data?.groupOpenid ?? '').trim()
       if (openid.length > 0) markGroupNotMember(openid, '收到被移出群事件')
     },
+    onBotStateEvent: (event) => handleBotStateEvent(event),
     onJoinRequest: (data) => recordJoinRequest(data),
     onGroupCommand: (data) => handleGroupCommand(data),
     onMemberSeen: (data) => {
