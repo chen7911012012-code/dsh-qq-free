@@ -993,6 +993,23 @@ export function createChatChannel(deps) {
     return sent
   }
 
+  /**
+   * 生成回复超时保护：一次模型调用卡住时不能让这个群的聊天队列永远停住
+   * （否则后面每条 @ 机器人都不再有回应）。
+   */
+  function withReplyTimeout(promise, ms = 90_000) {
+    let timer = null
+    return Promise.race([
+      Promise.resolve(promise),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`生成回复超时（${Math.round(ms / 1000)} 秒）`)), ms)
+        timer.unref?.()
+      }),
+    ]).finally(() => {
+      if (timer !== null) clearTimeout(timer)
+    })
+  }
+
   async function handleMessage({ scope, openid, msgId, question, key, asker, askerName, mentioned = false, reference = '' }) {
     const cfg = getConfig()
     const history = histories.get(key) ?? []
@@ -1014,13 +1031,13 @@ export function createChatChannel(deps) {
         }
         if (answer.length === 0) {
           try {
-            answer = await generateReply({
+            answer = await withReplyTimeout(generateReply({
               question,
               history,
               persona: cfg.chatPersona || '',
               mode: isQuestion ? 'question' : 'chat',
               chatPersona: cfg.chatAgentPersona || '',
-            })
+            }))
             source = isQuestion ? 'deepseek' : 'agent'
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
@@ -1029,13 +1046,13 @@ export function createChatChannel(deps) {
             // 提问模式失败时再用闲聊人设跑一次，能答就答（自愈），避免静默
             if (isQuestion) {
               try {
-                answer = await generateReply({
+                answer = await withReplyTimeout(generateReply({
                   question,
                   history,
                   persona: cfg.chatPersona || '',
                   mode: 'chat',
                   chatPersona: cfg.chatAgentPersona || '',
-                })
+                }))
                 source = 'agent-fallback'
               } catch (fallbackError) {
                 const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
