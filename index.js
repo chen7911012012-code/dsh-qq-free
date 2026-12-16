@@ -260,6 +260,9 @@ const DEFAULT_CONFIG = {
   // OneBot 只读同步：只用来读群成员昵称，不回复任何消息（OneBot 通过 LLBot 登录 QQ）
   napcatSyncEnabled: false,
   napcatWsUrl: 'ws://127.0.0.1:3001',
+  // OneBot 自身状态（get_status/get_version_info）的后台刷新间隔（秒，60~3600）。
+  // 默认 5 分钟：之前每分钟查一次，LLBot 日志里每分钟三条「收到正向 Websocket 消息」。
+  napcatStatusRefreshSeconds: 300,
   // 入群检测来源：official=官方机器人事件（默认），onebot=OneBot 事件；只能在主网页/面板里手动切换
   joinDetectSource: 'official',
   // 私聊（c2c）：默认只开启闲聊；关闭后私信机器人不回复任何内容
@@ -365,6 +368,10 @@ function pickConfig(input) {
       const text = String(value ?? '').trim().slice(0, 200)
       if (text.length === 0) continue
       out[key] = text
+    } else if (key === 'napcatStatusRefreshSeconds') {
+      const n = Number(value)
+      if (!Number.isFinite(n)) continue
+      out[key] = Math.max(60, Math.min(3600, Math.round(n)))
     } else if (key === 'napcatWsUrl') {
       const url = String(value ?? '').trim()
       if (!/^wss?:\/\//i.test(url)) continue
