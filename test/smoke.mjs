@@ -1951,6 +1951,12 @@ if (ws) {
   await sleep(200)
   const officialCmd = sent.slice(beforeOfficialCmd).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-OFFICIAL-CMD')
   check('官方 @ 格式下「群信息」能识别', Boolean(officialCmd) && String(officialCmd.body?.content ?? '').includes('群聊信息'), String(officialCmd?.body?.content ?? ''))
+  const beforeAnnounceCmd = sent.length
+  ws.emit({ op: 0, s: 55, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-OFFICIAL-ANNOUNCE', content: `<qqbot-at-user id="BOT"/> /群公告`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN1', member_role: 'admin' } } })
+  await sleep(200)
+  const announceCmd = sent.slice(beforeAnnounceCmd).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-OFFICIAL-ANNOUNCE')
+  check('官方 @ 格式下「群公告」能识别并查询群公告列表', Boolean(announceCmd) && String(announceCmd.body?.content ?? '').includes('群公告')
+    && sent.slice(beforeAnnounceCmd).some((item) => item.method === 'GET' && item.target.includes('/announces')), String(announceCmd?.body?.content ?? ''))
   // 没开启签到 / 今日运势的群：发这两个指令不要有任何反应
   await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['chat'] })
   const beforeSilent = sent.length
