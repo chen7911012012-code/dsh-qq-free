@@ -2142,6 +2142,8 @@ result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: true, napcat
 check('保存 NapCat 同步设置', result.status === 200
   && result.body.state.napcat.enabled === true
   && result.body.state.napcat.wsUrl === 'ws://127.0.0.1:3999')
+check('OneBot 状态后台刷新间隔默认 5 分钟且可配置', result.body.state.napcat.statusRefreshSeconds === 300
+  && (await call('/qq-free/config', 'POST', { napcatStatusRefreshSeconds: 600 })).body.state.napcat.statusRefreshSeconds === 600)
 const napcatSyncFail = await call('/qq-free/napcat-sync', 'POST', {})
 check('OneBot 未连接时同步接口明确报错（不再静默 disabled）', napcatSyncFail.status === 400
   && /OneBot 未连接/.test(String(napcatSyncFail.body.error ?? '')), JSON.stringify(napcatSyncFail.body).slice(0, 200))
