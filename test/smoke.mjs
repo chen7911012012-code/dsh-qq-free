@@ -2137,10 +2137,10 @@ check('保存 NapCat 同步设置', result.status === 200
   && result.body.state.napcat.enabled === true
   && result.body.state.napcat.wsUrl === 'ws://127.0.0.1:3999')
 const napcatSyncFail = await call('/qq-free/napcat-sync', 'POST', {})
-check('已停止加载群成员时同步接口直接返回 disabled', napcatSyncFail.status === 200
-  && napcatSyncFail.body.disabled === true, JSON.stringify(napcatSyncFail.body).slice(0, 200))
+check('OneBot 未连接时同步接口明确报错（不再静默 disabled）', napcatSyncFail.status === 400
+  && /OneBot 未连接/.test(String(napcatSyncFail.body.error ?? '')), JSON.stringify(napcatSyncFail.body).slice(0, 200))
 const napcatRosterFail = await call('/qq-free/napcat-roster', 'POST', { groupOpenid: GROUP })
-check('已停止加载群成员时成员名单接口明确报错', napcatRosterFail.status === 400
+check('OneBot 未连接时成员名单接口明确报错', napcatRosterFail.status === 400
   && /未连接|已停止/.test(String(napcatRosterFail.body.error ?? '')), JSON.stringify(napcatRosterFail.body))
 check('主网页有 NapCat 同步入口', remotePageHtml2.includes('id="napcatSyncBtn"') && remotePageHtml2.includes('id="napcatStatus"'))
 const remoteJoinLevel = await httpCall(`${remoteBase}/api/joinLevel`, {
@@ -2227,6 +2227,14 @@ if (napcatSocket) {
         invitor_uin: 3888888888,
         invitor_nick: '新申请人',
         requester_nick: '新申请人',
+        group_name: napcatTargetName,
+        group_id: 1107324121,
+        message: '想进群',
+        checked: false,
+      }, {
+        request_id: 1796105631480000,
+        requester_uin: 3666666666,
+        requester_nick: '零级新人',
         group_name: napcatTargetName,
         group_id: 1107324121,
         message: '想进群',
@@ -2335,6 +2343,20 @@ if (napcatSocket) {
   check('新申请人通知里是资料卡等级、本群等级显示未入群', newApplicantText.includes('QQ等级：Lv 42')
     && newApplicantText.includes('本群等级：未入群')
     && newApplicantText.includes('QQ号：3888888888'), newApplicantText)
+
+  // 情况三：QQ 等级接口成功返回 0（新号/活跃天数不足）→ 显示 Lv 0，不再一律当成「未知」
+  const beforeZeroApplicant = sent.length
+  ws.emit({
+    op: 0, s: 91, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'REQZERO001', join_request_id: 'JOINREQ-ZERO', username: '零级新人', apply_at: '2026-12-01T14:10:00+08:00', verify_info: { verify_message: '想进群' } },
+  })
+  await sleep(500)
+  const zeroApplicantEntry = (await call('/qq-free/state')).body.pendingJoins.find((item) => item.memberOpenid === 'REQZERO001')
+  check('QQ 等级为 0 的申请人也记录 QQ号与 qqLevel=0', zeroApplicantEntry?.qq === '3666666666' && zeroApplicantEntry?.qqLevel === 0, JSON.stringify(zeroApplicantEntry))
+  const zeroApplicantNotice = sent.slice(beforeZeroApplicant).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`))
+  const zeroApplicantText = String(zeroApplicantNotice?.body?.markdown?.content ?? zeroApplicantNotice?.body?.content ?? '')
+  check('申请通知里 QQ 等级 0 显示 Lv 0 而不是未知', zeroApplicantText.includes('QQ等级：Lv 0')
+    && zeroApplicantText.includes('QQ号：3666666666'), zeroApplicantText)
 
   // ── 名单链接自动同意入群（QQ 号名单随时更新，每群一份）────────────────────
   const WL = 'https://list.example.com/qq.txt'
@@ -2905,6 +2927,21 @@ if (napcatSocket) {
   check('沉默清理用 NapCat 的本群等级判断，Lv3 的人不会被低等级清理误踢', !cleanupRemovedIds.includes('TARGET123456'),
     JSON.stringify({ cleanupRemovedIds, cleanupResult }))
   await call('/qq-free/config', 'POST', { inactiveCleanupEnabled: false, inactiveCleanupGroups: [] })
+
+  // 2026-12-11 官方新增的 4 类机器人状态事件：只更新缓存 + 写运行日志
+  ws.emit({ op: 0, s: 120, t: 'GROUP_MEMBER_ROLE_CHANGE', d: { group_openid: GROUP, member_openid: 'BOTOPENID', op_member_openid: 'OWNER1', member_role: 'admin', previous_member_role: 'member', admin_permissions: [{ permission: 'recall_others_message', group_authorized: true }] } })
+  ws.emit({ op: 0, s: 121, t: 'GROUP_BOT_PERMISSION_CHANGE', d: { group_openid: GROUP, bot_openid: 'BOTOPENID', op_member_openid: 'OWNER1', changes: [{ permission: 'recall_others_message', enabled: false }] } })
+  ws.emit({ op: 0, s: 122, t: 'GROUP_BOT_PROACTIVE_MSG_CHANGE', d: { group_openid: GROUP, bot_openid: 'BOTOPENID', op_member_openid: 'OWNER1', allow_proactive_msg: false, previous_allow_proactive_msg: true } })
+  ws.emit({ op: 0, s: 123, t: 'GROUP_BOT_RECV_SCOPE_CHANGE', d: { group_openid: GROUP, bot_openid: 'BOTOPENID', op_member_openid: 'OWNER1', recv_msg_setting: 'only_mention', previous_recv_msg_setting: 'all' } })
+  await sleep(200)
+  const botStateAfterEvents = (await call('/qq-free/state')).body.botStates?.[GROUP]
+  check('机器人状态事件更新缓存（角色 / 权限 / 主动消息 / 接收范围）',
+    botStateAfterEvents?.role === 'admin'
+    && botStateAfterEvents?.allowProactiveMsg === false
+    && botStateAfterEvents?.recvScope === 'only_mention'
+    && Array.isArray(botStateAfterEvents?.adminPermissions)
+    && botStateAfterEvents.adminPermissions.some((item) => item.permission === 'recall_others_message' && item.group_authorized === false),
+    JSON.stringify(botStateAfterEvents))
   clearInterval(napcatPump)
 }
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: false })
@@ -3504,6 +3541,12 @@ check('选 OneBot 时官方入群事件不处理', (await call('/qq-free/state')
 const detectBack = await call('/qq-free/config', 'POST', { joinDetectSource: 'official' })
 check('入群检测来源可切回官方机器人', detectBack.status === 200 && detectBack.body.state.joinDetect?.source === 'official')
 await sleep(120)
+
+// 权限自检：入群申请接口地址要用 join_request_list（之前误写 join_requests 一直 404）
+const permCheck = await call('/qq-free/permission-check', 'POST', { groupOpenid: GROUP })
+const joinRequestProbe = (permCheck.body?.result?.checks ?? []).find((item) => item.key === 'join-request')
+check('权限自检的入群申请探测使用正确接口', permCheck.status === 200 && joinRequestProbe?.ok === true
+  && /待处理 1 条/.test(String(joinRequestProbe?.detail ?? '')), JSON.stringify(joinRequestProbe))
 
 // 换机器人账号后清理旧数据（面板「切换账号后清理旧数据」按钮走这个接口）
 const beforeResetState = (await call('/qq-free/state')).body
