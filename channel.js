@@ -399,8 +399,8 @@ export function createChatChannel(deps) {
     const value = String(text ?? '').trim()
     // 签到不看群功能开关（历史行为：签到始终可用）
     if (/^(签到|打卡)/.test(value)) return ''
-    // 群信息 / 群管理默认开启（和「获取信息」一样，不跟功能开关走）
-    if (/^(群信息|获取群信息)$/.test(value)) return ''
+    // 群信息 / 群公告 / 群管理默认开启（和「获取信息」一样，不跟功能开关走）
+    if (/^(群信息|获取群信息|群公告|查看群公告)$/.test(value)) return ''
     // 状态：常开能力，不受任何群功能开关影响
     if (/^状态$/.test(value)) return ''
     if (/^(撤回|撤回消息|删除这条|删掉这条)$/.test(value)) return ''
@@ -575,7 +575,7 @@ export function createChatChannel(deps) {
         const plain = stripMentions(data.content).trim()
         if (/^[/／]?(签到|打卡|今日运势|今日运程|抽运势)/.test(plain)) return
         const needMention = type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)
-        const allowInfo = (/^[/／]?(获取信息|群信息|获取群信息|状态)$/.test(plain)
+        const allowInfo = (/^[/／]?(获取信息|群信息|获取群信息|群公告|查看群公告|状态)$/.test(plain)
           || /^[/／]?(撤回|撤回消息|撤回这条|删除这条|删掉这条)$/.test(plain)) && !needMention
           // 群管理指令本来就不要求 @机器人（禁 @某人 30 这种）
           || /^[/／]?(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出|添加代管|取消代管|代管列表)/.test(plain)
@@ -817,7 +817,7 @@ export function createChatChannel(deps) {
     // 群里管理员用「同意 / 拒绝 <申请号>」处理入群申请：走被动回复，不耗主动消息
     // 群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回都是常开的「群管理」；同意 / 拒绝看「入群申请处理」
     const commandText = stripMentions(data.content).trim().replace(/^[/／]\s*/, '')
-    const wantsGroupInfo = /^(群信息|获取群信息)$/.test(commandText)
+    const wantsGroupInfo = /^(群信息|获取群信息|群公告|查看群公告)$/.test(commandText)
     const wantsJoinApproval = /^(同意|通过|拒绝|不同意)(\s|$)/.test(commandText)
     const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(commandText)
     // 引用 + 撤回：文本是「撤回」，且带引用标记。同时也认 @机器人 的写法（兼容之前的行为）
