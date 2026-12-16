@@ -10319,6 +10319,7 @@ export async function apply(ctx, config) {
       napcat: {
         enabled: liveConfig.napcatSyncEnabled === true,
         wsUrl: String(liveConfig.napcatWsUrl || 'ws://127.0.0.1:3001'),
+        statusRefreshSeconds: Math.max(60, Math.min(3600, Number(liveConfig.napcatStatusRefreshSeconds) || 300)),
         ...napcatClient.status(),
         levelSync: { ...levelSync },
         levelsCached: Object.keys(state.napcatLevels).length,
