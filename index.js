@@ -2385,7 +2385,7 @@ export async function apply(ctx, config) {
    * 官方入群事件只给 openid，用「入群时间 ±5 秒唯一」在 OneBot 成员列表里找到这个人。
    */
   async function resolveOneBotJoinInfo(groupOpenid, joinTimestamp, nameHint = '') {
-    const empty = { qq: '', qqLevel: 0, level: NaN, avatar: '', name: '' }
+    const empty = { qq: '', qqLevel: NaN, level: NaN, avatar: '', name: '' }
     if (napcatClient.status().connected !== true) {
       logger.warn('qq-free: 入群欢迎没补 QQ号：OneBot 未连接')
       return empty
@@ -2413,26 +2413,57 @@ export async function apply(ctx, config) {
         qq = recent[0].item.qq
         logger.info(`qq-free: 入群欢迎匹配到 OneBot 入群通知 QQ ${qq}（误差 ${recent[0].delta} 秒）`)
       }
-      // 4.2 兜底：不再整表拉群成员（用户要求不加载成员），只用 OneBot 推送的入群通知
+      // 4.2 兜底：没收到 OneBot 入群通知时，按「入群时间 ±5 秒唯一」在 OneBot 成员列表里找（只在入群时按需查一次）
       if (qq.length === 0) {
-        logger.info(`qq-free: 入群欢迎没补到 QQ号：OneBot 未推送该群入群通知（不拉群成员列表）`)
+        try {
+          const members = await napcatClient.listMembers(groupId)
+          const found = joinSeconds > 0
+            ? members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
+            : []
+          if (found.length === 1) {
+            qq = String(found[0].user_id ?? '')
+            displayName = String(found[0].card ?? '').trim() || String(found[0].nickname ?? '').trim()
+            logger.info(`qq-free: 入群欢迎按入群时间匹配到 OneBot 成员 QQ ${qq}`)
+          }
+        } catch {
+          // 成员列表拉取失败就保持未知
+        }
+      }
+      if (qq.length === 0) {
+        logger.info(`qq-free: 入群欢迎没补到 QQ号：OneBot 未推送入群通知，成员列表也没按入群时间匹配到`)
         return empty
       }
       if (!/^\d{5,}$/.test(qq)) return empty
-      let qqLevel = 0
+      let qqLevel = NaN
       let level = NaN
       try {
         const info = await napcatClient.getMemberInfo(groupId, qq)
-        const qqLevelValue = Number(info?.qq_level)
-        if (Number.isFinite(qqLevelValue) && qqLevelValue > 0) qqLevel = qqLevelValue
-        const levelValue = Number(info?.level)
-        if (Number.isFinite(levelValue)) level = levelValue
-        if (displayName.length === 0) {
-          displayName = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
+        if (info) {
+          const qqLevelValue = Number(info.qq_level)
+          // 0 也是有效等级（新号/活跃天数不足）
+          if (Number.isFinite(qqLevelValue) && qqLevelValue >= 0) qqLevel = qqLevelValue
+          const levelValue = Number(info.level)
+          if (Number.isFinite(levelValue)) level = levelValue
+          if (displayName.length === 0) {
+            displayName = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
+          }
         }
       } catch {
-        // 详情失败就用列表里的字段
+        // 详情失败再用资料卡兜底
       }
+      if (!qqLevelKnown(qqLevel)) {
+        try {
+          const stranger = await napcatClient.getStrangerInfo(qq)
+          const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
+          if (raw !== undefined && raw !== null && raw !== '') {
+            const value = Number(raw)
+            if (Number.isFinite(value) && value >= 0) qqLevel = value
+          }
+        } catch {
+          // 保持未知
+        }
+      }
+      if (qqLevelKnown(qqLevel)) state.napcatLevels[qq] = Number(qqLevel)
       return { qq, qqLevel, level, avatar: qqAvatarUrl(qq), name: displayName }
     } catch (error) {
       logger.warn(`qq-free: 入群欢迎解析失败：${error instanceof Error ? error.message : String(error)}`)
@@ -2515,7 +2546,7 @@ export async function apply(ctx, config) {
     let oneBot = /^\d{5,}$/.test(suppliedQq)
       ? {
         qq: suppliedQq,
-        qqLevel: Number(data.qqLevel) || 0,
+        qqLevel: qqLevelKnown(data.qqLevel) ? Number(data.qqLevel) : NaN,
         level: Number(data.level),
         avatar: qqAvatarUrl(suppliedQq),
         name: String(data.username ?? '').trim(),
@@ -2530,14 +2561,14 @@ export async function apply(ctx, config) {
       }
     }
     const qq = String(oneBot?.qq ?? '').trim()
-    const qqLevel = Number(oneBot?.qqLevel) || 0
+    const qqLevel = oneBot?.qqLevel
     const avatar = String(oneBot?.avatar ?? '').trim()
     const displayName = hintName || String(oneBot?.name ?? '').trim()
     // 按用户要求：入群欢迎不 @ 新成员（只发头像 + 资料文字）
     const lines = [text]
     if (displayName.length > 0) lines.push(`昵称：${displayName}`)
     lines.push(`QQ号：${qq.length > 0 ? qq : '未知'}`)
-    lines.push(`QQ等级：${qqLevel > 0 ? `Lv ${qqLevel}` : '未知'}`)
+    lines.push(`QQ等级：${formatQqLevel(qqLevel)}`)
     const joinTimeText = formatJoinTime(joinTimestamp)
     if (joinTimeText.length > 0) lines.push(`入群时间：${joinTimeText}`)
     const body = lines.join('\n')
@@ -2950,7 +2981,7 @@ export async function apply(ctx, config) {
     const levelRule = autoAuditOn ? getJoinLevelRule(entry.groupOpenid) : null
     const answerRule = autoAuditOn ? getJoinAnswerRule(entry.groupOpenid) : null
     const answerOk = answerRule !== null && joinAnswersMatch(answerRule, entry)
-    const levelKnown = Number.isFinite(Number(entry.qqLevel)) && Number(entry.qqLevel) > 0
+    const levelKnown = qqLevelKnown(entry.qqLevel)
     const levelOk = levelRule !== null && levelKnown && Number(entry.qqLevel) >= levelRule.minLevel
 
     // 名单制判定：名单命中 / 名单外（命中时 inList=true）
@@ -3215,7 +3246,9 @@ export async function apply(ctx, config) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
     const groupLevelValue = Number(entry.level)
-    const qqLevelText = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知（OneBot 未取到资料卡）'
+    const qqLevelText = qqLevelKnown(entry.qqLevel)
+      ? `Lv ${Math.round(qqLevelValue)}`
+      : '未知（OneBot 未取到资料卡）'
     const groupLevelText = Number.isFinite(groupLevelValue) ? `Lv ${groupLevelValue}` : '未入群'
     const lines = [
       '📥 新入群申请',
