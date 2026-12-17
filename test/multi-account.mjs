@@ -174,6 +174,13 @@ writeFileSync(join(secondaryDir, 'config.json'), JSON.stringify({
 const module = await import('../index.js')
 await module.apply(ctx, { appId: '', appSecret: '', provider: 'deepseek-account', model: 'deepseek-flash' })
 await sleep(250)
+for (const ws of MockWebSocket.instances) {
+  if (ws.readyState === 1 && ws.opened !== true) {
+    ws.opened = true
+    ws.onopen?.()
+  }
+}
+await sleep(150)
 
 const secondaryBase = `http://127.0.0.1:${secondaryPort}`
 let primary = await call('/qq-free/state')
