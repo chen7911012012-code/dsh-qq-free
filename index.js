@@ -10505,6 +10505,14 @@ async function applyAccount(ctx, config, instance, hub) {
     const timer = setInterval(() => {
       if (!liveConfig.autoEnabled || autoBusy) return
       if (inQuietHours(liveConfig)) return
+      // 还没有任何会话目标（例如刚加的第二个账号还没进群）：不刷失败日志
+      if (state.targets.length === 0) return
+      // 第一次有目标时从现在开始计时，避免刚进群就立刻自动发一句
+      if (!state.lastAutoAt) {
+        state.lastAutoAt = Date.now()
+        persistState()
+        return
+      }
       if (!autoDue()) return
       safeBackground(runAuto(false), '自动发言')
     }, 30_000)
