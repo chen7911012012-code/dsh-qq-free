@@ -456,11 +456,170 @@ function pickConfig(input) {
     } else if (key === 'publicBaseUrl') {
       // 只接受 http(s) 地址；填错时存空串，交给自动识别兜底
       out[key] = normalizeBaseUrl(value)
+    } else if (key === 'funnelHttpsPort') {
+      const port = Number(value)
+      if (!Number.isFinite(port)) continue
+      out[key] = Math.max(1, Math.min(65535, Math.round(port)))
+    } else if (key === 'accounts') {
+      out[key] = normalizeAccounts(value)
     } else {
       out[key] = String(value).slice(0, key === 'appSecret' ? 256 : 4000)
     }
   }
   return out
+}
+
+/**
+ * 额外机器人账号（accounts）规范化：只留 id/name/appId/appSecret/enabled。
+ * 主账号仍是顶层 appId/appSecret；accounts 里列的是第二、第三个账号。
+ */
+function normalizeAccounts(value) {
+  const list = Array.isArray(value) ? value : []
+  const out = []
+  const seen = new Set()
+  for (const item of list) {
+    if (item === null || typeof item !== 'object') continue
+    const appId = String(item.appId ?? '').trim().slice(0, 32)
+    const appSecret = String(item.appSecret ?? '').trim().slice(0, 256)
+    let id = String(item.id ?? '').trim().slice(0, 32).replace(/[^A-Za-z0-9_-]/g, '')
+    if (id.length === 0) id = appId || `bot${out.length + 2}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push({
+      id,
+      name: String(item.name ?? '').trim().slice(0, 40) || id,
+      appId,
+      appSecret,
+      enabled: item.enabled !== false,
+    })
+    if (out.length >= 8) break
+  }
+  return out
+}
+
+/**
+ * 按账号隔离的配置项：每个机器人账号各自一份（凭据、网页、日志、群 openid 名单等）。
+ * 不在这里的配置项（人设、违禁词、聊天/功能开关等）所有账号共用主账号那一份，保证「一模一样」。
+ */
+const ACCOUNT_SCOPED_KEYS = new Set([
+  'appId', 'appSecret', 'accounts',
+  'defaultTarget', 'autoTarget', 'ownerOpenid',
+  'welcomeGroups', 'moderationGroups', 'joinVerifyGroups', 'fortuneGroups', 'inactiveCleanupGroups',
+  'replyLogFile', 'webEnabled', 'webPort', 'webToken', 'publicBaseUrl', 'funnelHttpsPort',
+  'cloudEnabled', 'cloudUrl', 'cloudUser', 'cloudPass', 'cloudAuto',
+  'githubEnabled', 'githubOwner', 'githubRepo', 'githubToken', 'githubAuto',
+  'tunnelEnabled', 'tunnelBin',
+  'napcatSyncEnabled', 'napcatWsUrl',
+])
+
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
+
+/** 6 位网页密码：大小写字母 + 数字混排，避免 O/0、I/1 等易混字符。 */
+function newWebPassword(length = 6) {
+  let value = ''
+  for (let index = 0; index < length; index += 1) {
+    value += PASSWORD_ALPHABET[randomInt(0, PASSWORD_ALPHABET.length)]
+  }
+  return value
+}
+
+function normalizeQaEntries(raw) {
+  return Array.isArray(raw)
+    ? raw.filter((entry) => entry && typeof entry.id === 'string' && typeof entry.question === 'string' && typeof entry.answer === 'string')
+      .map((entry) => ({
+        id: entry.id,
+        question: String(entry.question).slice(0, 500),
+        answer: String(entry.answer).slice(0, 5000),
+        keywords: Array.isArray(entry.keywords) ? entry.keywords.map((k) => String(k).slice(0, 50)).filter(Boolean).slice(0, 10) : [],
+        enabled: entry.enabled !== false,
+        hits: Number(entry.hits) || 0,
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString(),
+      }))
+    : []
+}
+
+/** 多账号共享的小工具：配置重载广播（任一账号改共享设置，其他账号立刻生效）。 */
+function createAccountHub({ primaryConfigFile, qaFile }) {
+  return {
+    primaryConfigFile,
+    qaFile,
+    instances: [],
+    reloaders: new Set(),
+    registerReloader(fn) {
+      this.reloaders.add(fn)
+      return () => this.reloaders.delete(fn)
+    },
+    reloadAll(except) {
+      for (const fn of this.reloaders) {
+        if (fn === except) continue
+        try {
+          fn()
+        } catch {
+          // 单个账号重载失败不影响其他账号
+        }
+      }
+    },
+  }
+}
+
+/** 第一次启动额外账号时，生成它自己的配置文件（只放按账号隔离的项，其余共享主账号配置）。 */
+function ensureSecondaryAccountConfig({ dataDir, configFile, def, index, primaryEffective, primaryState }) {
+  if (existsSync(configFile)) return readJson(configFile, {})
+  const used = new Set()
+  if (primaryEffective.webToken) used.add(String(primaryEffective.webToken))
+  for (const page of Array.isArray(primaryState.groupPages) ? primaryState.groupPages : []) {
+    if (page && page.token) used.add(String(page.token))
+  }
+  let token = newWebPassword()
+  for (let attempt = 0; attempt < 50 && used.has(token); attempt += 1) token = newWebPassword()
+  const primaryPort = Number(primaryEffective.webPort) || 8788
+  let port = 8789 + index
+  if (port === primaryPort) port += 1
+  // Tailscale Funnel 只支持 443 / 8443 / 10000：第一个额外账号用 8443，其余只走局域网（1 = 不管理公网）
+  const httpsPort = index === 0 ? 8443 : 1
+  let publicBaseUrl = ''
+  const primaryBase = normalizeBaseUrl(primaryEffective.publicBaseUrl)
+  if (primaryBase.length > 0 && httpsPort > 1) {
+    try {
+      const url = new URL(primaryBase)
+      url.port = String(httpsPort)
+      publicBaseUrl = url.origin
+    } catch {
+      publicBaseUrl = ''
+    }
+  }
+  const primaryLog = String(primaryEffective.replyLogFile || 'qq-replies.md')
+  const logDir = isAbsolute(primaryLog) ? dirname(primaryLog) : process.cwd()
+  const replyLogFile = join(logDir, `qq-replies-${def.appId || def.id}.md`)
+  const config = {
+    appId: def.appId,
+    appSecret: def.appSecret,
+    webEnabled: primaryEffective.webEnabled === true,
+    webPort: port,
+    webToken: token,
+    publicBaseUrl,
+    funnelHttpsPort: httpsPort,
+    replyLogFile,
+    napcatSyncEnabled: primaryEffective.napcatSyncEnabled === true,
+    napcatWsUrl: primaryEffective.napcatWsUrl || 'ws://127.0.0.1:3001',
+    cloudEnabled: false,
+    cloudAuto: false,
+    githubEnabled: false,
+    githubAuto: false,
+    tunnelEnabled: false,
+    ownerOpenid: '',
+    defaultTarget: '',
+    autoTarget: '',
+    welcomeGroups: [],
+    moderationGroups: [],
+    joinVerifyGroups: [],
+    fortuneGroups: [],
+    inactiveCleanupGroups: [],
+  }
+  mkdirSync(dataDir, { recursive: true })
+  writeJson(configFile, config)
+  return config
 }
 
 function readJson(file, fallback) {
@@ -475,7 +634,7 @@ function readJson(file, fallback) {
 
 function writeJson(file, value) {
   try {
-    mkdirSync(DATA_DIR, { recursive: true })
+    mkdirSync(dirname(file), { recursive: true })
     const tmp = `${file}.tmp`
     writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     renameSync(tmp, file)
@@ -523,8 +682,17 @@ function formatTime(iso) {
   }
 }
 
-export async function apply(ctx, config) {
+async function applyAccount(ctx, config, instance, hub) {
   const logger = ctx.logger ?? console
+  const IS_PRIMARY = instance.isPrimary === true
+  const ACCOUNT_ID = String(instance.id || 'main')
+  const ACCOUNT_NAME = String(instance.name || ACCOUNT_ID)
+  // 每个账号一个独立数据目录：状态、签到/运势素材、分群网页、日志都互不干扰
+  const DATA_DIR = instance.dataDir
+  const CONFIG_FILE = instance.configFile
+  const STATE_FILE = instance.stateFile
+  const QA_FILE = instance.qaFile
+  const CHECKIN_POOL_DIR = join(DATA_DIR, 'checkin-pool')
   mkdirSync(DATA_DIR, { recursive: true })
 
   /** 6 位网页密码：大小写字母 + 数字混排，避免 O/0、I/1 等易混字符。 */
