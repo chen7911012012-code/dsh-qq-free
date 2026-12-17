@@ -178,6 +178,7 @@ for (const ws of MockWebSocket.instances) {
   if (ws.readyState === 1 && ws.opened !== true) {
     ws.opened = true
     ws.onopen?.()
+    ws.emit({ op: 10, d: { heartbeat_interval: 30000 } })
   }
 }
 await sleep(150)
