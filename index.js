@@ -1846,6 +1846,7 @@ async function applyAccount(ctx, config, instance, hub) {
    * @returns {{entry: object, score: number}|null}
    */
   function matchQaForMessage(question, { mentioned = false } = {}) {
+    refreshSharedQa()
     if (liveConfig.chatUseQa === false) return null
     const mode = ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
       ? String(liveConfig.qaTriggerMode)
@@ -1882,6 +1883,7 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   function qaStats() {
+    refreshSharedQa()
     return {
       count: qa.length,
       enabled: qa.filter((entry) => entry.enabled).length,
@@ -1895,6 +1897,7 @@ async function applyAccount(ctx, config, instance, hub) {
    * 被 @ 提问时模型始终能看到库里的答案。
    */
   function renderQaLibrary() {
+    refreshSharedQa()
     const entries = qa.filter((entry) => entry.enabled).slice(0, 30)
     if (entries.length === 0) return ''
     const lines = entries.map((entry, index) => {
@@ -9137,9 +9140,7 @@ async function applyAccount(ctx, config, instance, hub) {
       }
       if (!scanned) throw new Error('没有找到官方 QQ 插件的数据文件（~/.dsh-qqbot/model-prefs.json），请手动添加 openid')
       if (firstImported !== null) {
-        const current = pickConfig(readJson(CONFIG_FILE, {}))
-        if (!current.defaultTarget) writeJson(CONFIG_FILE, { ...current, defaultTarget: firstImported.id })
-        reloadConfig()
+        if (!readEffectiveConfig().defaultTarget) saveConfigPatch({ defaultTarget: firstImported.id })
       }
       persistState()
       return { imported }
@@ -10007,18 +10008,25 @@ async function applyAccount(ctx, config, instance, hub) {
   // 固定公网地址：识别到 Tailscale Funnel 的固定域名后写进配置，之后重启不再变化
   const publicBaseDetect = { detected: '', lastError: '', checkedAt: 0, binary: '' }
   let publicBaseBusy = false
+  /** 本账号使用的 Funnel HTTPS 端口（主账号 443；额外账号如 8443；1 = 不管理公网）。 */
+  function funnelHttpsPort() {
+    const port = Number(liveConfig.funnelHttpsPort) || 443
+    return port >= 1 && port <= 65535 ? port : 443
+  }
 
   async function refreshPublicBaseUrl() {
     if (publicBaseBusy) return
     if (liveConfig.webEnabled !== true) return
+    if (funnelHttpsPort() <= 1) return
     publicBaseBusy = true
     try {
       const port = Number(liveConfig.webPort) || 8788
+      const httpsPort = funnelHttpsPort()
       publicBaseDetect.binary = findTailscaleBinary()
       publicBaseDetect.checkedAt = Date.now()
       // 关键：即使已经保存过 publicBaseUrl，也要检查 Funnel 是否还指向本插件端口。
       // 别的程序（例如 DSH 自带的隧道插件）会把根路径改到别的端口，导致公网网页打不开。
-      const funnel = await ensureTailscaleFunnel(port)
+      const funnel = await ensureTailscaleFunnel(port, publicBaseDetect.binary, httpsPort)
       if (funnel.applied && funnel.ok) {
         appendLog({
           at: new Date().toISOString(), scope: 'system', name: '公网地址',
@@ -10028,7 +10036,7 @@ async function applyAccount(ctx, config, instance, hub) {
       } else if (!funnel.ok && funnel.reason) {
         publicBaseDetect.lastError = `Tailscale Funnel 不可用：${funnel.reason}`
       }
-      const detected = await detectTailscaleBaseUrl(port, publicBaseDetect.binary)
+      const detected = await detectTailscaleBaseUrl(port, publicBaseDetect.binary, httpsPort)
       if (detected.length === 0) {
         publicBaseDetect.lastError = publicBaseDetect.binary.length === 0
           ? '未找到 tailscale，可在「固定公网地址」里手动填写'
@@ -10055,9 +10063,11 @@ async function applyAccount(ctx, config, instance, hub) {
   /** 启动/保存时先把 Funnel 修好（机器重启、Tailscale 重装后配置可能丢失），地址保持同一个。 */
   async function ensureStablePublicUrl() {
     if (liveConfig.webEnabled !== true) return
+    if (funnelHttpsPort() <= 1) return
     const port = Number(liveConfig.webPort) || 8788
+    const httpsPort = funnelHttpsPort()
     try {
-      const funnel = await ensureTailscaleFunnel(port)
+      const funnel = await ensureTailscaleFunnel(port, findTailscaleBinary(), httpsPort)
       publicBaseDetect.binary = findTailscaleBinary()
       if (funnel.applied && funnel.ok) {
         appendLog({
@@ -10964,11 +10974,7 @@ async function applyAccount(ctx, config, instance, hub) {
             throw new Error('openid 看起来不合法：官方开放平台的群 / 用户 openid 通常是长串十六进制或大写字母数字')
           }
           const saved = upsertTarget(target)
-          if (!liveConfig.defaultTarget) {
-            const current = pickConfig(readJson(CONFIG_FILE, {}))
-            writeJson(CONFIG_FILE, { ...current, defaultTarget: saved.id })
-            reloadConfig()
-          }
+          if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: saved.id })
           sendJson(res, 200, { ok: true, target: saved, state: snapshot() })
           return
         }
@@ -10979,14 +10985,11 @@ async function applyAccount(ctx, config, instance, hub) {
           state.targets = state.targets.filter((target) => target !== removed)
           if (state.targets.length === before) throw new Error('没有找到这个会话目标')
           // 清掉指向它的默认目标 / 自动发言目标，避免移除后静默改投别的会话
-          const current = pickConfig(readJson(CONFIG_FILE, {}))
-          const next = { ...current }
-          if (removed !== undefined && next.defaultTarget === removed.id) next.defaultTarget = ''
-          if (removed !== undefined && next.autoTarget === removed.id) next.autoTarget = ''
-          if (next.defaultTarget !== current.defaultTarget || next.autoTarget !== current.autoTarget) {
-            writeJson(CONFIG_FILE, next)
-            reloadConfig()
-          }
+          const current = readEffectiveConfig()
+          const patch = {}
+          if (removed !== undefined && current.defaultTarget === removed.id) patch.defaultTarget = ''
+          if (removed !== undefined && current.autoTarget === removed.id) patch.autoTarget = ''
+          if (Object.keys(patch).length > 0) saveConfigPatch(patch)
           persistState()
           sendJson(res, 200, { ok: true, state: snapshot() })
           return
@@ -11124,9 +11127,7 @@ async function applyAccount(ctx, config, instance, hub) {
           throw new Error('没有找到官方 QQ 插件的数据文件（~/.dsh-qqbot/model-prefs.json），请手动添加 openid')
         }
         if (firstImported !== null) {
-          const current = pickConfig(readJson(CONFIG_FILE, {}))
-          if (!current.defaultTarget) writeJson(CONFIG_FILE, { ...current, defaultTarget: firstImported.id })
-          reloadConfig()
+          if (!readEffectiveConfig().defaultTarget) saveConfigPatch({ defaultTarget: firstImported.id })
         }
         persistState()
         sendJson(res, 200, { ok: true, imported, state: snapshot() })
@@ -11649,13 +11650,11 @@ async function applyAccount(ctx, config, instance, hub) {
           })
           return
         }
-        const current = pickConfig(readJson(CONFIG_FILE, {}))
-        const next = { ...current, chatEnabled: enabled }
-        if (typeof body.persona === 'string') next.chatPersona = body.persona.slice(0, 4000)
-        if (typeof body.agentPersona === 'string') next.chatAgentPersona = body.agentPersona.slice(0, 4000)
-        if (typeof body.useQa === 'boolean') next.chatUseQa = body.useQa
-        if (!writeJson(CONFIG_FILE, next)) throw new Error('保存 AI 对话设置失败')
-        reloadConfig()
+        const patch = { chatEnabled: enabled }
+        if (typeof body.persona === 'string') patch.chatPersona = body.persona.slice(0, 4000)
+        if (typeof body.agentPersona === 'string') patch.chatAgentPersona = body.agentPersona.slice(0, 4000)
+        if (typeof body.useQa === 'boolean') patch.chatUseQa = body.useQa
+        saveConfigPatch(patch)
         if (enabled) chatChannel.start()
         else chatChannel.stop()
         sendJson(res, 200, { ok: true, state: snapshot() })
@@ -11725,9 +11724,7 @@ async function applyAccount(ctx, config, instance, hub) {
         if ('imageUrl' in body) patch.autoImageUrl = String(body.imageUrl ?? '').trim().slice(0, 500)
         if (Object.keys(patch).length === 0) throw new Error('没有要更新的自动发言设置')
         const wasEnabled = Boolean(liveConfig.autoEnabled)
-        const current = pickConfig(readJson(CONFIG_FILE, {}))
-        if (!writeJson(CONFIG_FILE, { ...current, ...pickConfig(patch) })) throw new Error('保存自动发言设置失败')
-        reloadConfig()
+        saveConfigPatch(patch)
         if (patch.autoEnabled === true && !wasEnabled) {
           // 刚打开时从此刻开始计时，避免立刻往群里发一句
           state.lastAutoAt = Date.now()
