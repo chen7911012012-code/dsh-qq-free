@@ -10524,6 +10524,20 @@ async function applyAccount(ctx, config, instance, hub) {
     return {
       ok: true,
       version: PACKAGE_VERSION,
+      account: {
+        id: ACCOUNT_ID,
+        name: ACCOUNT_NAME,
+        primary: IS_PRIMARY,
+        appId: liveConfig.appId || '',
+        dataDir: DATA_DIR,
+      },
+      accounts: hub.instances.map((item) => ({
+        id: item.id,
+        name: item.name,
+        appId: item.appId || '',
+        primary: item.isPrimary === true,
+        dataDir: item.dataDir,
+      })),
       creator: liveConfig.creatorMode === true,
       credential: {
         configured: Boolean(cfg.appId && cfg.appSecret),
@@ -10845,6 +10859,8 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   ctx.inject(['webServer'], (scoped) => {
+    // DSH 面板的 /qq-free/* 路由只属于主账号；额外账号用自己端口的完整网页面板
+    if (!IS_PRIMARY) return () => {}
     const webServer = scoped.webServer
     if (!webServer || typeof webServer.register !== 'function') return () => {}
     const disposers = []
@@ -11742,7 +11758,8 @@ async function applyAccount(ctx, config, instance, hub) {
 
   // ── 智能体工具 ───────────────────────────────────────────────────────────
 
-  const tools = ctx.get('tools')
+  // 智能体工具只由主账号注册（工具名不能重复）；额外账号通过自己的网页面板操作
+  const tools = IS_PRIMARY ? ctx.get('tools') : null
   if (tools && typeof tools.register === 'function') {
     tools.register({
       name: 'qq_free_say',
@@ -11908,4 +11925,75 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   logger.info(`qq-free: 已就绪（数据目录 ${DATA_DIR}）`)
+}
+
+/**
+ * 插件入口：主账号（config.json 的 appId/appSecret）+ config.accounts 里的额外账号。
+ *
+ * 每个账号各跑一套完整运行时：独立数据目录、独立网关连接、独立网页面板与分群链接、
+ * 独立 OneBot 连接；行为配置（人设、功能开关、违禁词、问答库等）共用主账号那一份，
+ * 所以两边功能始终一模一样，但数据互不干扰。
+ */
+export async function apply(ctx, config) {
+  const logger = ctx.logger ?? console
+  mkdirSync(DATA_DIR, { recursive: true })
+  const rowConfig = pickConfig(config ?? {})
+  const primaryRaw = readJson(CONFIG_FILE, {})
+  const primaryFileConfig = pickConfig(primaryRaw)
+  const primaryEffective = { ...DEFAULT_CONFIG, ...rowConfig, ...primaryFileConfig }
+  if (!primaryEffective.appId && typeof process.env.QQBOT_APPID === 'string') primaryEffective.appId = process.env.QQBOT_APPID.trim()
+  if (!primaryEffective.appSecret && typeof process.env.QQBOT_SECRET === 'string') primaryEffective.appSecret = process.env.QQBOT_SECRET.trim()
+
+  const primaryState = readJson(STATE_FILE, {})
+  const hub = createAccountHub({ primaryConfigFile: CONFIG_FILE, qaFile: QA_FILE })
+  const instances = [{
+    id: 'main',
+    name: '主账号',
+    isPrimary: true,
+    dataDir: DATA_DIR,
+    configFile: CONFIG_FILE,
+    stateFile: STATE_FILE,
+    qaFile: QA_FILE,
+    appId: primaryEffective.appId,
+    appSecret: primaryEffective.appSecret,
+  }]
+
+  const seenIds = new Set(['main'])
+  const seenAppIds = new Set([String(primaryEffective.appId || '').trim()].filter(Boolean))
+  const extraDefs = normalizeAccounts(primaryEffective.accounts)
+  for (let index = 0; index < extraDefs.length; index += 1) {
+    const def = extraDefs[index]
+    if (def.enabled === false) continue
+    if (def.appId.length === 0 || def.appSecret.length === 0) continue
+    if (seenAppIds.has(def.appId)) continue
+    let accountKey = String(def.id || def.appId).replace(/[^A-Za-z0-9_-]/g, '') || `bot${index + 2}`
+    if (seenIds.has(accountKey)) accountKey = `${accountKey}-${index + 2}`
+    seenIds.add(accountKey)
+    seenAppIds.add(def.appId)
+    const dataDir = join(dirname(DATA_DIR), 'qq-free-accounts', accountKey)
+    const configFile = join(dataDir, 'config.json')
+    ensureSecondaryAccountConfig({ dataDir, configFile, def, index, primaryEffective, primaryState })
+    const ownConfig = pickConfig(readJson(configFile, {}))
+    instances.push({
+      id: accountKey,
+      name: def.name || def.appId,
+      isPrimary: false,
+      dataDir,
+      configFile,
+      stateFile: join(dataDir, 'state.json'),
+      qaFile: QA_FILE,
+      appId: ownConfig.appId || def.appId,
+      appSecret: ownConfig.appSecret || def.appSecret,
+    })
+  }
+  hub.instances = instances
+  for (const instance of instances) {
+    try {
+      await applyAccount(ctx, config, instance, hub)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logger.warn(`qq-free: 账号 ${instance.name}（${instance.appId || instance.id}）启动失败：${message}`)
+      if (instance.isPrimary) throw error
+    }
+  }
 }
