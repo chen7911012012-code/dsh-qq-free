@@ -720,13 +720,62 @@ async function applyAccount(ctx, config, instance, hub) {
   /** 行配置（patch）与网页写入的 config.json 合并后的生效配置。 */
   let liveConfig = {}
   let credentialSource = null
+  const primaryConfigFile = hub.primaryConfigFile
+
+  /**
+   * 读取本账号的生效配置：
+   * - 主账号：自己的 config.json 就是全部配置；
+   * - 额外账号：共享配置（人设、功能开关等）实时读主账号 config.json，按账号隔离的项读自己的 config.json。
+   */
+  function readEffectiveConfig() {
+    if (IS_PRIMARY) return pickConfig(readJson(CONFIG_FILE, {}))
+    const primary = pickConfig(readJson(primaryConfigFile, {}))
+    const shared = {}
+    for (const [key, value] of Object.entries(primary)) {
+      if (!ACCOUNT_SCOPED_KEYS.has(key)) shared[key] = value
+    }
+    return { ...shared, ...pickConfig(readJson(CONFIG_FILE, {})) }
+  }
+
+  /**
+   * 写回配置：只把本次真正改到的键落到对应文件。
+   * 额外账号改到共享项时写主账号 config.json（两个机器人一起变），按账号隔离的项写自己的 config.json。
+   */
+  function writeEffectiveConfig(nextFull, changedKeys) {
+    const keys = Array.isArray(changedKeys) ? changedKeys : Object.keys(nextFull)
+    const patch = {}
+    for (const key of keys) {
+      if (Object.prototype.hasOwnProperty.call(nextFull, key)) patch[key] = nextFull[key]
+    }
+    const picked = pickConfig(patch)
+    if (IS_PRIMARY) {
+      const current = pickConfig(readJson(CONFIG_FILE, {}))
+      if (!writeJson(CONFIG_FILE, pickConfig({ ...current, ...picked }))) throw new Error('保存设置失败')
+      return
+    }
+    const sharedPatch = {}
+    const ownPatch = {}
+    for (const [key, value] of Object.entries(picked)) {
+      if (ACCOUNT_SCOPED_KEYS.has(key)) ownPatch[key] = value
+      else sharedPatch[key] = value
+    }
+    if (Object.keys(sharedPatch).length > 0) {
+      const current = pickConfig(readJson(primaryConfigFile, {}))
+      if (!writeJson(primaryConfigFile, pickConfig({ ...current, ...sharedPatch }))) throw new Error('保存设置失败')
+    }
+    if (Object.keys(ownPatch).length > 0) {
+      const current = pickConfig(readJson(CONFIG_FILE, {}))
+      if (!writeJson(CONFIG_FILE, pickConfig({ ...current, ...ownPatch }))) throw new Error('保存设置失败')
+    }
+  }
+
   function reloadConfig() {
-    const rowConfig = pickConfig(config ?? {})
+    const rowConfig = IS_PRIMARY ? pickConfig(config ?? {}) : {}
     const rawFile = readJson(CONFIG_FILE, {})
-    const fileConfig = pickConfig(rawFile)
+    const fileConfig = readEffectiveConfig()
     liveConfig = { ...DEFAULT_CONFIG, ...rowConfig, ...fileConfig }
     // 历史配置里可能有 lz/LZ、带空格的重复违禁词：加载时顺手清理并写回配置文件
-    if (Array.isArray(rawFile.bannedWords)) {
+    if (IS_PRIMARY && Array.isArray(rawFile.bannedWords)) {
       const cleaned = normalizeBannedWords(rawFile.bannedWords)
       if (JSON.stringify(cleaned) !== JSON.stringify(rawFile.bannedWords)) {
         try {
@@ -738,19 +787,26 @@ async function applyAccount(ctx, config, instance, hub) {
     }
     // 外网链接统一走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律不启用
     liveConfig.tunnelEnabled = false
-    credentialSource = rowConfig.appId && rowConfig.appSecret ? 'profile' : fileConfig.appId && fileConfig.appSecret ? 'panel' : null
-    // 环境变量作为凭据兜底（与官方 QQ 插件使用同一组变量名）
-    if (!liveConfig.appId && typeof process.env.QQBOT_APPID === 'string') liveConfig.appId = process.env.QQBOT_APPID.trim()
-    if (!liveConfig.appSecret && typeof process.env.QQBOT_SECRET === 'string') liveConfig.appSecret = process.env.QQBOT_SECRET.trim()
-    if (credentialSource === null && liveConfig.appId && liveConfig.appSecret) credentialSource = 'env'
+    if (IS_PRIMARY) {
+      credentialSource = rowConfig.appId && rowConfig.appSecret ? 'profile' : fileConfig.appId && fileConfig.appSecret ? 'panel' : null
+      // 环境变量作为凭据兜底（与官方 QQ 插件使用同一组变量名）
+      if (!liveConfig.appId && typeof process.env.QQBOT_APPID === 'string') liveConfig.appId = process.env.QQBOT_APPID.trim()
+      if (!liveConfig.appSecret && typeof process.env.QQBOT_SECRET === 'string') liveConfig.appSecret = process.env.QQBOT_SECRET.trim()
+      if (credentialSource === null && liveConfig.appId && liveConfig.appSecret) credentialSource = 'env'
+    } else {
+      credentialSource = liveConfig.appId && liveConfig.appSecret ? 'panel' : null
+    }
     return liveConfig
   }
   reloadConfig()
+  hub.registerReloader(reloadConfig)
 
   function saveConfigPatch(patch) {
-    const next = pickConfig({ ...pickConfig(readJson(CONFIG_FILE, {})), ...patch })
-    if (!writeJson(CONFIG_FILE, next)) throw new Error('保存设置失败')
+    const picked = pickConfig(patch)
+    const next = { ...readEffectiveConfig(), ...picked }
+    writeEffectiveConfig(next, Object.keys(picked))
     reloadConfig()
+    hub.reloadAll(reloadConfig)
     return next
   }
 
@@ -768,15 +824,16 @@ async function applyAccount(ctx, config, instance, hub) {
     const known = pickConfig(input)
     const unknown = Object.keys(input).filter((key) => !EDITABLE_KEYS.has(key))
     if (unknown.length > 0) throw new Error(`不支持的字段：${unknown.join(', ')}`)
-    const current = pickConfig(readJson(CONFIG_FILE, {}))
+    const current = readEffectiveConfig()
     const next = { ...current, ...known }
     if (Object.prototype.hasOwnProperty.call(known, 'moderationMuteAfter')
       || Object.prototype.hasOwnProperty.call(known, 'moderationKickAfter')) {
       assertModerationThresholds(next.moderationMuteAfter, next.moderationKickAfter)
     }
-    if (!writeJson(CONFIG_FILE, next)) throw new Error(`无法写入配置文件：${CONFIG_FILE}`)
+    writeEffectiveConfig(next, Object.keys(known))
     const previousAppId = String(liveConfig.appId ?? '')
     reloadConfig()
+    hub.reloadAll(reloadConfig)
     const nextAppId = String(liveConfig.appId ?? '')
     const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
     // 换了 appId：清掉旧账号的群/成员数据、旧网关 session，并用新账号重新连接
@@ -811,17 +868,19 @@ async function applyAccount(ctx, config, instance, hub) {
    * 端口、口令、固定公网地址、启停都在这里落地，改完立刻重开监听。
    */
   function saveRemoteSettings(body) {
-    const current = pickConfig(readJson(CONFIG_FILE, {}))
+    const current = readEffectiveConfig()
     const next = { ...current }
-    if ('enabled' in body) next.webEnabled = body.enabled === true
+    const changed = []
+    if ('enabled' in body) { next.webEnabled = body.enabled === true; changed.push('webEnabled') }
     if ('port' in body) {
       const port = Number(body.port)
       if (!Number.isFinite(port)) throw new Error('端口不合法')
       next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
+      changed.push('webPort')
     }
     // 外网只走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律停用
-    if ('tunnelEnabled' in body) next.tunnelEnabled = false
-    if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
+    if ('tunnelEnabled' in body) { next.tunnelEnabled = false; changed.push('tunnelEnabled') }
+    if (typeof body.tunnelBin === 'string') { next.tunnelBin = ''; changed.push('tunnelBin') }
     if ('publicBaseUrl' in body) {
       const raw = String(body.publicBaseUrl ?? '').trim()
       const normalized = normalizeBaseUrl(raw)
@@ -829,9 +888,11 @@ async function applyAccount(ctx, config, instance, hub) {
         throw new Error('固定公网地址必须以 http:// 或 https:// 开头')
       }
       next.publicBaseUrl = normalized
+      changed.push('publicBaseUrl')
     }
     if (body.regenerate === true) {
       next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
+      changed.push('webToken')
     } else if (typeof body.token === 'string' && body.token.trim().length > 0) {
       const requested = body.token.trim()
       if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
@@ -839,12 +900,15 @@ async function applyAccount(ctx, config, instance, hub) {
         throw new Error('网页密码已被分群网页使用，请换一个')
       }
       next.webToken = requested
+      changed.push('webToken')
     }
     if (!isWebPassword(next.webToken)) {
       next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
+      changed.push('webToken')
     }
-    if (!writeJson(CONFIG_FILE, next)) throw new Error('保存远程发言设置失败')
+    writeEffectiveConfig(next, changed)
     reloadConfig()
+    hub.reloadAll(reloadConfig)
     if (next.webEnabled) remoteServer.start()
     else remoteServer.stop()
     // 外网只走 Tailscale Funnel：收掉可能残留的 cloudflared 隧道
@@ -1673,20 +1737,8 @@ async function applyAccount(ctx, config, instance, hub) {
 
   // ── 问答库 ───────────────────────────────────────────────────────────────
 
-  let qa = readJson(QA_FILE, [])
-  qa = Array.isArray(qa)
-    ? qa.filter((entry) => entry && typeof entry.id === 'string' && typeof entry.question === 'string' && typeof entry.answer === 'string')
-      .map((entry) => ({
-        id: entry.id,
-        question: String(entry.question).slice(0, 500),
-        answer: String(entry.answer).slice(0, 5000),
-        keywords: Array.isArray(entry.keywords) ? entry.keywords.map((k) => String(k).slice(0, 50)).filter(Boolean).slice(0, 10) : [],
-        enabled: entry.enabled !== false,
-        hits: Number(entry.hits) || 0,
-        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
-        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString(),
-      }))
-    : []
+  // 问答库是所有机器人账号共用的（内容一样），文件放在主账号数据目录
+  let qa = normalizeQaEntries(readJson(QA_FILE, []))
 
   // 清理历史重复条目：同一个问题只保留最新的一条
   {
@@ -1702,8 +1754,31 @@ async function applyAccount(ctx, config, instance, hub) {
     }
   }
 
+  /** 额外账号：每次查问答前从共享文件刷新一次，保证主账号新加的问答立刻对它生效。 */
+  function refreshSharedQa() {
+    if (IS_PRIMARY) return
+    const fresh = normalizeQaEntries(readJson(QA_FILE, []))
+    qa.length = 0
+    for (const entry of fresh) qa.push(entry)
+  }
+
   function saveQa() {
-    writeJson(QA_FILE, qa)
+    if (IS_PRIMARY) {
+      writeJson(QA_FILE, qa)
+      return
+    }
+    // 额外账号只回写命中次数，不覆盖主账号的增删改
+    const disk = normalizeQaEntries(readJson(QA_FILE, []))
+    const localHits = new Map(qa.map((entry) => [entry.id, Number(entry.hits) || 0]))
+    let changed = false
+    for (const entry of disk) {
+      const local = localHits.get(entry.id)
+      if (local !== undefined && local > (Number(entry.hits) || 0)) {
+        entry.hits = local
+        changed = true
+      }
+    }
+    if (changed) writeJson(QA_FILE, disk)
   }
 
   /** 归一化：全角转半角、忽略大小写、去掉空白与标点。 */
