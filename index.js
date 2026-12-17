@@ -565,7 +565,15 @@ function createAccountHub({ primaryConfigFile, qaFile }) {
 
 /** 第一次启动额外账号时，生成它自己的配置文件（只放按账号隔离的项，其余共享主账号配置）。 */
 function ensureSecondaryAccountConfig({ dataDir, configFile, def, index, primaryEffective, primaryState }) {
-  if (existsSync(configFile)) return readJson(configFile, {})
+  if (existsSync(configFile)) {
+    const existing = pickConfig(readJson(configFile, {}))
+    if (!existing.appId || !existing.appSecret) {
+      writeJson(configFile, pickConfig({ ...existing, appId: def.appId, appSecret: def.appSecret }))
+      existing.appId = existing.appId || def.appId
+      existing.appSecret = existing.appSecret || def.appSecret
+    }
+    return existing
+  }
   const used = new Set()
   if (primaryEffective.webToken) used.add(String(primaryEffective.webToken))
   for (const page of Array.isArray(primaryState.groupPages) ? primaryState.groupPages : []) {
@@ -9971,7 +9979,10 @@ async function applyAccount(ctx, config, instance, hub) {
     sendMediaTargets: (input, options, caption, mention) => sendMediaTargets(input, options, caption, mention),
     snapshot: () => snapshot(),
     // 主网页问答库条目列表：remote.js 要同步拿到，不能用 async 的 remoteApi.qa
-    qaEntries: () => [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt))),
+    qaEntries: () => {
+      refreshSharedQa()
+      return [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
+    },
     api: remoteApi,
     checkinImage: {
       resolve: (name) => resolveCheckinImageFile(name),
