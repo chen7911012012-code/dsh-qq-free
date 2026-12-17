@@ -505,6 +505,8 @@ const ACCOUNT_SCOPED_KEYS = new Set([
   'appId', 'appSecret', 'accounts',
   'defaultTarget', 'autoTarget', 'ownerOpenid',
   'welcomeGroups', 'moderationGroups', 'joinVerifyGroups', 'fortuneGroups', 'inactiveCleanupGroups',
+  // 功能总开关是按本账号的群功能开关推导出来的，每个账号各存各的，避免互相覆盖
+  'welcomeEnabled', 'joinNoticeEnabled', 'joinVerifyEnabled', 'fortuneEnabled', 'moderationEnabled',
   'replyLogFile', 'webEnabled', 'webPort', 'webToken', 'publicBaseUrl', 'funnelHttpsPort',
   'cloudEnabled', 'cloudUrl', 'cloudUser', 'cloudPass', 'cloudAuto',
   'githubEnabled', 'githubOwner', 'githubRepo', 'githubToken', 'githubAuto',
@@ -624,6 +626,11 @@ function ensureSecondaryAccountConfig({ dataDir, configFile, def, index, primary
     joinVerifyGroups: [],
     fortuneGroups: [],
     inactiveCleanupGroups: [],
+    welcomeEnabled: primaryEffective.welcomeEnabled === true,
+    joinNoticeEnabled: primaryEffective.joinNoticeEnabled !== false,
+    joinVerifyEnabled: primaryEffective.joinVerifyEnabled === true,
+    fortuneEnabled: primaryEffective.fortuneEnabled === true,
+    moderationEnabled: primaryEffective.moderationEnabled === true,
   }
   mkdirSync(dataDir, { recursive: true })
   writeJson(configFile, config)
