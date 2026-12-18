@@ -259,10 +259,6 @@ secondarySocket.emit({
   d: { id: 'EV-MENTION-1', group_openid: 'S_GROUP_1', content: '<qqbot-at-user id="bot2"/> 签到', timestamp: '2026-12-18T10:00:05+08:00', mentions: [{ member_openid: 'BOT2', is_you: true }], author: { member_openid: 'S_MEMBER_1', member_nickname: '张三', member_role: 'member' } },
 })
 await sleep(600)
-const sState2 = JSON.parse(readFileSync(join(secondaryDir, 'state.json'), 'utf8'))
-console.log('DEBUG secondary checkins:', JSON.stringify(sState2.checkins))
-console.log('DEBUG secondary log tail:', JSON.stringify((sState2.log || []).slice(-4)))
-console.log('DEBUG sent tail:', JSON.stringify(sent.slice(before)).slice(0, 600))
 const bot2Sent = sent.slice(before).filter((item) => item.authorization === 'QQBot TOKEN-APP2')
 check('@ 二号机时由二号机回复', bot2Sent.length > 0, JSON.stringify(sent.slice(before)).slice(0, 300))
 
