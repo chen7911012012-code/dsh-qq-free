@@ -2767,6 +2767,38 @@ if (napcatSocket) {
     && napcatFrames.filter((frame) => frame.action === 'delete_msg').length === beforeStaleDeletes
     && String(staleReply?.body?.content ?? '').includes('撤回失败'), JSON.stringify(staleReply?.body))
 
+  // ── 群信息：OneBot 登录的 QQ 刚被拉进新群时，群列表缓存不能把「群号 / 建群时间 / 群成员」卡成未匹配 ──
+  {
+    const DELAY_GROUP = 'DELAYGROUP000001'
+    const DELAY_NAPCAT_GID = 1760000002
+    ws.emit({
+      op: 0, s: 17, t: 'GROUP_MESSAGE_CREATE',
+      d: { id: 'EV-DELAY-SEEN', content: '路过', group_openid: DELAY_GROUP, group_name: '延迟测群', mentions: [], author: { member_openid: 'ANY2', member_role: 'member' } },
+    })
+    await sleep(250)
+    const delayQuery = (groupOpenid) => httpCall(`${remoteBase}/api/groupInfo`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+      body: { groupOpenid },
+    })
+    const delayUnmatched = await delayQuery(DELAY_GROUP)
+    check('OneBot 账号还没进群时「群信息」明确提示未匹配',
+      delayUnmatched.status === 200 && String(delayUnmatched.json().text ?? '').includes('QQ 群号：未匹配'),
+      String(delayUnmatched.json().text ?? '').slice(0, 300))
+    // 模拟 OneBot 登录的 QQ 被拉进这个群（群列表变了 + group_increase 通知）
+    napcatGroupListExtra.push({ group_id: DELAY_NAPCAT_GID, group_name: '延迟测群' })
+    napcatSocket.emit({
+      post_type: 'notice', notice_type: 'group_increase', group_id: DELAY_NAPCAT_GID,
+      user_id: 3645411938, operator_id: 3645411938, time: Math.floor(Date.now() / 1000),
+    })
+    await sleep(700)
+    const delayMatched = await delayQuery(DELAY_GROUP)
+    const delayMatchedText = String(delayMatched.json().text ?? '')
+    check('OneBot 账号进群后「群信息」自动补上 QQ 群号（不再卡在未匹配）',
+      delayMatched.status === 200 && delayMatchedText.includes(`QQ 群号：${DELAY_NAPCAT_GID}`),
+      delayMatchedText.slice(0, 300))
+  }
+
   // ── 撤回复述：本人撤回才复述；他人撤回 / 违规广告只提示，不复述内容 ──────────────
   // 先把群功能里的「撤回复述」打开
   await call('/qq-free/group-blocks', 'POST', { action: 'save', groupOpenid: GROUP, enabled: ['recall'] })
