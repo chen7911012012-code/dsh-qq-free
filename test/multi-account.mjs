@@ -1,6 +1,7 @@
 /**
  * 多账号冒烟测试：主账号 + config.accounts 里的第二个账号。
- * 验证：两个网关连接、数据目录隔离、共享配置双向同步、按账号配置隔离、问答库共享。
+ * 验证：两个网关连接、统一主网页（按账号切换）、共享配置、数据镜像（群设置/成员/签到）、
+ * 主人按 QQ 号共享、备用账号不重复响应非 @ 群消息。
  * 运行：node test/multi-account.mjs
  */
 
@@ -78,6 +79,7 @@ class MockWebSocket {
 }
 globalThis.WebSocket = MockWebSocket
 
+const sent = []
 globalThis.fetch = async (url, init = {}) => {
   const target = String(url)
   if (target.includes('getAppAccessToken')) {
@@ -88,6 +90,7 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ url: 'ws://mock-gateway' }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (target.startsWith('https://api.sgroup.qq.com/')) {
+    sent.push({ target, method: String(init.method ?? 'GET'), body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined, authorization: init.headers?.authorization })
     return new Response(JSON.stringify({ id: `MSG-${Date.now()}`, ext_info: { ref_idx: 'REFIDX-1' } }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   return new Response('not found', { status: 404 })
@@ -149,31 +152,47 @@ const primaryDir = join(dataRoot, '.qq-free')
 const secondaryDir = join(dataRoot, 'qq-free-accounts', 'bot2')
 mkdirSync(primaryDir, { recursive: true })
 mkdirSync(secondaryDir, { recursive: true })
-const secondaryPort = await freePort()
+const webPort = await freePort()
 
 writeFileSync(join(primaryDir, 'config.json'), JSON.stringify({
   appId: 'APP1',
   appSecret: 'SEC1',
   persona: '初始人设',
   chatEnabled: true,
-  webEnabled: false,
+  webEnabled: true,
+  webPort,
   webToken: 'main01',
+  publicBaseUrl: '',
+  funnelHttpsPort: 1,
   accounts: [{ id: 'bot2', name: '二号机', appId: 'APP2', appSecret: 'SEC2', enabled: true }],
 }, null, 2))
 writeFileSync(join(secondaryDir, 'config.json'), JSON.stringify({
   appId: 'APP2',
   appSecret: 'SEC2',
-  webEnabled: true,
-  webPort: secondaryPort,
-  webToken: 'tok2',
+  webEnabled: false,
   funnelHttpsPort: 1,
-  replyLogFile: join(dataRoot, 'qq-replies-2.md'),
-  napcatSyncEnabled: false,
+}, null, 2))
+
+// 两个账号各有一个「同名群」，主账号里有成员/群设置/签到数据，验证启动后自动镜像到二号机
+writeFileSync(join(primaryDir, 'state.json'), JSON.stringify({
+  targets: [{ id: 'group-p1', scope: 'group', openid: 'P_GROUP_1', name: '测试群', addedAt: '2026-12-01T00:00:00.000Z' }],
+  members: [{ groupOpenid: 'P_GROUP_1', openid: 'P_MEMBER_1', name: '张三', qq: '123456789', role: 'owner', at: '2026-12-01T00:00:00.000Z' }],
+  groupBlocks: [{ groupOpenid: 'P_GROUP_1', all: false, enabled: ['chat', 'welcome', 'checkin'], features: [], updatedAt: '2026-12-01T00:00:00.000Z' }],
+  groupWelcomes: { P_GROUP_1: { enabled: true, text: '欢迎新成员', updatedAt: '2026-12-01T00:00:00.000Z' } },
+  checkins: { 'P_GROUP_1:P_MEMBER_1': { points: 5, days: 1, lastDate: '2026-12-17', name: '张三', lastAt: '2026-12-17T10:00:00.000Z', groupOpenid: 'P_GROUP_1', memberOpenid: 'P_MEMBER_1' } },
+  memberJoins: { 'P_GROUP_1:P_MEMBER_1': 1796000000 },
+  migrations: { autoRecallDefaultsOff: true, contentFilterDefaultsOff: true, recallEchoDefaultsOff: true, featureWhitelistMigrated: true, featureBlockCanonicalized: true },
+}, null, 2))
+writeFileSync(join(secondaryDir, 'state.json'), JSON.stringify({
+  targets: [{ id: 'group-s1', scope: 'group', openid: 'S_GROUP_1', name: '测试群', addedAt: '2026-12-02T00:00:00.000Z' }],
+  members: [{ groupOpenid: 'S_GROUP_1', openid: 'S_MEMBER_1', name: '张三', qq: '', role: 'member', at: '2026-12-02T00:00:00.000Z' }],
+  groupBlocks: [{ groupOpenid: 'S_GROUP_1', all: true, features: [], defaultBlocked: true, updatedAt: '2026-12-02T00:00:00.000Z' }],
+  migrations: { autoRecallDefaultsOff: true, contentFilterDefaultsOff: true, recallEchoDefaultsOff: true, featureWhitelistMigrated: true, featureBlockCanonicalized: true },
 }, null, 2))
 
 const module = await import('../index.js')
 await module.apply(ctx, { appId: '', appSecret: '', provider: 'deepseek-account', model: 'deepseek-flash' })
-await sleep(250)
+await sleep(400)
 for (const ws of MockWebSocket.instances) {
   if (ws.readyState === 1 && ws.opened !== true) {
     ws.opened = true
@@ -181,53 +200,67 @@ for (const ws of MockWebSocket.instances) {
     ws.emit({ op: 10, d: { heartbeat_interval: 30000 } })
   }
 }
-await sleep(150)
+await sleep(300)
 
-const secondaryBase = `http://127.0.0.1:${secondaryPort}`
-let primary = await call('/qq-free/state')
-check('主账号快照标出两个账号', primary.body.account?.id === 'main' && primary.body.account?.primary === true && primary.body.accounts?.length === 2)
-check('额外账号有自己的数据目录', primary.body.accounts?.find((item) => item.id === 'bot2')?.dataDir === secondaryDir)
+const base = `http://127.0.0.1:${webPort}`
+const primary = await call('/qq-free/state')
+check('主账号快照标出两个账号', primary.body.account?.id === 'main' && primary.body.accounts?.length === 2 && primary.body.activeAccount === 'main')
 check('两个账号各连一条网关', MockWebSocket.instances.length >= 2, `ws=${MockWebSocket.instances.length}`)
 const identifyTokens = MockWebSocket.instances.flatMap((ws) => ws.sent.filter((frame) => frame.op === 2).map((frame) => String(frame.d?.token ?? '')))
 check('两个网关分别用自己的凭据 IDENTIFY', identifyTokens.includes('QQBot TOKEN-APP1') && identifyTokens.includes('QQBot TOKEN-APP2'), identifyTokens.join(','))
 
-let secondary = await httpCall(`${secondaryBase}/api/state?token=tok2`)
-check('额外账号网页面板可访问', secondary.status === 200 && secondary.json().ok === true)
-check('额外账号独立身份', secondary.json().account?.id === 'bot2' && secondary.json().account?.primary === false)
-check('共享人设初始一致', secondary.json().persona === '初始人设')
+let mainState = await httpCall(`${base}/api/state?token=main01`)
+check('统一主网页可访问', mainState.status === 200 && mainState.json().account?.id === 'main')
+let bot2State = await httpCall(`${base}/api/state?token=main01`, { headers: { 'x-qqf-account': 'bot2' } })
+check('主网页按账号切换到二号机', bot2State.status === 200 && bot2State.json().account?.id === 'bot2' && bot2State.json().account?.appId === 'APP2')
+check('切换账号后数据仍是同一份（主账号群）', bot2State.json().targets?.some((t) => t.openid === 'P_GROUP_1'))
+check('主网页返回账号列表与当前处理账号', Array.isArray(bot2State.json().accounts) && bot2State.json().accounts.length === 2 && bot2State.json().activeAccount === 'main')
 
-let result = await call('/qq-free/config', 'POST', { persona: '共享新人设' })
-check('主账号改共享人设成功', result.status === 200 && result.body.state.persona === '共享新人设')
-secondary = await httpCall(`${secondaryBase}/api/state?token=tok2`)
-check('额外账号立即同步共享人设', secondary.json().persona === '共享新人设')
+await sleep(1200)
+const sState = JSON.parse(readFileSync(join(secondaryDir, 'state.json'), 'utf8'))
+const sBlock = (sState.groupBlocks || []).find((b) => b.groupOpenid === 'S_GROUP_1')
+check('群功能开关镜像到二号机', sBlock && sBlock.enabled?.includes('welcome') && sBlock.enabled?.includes('chat') && sBlock.enabled?.includes('checkin'), JSON.stringify(sBlock))
+check('群欢迎设置镜像到二号机', sState.groupWelcomes?.S_GROUP_1?.enabled === true && sState.groupWelcomes?.S_GROUP_1?.text === '欢迎新成员')
+const sMember = (sState.members || []).find((m) => m.openid === 'S_MEMBER_1')
+check('成员按昵称映射并补全 QQ 号', sMember && sMember.qq === '123456789', JSON.stringify(sMember))
+check('签到数据镜像到二号机', sState.checkins?.['S_GROUP_1:S_MEMBER_1']?.points === 5)
+check('入群时间镜像到二号机', sState.memberJoins?.['S_GROUP_1:S_MEMBER_1'] === 1796000000)
 
-result = await httpCall(`${secondaryBase}/api/config?token=tok2`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: { persona: '二号改的人设' } })
-check('额外账号改共享人设成功', result.status === 200 && result.json().ok === true)
-primary = await call('/qq-free/state')
-check('主账号立即同步共享人设', primary.body.persona === '二号改的人设')
-const primaryFile = JSON.parse(readFileSync(join(primaryDir, 'config.json'), 'utf8'))
-const secondaryFile = JSON.parse(readFileSync(join(secondaryDir, 'config.json'), 'utf8'))
-check('共享人设写进主账号配置文件', primaryFile.persona === '二号改的人设')
-check('额外账号配置文件不放共享项', !('persona' in secondaryFile))
+let result = await call('/qq-free/owner', 'POST', { ownerOpenid: 'P_MEMBER_1' })
+check('设置主人成功', result.status === 200)
+const primaryConfig = JSON.parse(readFileSync(join(primaryDir, 'config.json'), 'utf8'))
+check('主人 openid 与 QQ 号一起保存', primaryConfig.ownerOpenid === 'P_MEMBER_1' && primaryConfig.ownerQq === '123456789')
+bot2State = await httpCall(`${base}/api/state?token=main01`, { headers: { 'x-qqf-account': 'bot2' } })
+check('二号机共享同一个主人 QQ', bot2State.json().ownerQq === '123456789')
 
-result = await call('/qq-free/targets', 'POST', { action: 'add', scope: 'group', openid: 'PRIMARYGROUP123456', name: '主账号的群' })
-check('主账号添加目标成功', result.status === 200)
-secondary = await httpCall(`${secondaryBase}/api/state?token=tok2`)
-check('额外账号看不到主账号的群', Array.isArray(secondary.json().targets) && secondary.json().targets.length === 0)
+result = await httpCall(`${base}/api/config?token=main01`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: { persona: '共享新人设' } })
+check('主网页改共享配置成功', result.status === 200 && result.json().ok === true)
+bot2State = await httpCall(`${base}/api/state?token=main01`, { headers: { 'x-qqf-account': 'bot2' } })
+check('二号机立刻用上同一份共享配置', bot2State.json().persona === '共享新人设')
+const secondaryConfig = JSON.parse(readFileSync(join(secondaryDir, 'config.json'), 'utf8'))
+check('二号机配置文件只留账号级项（不存共享配置）', !('persona' in secondaryConfig) && !('defaultTarget' in secondaryConfig) && secondaryConfig.appId === 'APP2')
 
-result = await httpCall(`${secondaryBase}/api/owner?token=tok2`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: { ownerOpenid: 'OWNER_OPENID_2' } })
-check('额外账号设置自己的主人', result.status === 200 && result.json().ok === true)
-primary = await call('/qq-free/state')
-const secondaryFile2 = JSON.parse(readFileSync(join(secondaryDir, 'config.json'), 'utf8'))
-check('额外账号的主人 openid 互不影响', primary.body.ownerOpenid === '' && secondaryFile2.ownerOpenid === 'OWNER_OPENID_2')
+result = await httpCall(`${base}/api/config?token=main01`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: { activeAccount: 'bot2' } })
+check('主网页可切换当前处理账号', result.status === 200 && result.json().state?.activeAccount === 'bot2')
+await httpCall(`${base}/api/config?token=main01`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: { activeAccount: 'main' } })
 
-result = await call('/qq-free/qa', 'POST', { action: 'add', question: '多账号问答', answer: '两个号都能答' })
-check('主账号添加问答成功', result.status === 200)
-secondary = await httpCall(`${secondaryBase}/api/state?token=tok2`)
-check('额外账号立刻读到共享问答库', Array.isArray(secondary.json().qa) && secondary.json().qa.some((entry) => entry.question === '多账号问答'))
-
-check('主账号配置没被额外账号覆盖', primaryFile.appId === 'APP1' && primaryFile.webToken === 'main01' && primaryFile.webEnabled === false)
-check('额外账号配置保留自己的凭据与端口', secondaryFile2.appId === 'APP2' && secondaryFile2.webPort === secondaryPort && secondaryFile2.webToken === 'tok2')
+// 备用账号（activeAccount=main）收到非 @ 群消息不应响应；@ 它时才响应
+const secondarySocket = MockWebSocket.instances.find((ws) => ws.sent.some((frame) => frame.op === 2 && String(frame.d?.token ?? '') === 'QQBot TOKEN-APP2'))
+check('找到二号机网关连接', secondarySocket !== undefined)
+const before = sent.length
+secondarySocket.emit({
+  op: 0, s: 2, t: 'GROUP_MESSAGE_CREATE',
+  d: { id: 'EV-NOMENTION-1', group_openid: 'S_GROUP_1', content: '签到', timestamp: '2026-12-18T10:00:00+08:00', author: { member_openid: 'S_MEMBER_1', member_nickname: '张三', member_role: 'member' } },
+})
+await sleep(300)
+check('备用账号不响应未 @ 它的群消息', sent.length === before, `sent=${sent.length - before}`)
+secondarySocket.emit({
+  op: 0, s: 3, t: 'GROUP_MESSAGE_CREATE',
+  d: { id: 'EV-MENTION-1', group_openid: 'S_GROUP_1', content: '<qqbot-at-user id="bot2"/> 签到', timestamp: '2026-12-18T10:00:05+08:00', mentions: [{ member_openid: 'BOT2', is_you: true }], author: { member_openid: 'S_MEMBER_1', member_nickname: '张三', member_role: 'member' } },
+})
+await sleep(600)
+const bot2Sent = sent.slice(before).filter((item) => item.authorization === 'QQBot TOKEN-APP2')
+check('@ 二号机时由二号机回复', bot2Sent.length > 0, JSON.stringify(sent.slice(before)).slice(0, 300))
 
 for (const dispose of cleanups) {
   try { dispose?.() } catch { /* ignore */ }
