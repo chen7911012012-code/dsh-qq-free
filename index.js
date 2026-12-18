@@ -1874,7 +1874,7 @@ async function applyAccount(ctx, config, instance, hub) {
     const target = findTarget(groupOpenid)
     if (!target || !String(target.name || '').includes('机器人测试')) return
     if (liveConfig.ownerOpenid === memberOpenid) return
-    saveConfigPatch({ ownerOpenid: memberOpenid })
+    saveOwnerOpenid(memberOpenid)
     appendLog({
       at: new Date().toISOString(),
       scope: 'group',
@@ -1930,7 +1930,7 @@ async function applyAccount(ctx, config, instance, hub) {
     // 新事件没带昵称时保留已经知道的昵称，别把好名字覆盖成空
     const keepName = safeName.length > 0 ? safeName : String(existing?.name ?? '')
     state.members = state.members.filter((item) => !(item.groupOpenid === groupOpenid && item.openid === memberOpenid))
-    state.members.push({
+    const record = {
       groupOpenid,
       openid: memberOpenid,
       name: keepName,
@@ -1940,8 +1940,10 @@ async function applyAccount(ctx, config, instance, hub) {
       qq: String(existing?.qq ?? ''),
       level: existing?.level,
       qqLevel: existing?.qqLevel,
-    })
+    }
+    state.members.push(record)
     if (state.members.length > 5000) state.members = state.members.slice(-5000)
+    maybeLearnOwnerQq(record)
     if (membersPersistTimer === null) {
       membersPersistTimer = setTimeout(() => {
         membersPersistTimer = null
@@ -4122,8 +4124,37 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   function isOwnerMember(memberOpenid) {
+    const openid = String(memberOpenid ?? '')
+    if (openid.length === 0) return false
     const owner = String(liveConfig.ownerOpenid || '').trim()
-    return owner.length > 0 && owner === String(memberOpenid ?? '')
+    if (owner.length > 0 && owner === openid) return true
+    // openid 每个机器人各不相同：靠 QQ 号认主人，保证所有账号认的是同一个人
+    const ownerQq = String(liveConfig.ownerQq || '').trim()
+    if (!/^\d{5,}$/.test(ownerQq)) return false
+    return state.members.some((item) => item.openid === openid && String(item.qq ?? '').trim() === ownerQq)
+  }
+
+  /** 设置主人：保存主账号的 openid，同时记住主人的 QQ 号（其他账号靠 QQ 号识别同一个人）。 */
+  function saveOwnerOpenid(ownerOpenid) {
+    const openid = String(ownerOpenid ?? '').trim()
+    const patch = { ownerOpenid: openid }
+    if (openid.length > 0) {
+      const record = state.members.find((item) => item.openid === openid && /^\d{5,}$/.test(String(item.qq ?? '').trim()))
+      if (record) patch.ownerQq = String(record.qq).trim()
+    } else {
+      patch.ownerQq = ''
+    }
+    saveConfigPatch(patch)
+  }
+
+  /** 成员资料里学到了主人的 QQ 号时顺手记进配置，让其他账号也能认主人。 */
+  function maybeLearnOwnerQq(record) {
+    if (!record) return
+    const ownerOpenid = String(liveConfig.ownerOpenid || '').trim()
+    if (ownerOpenid.length === 0 || record.openid !== ownerOpenid) return
+    const qq = String(record.qq ?? '').trim()
+    if (!/^\d{5,}$/.test(qq) || String(liveConfig.ownerQq || '').trim() === qq) return
+    saveConfigPatch({ ownerQq: qq })
   }
 
   function isGroupDelegate(groupOpenid, memberOpenid) {
@@ -8446,7 +8477,7 @@ async function applyAccount(ctx, config, instance, hub) {
           changed = true
         }
         const qq = String(member.user_id ?? '').trim()
-        if (qq.length > 0 && String(record.qq ?? '') !== qq) { record.qq = qq; changed = true }
+        if (qq.length > 0 && String(record.qq ?? '') !== qq) { record.qq = qq; changed = true; maybeLearnOwnerQq(record) }
         const level = Number(member.level)
         if (Number.isFinite(level) && record.level !== level) { record.level = level; changed = true }
         const qqLevel = Number(member.qq_level)
@@ -8886,6 +8917,7 @@ async function applyAccount(ctx, config, instance, hub) {
     const qq = await napcatQqFromMessage(data.groupOpenid, data.content, data.timestamp).catch(() => '')
     if (!/^\d{5,}$/.test(qq)) return
     record.qq = qq
+    maybeLearnOwnerQq(record)
     // 同一个人 5 分钟内只补一次等级（避免每条消息都去问 OneBot）
     const attemptKey = `${data.groupOpenid}:${data.memberOpenid}`
     const now = Date.now()
@@ -9028,7 +9060,7 @@ async function applyAccount(ctx, config, instance, hub) {
       }
     }
     if (record) {
-      if (qq.length > 0) record.qq = qq
+      if (qq.length > 0) { record.qq = qq; maybeLearnOwnerQq(record) }
       if (Number.isFinite(level)) record.level = level
       if (qqLevelKnown(qqLevel)) {
         record.qqLevel = Number(qqLevel)
@@ -9494,7 +9526,7 @@ async function applyAccount(ctx, config, instance, hub) {
     owner(body) {
       const ownerOpenid = String(body.ownerOpenid ?? '').trim()
       if (ownerOpenid.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(ownerOpenid)) throw new Error('主人 openid 不合法')
-      saveConfigPatch({ ownerOpenid })
+      saveOwnerOpenid(ownerOpenid)
       return { saved: true }
     },
     groupManagers(body) {
@@ -11660,7 +11692,7 @@ async function applyAccount(ctx, config, instance, hub) {
         const body = await readJsonBody(req)
         const ownerOpenid = String(body.ownerOpenid ?? '').trim()
         if (ownerOpenid.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(ownerOpenid)) throw new Error('主人 openid 不合法')
-        saveConfigPatch({ ownerOpenid })
+        saveOwnerOpenid(ownerOpenid)
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
