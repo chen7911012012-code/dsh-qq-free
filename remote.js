@@ -101,52 +101,11 @@ function html(req, res, status, body, cacheable = true) {
 import { REMOTE_PAGE } from './remote-page.js'
 import { renderGroupPage } from './group-page.js'
 
-export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, qaEntries, groupPage, checkinImage, assets, accounts, resolveAccount, activeAccount, resolveGroupPageOwner, logger }) {
+export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, qaEntries, groupPage, checkinImage, assets, logger }) {
   let server = null
   let boundPort = null
   let lastError = ''
   let requestCount = 0
-
-  /** 按请求头 x-qqf-account / 查询参数 account 选账号；默认主账号。 */
-  function pickRuntime(req, url) {
-    const requested = String(req.headers['x-qqf-account'] ?? url.searchParams.get('account') ?? '').trim() || 'main'
-    const runtime = typeof resolveAccount === 'function' ? resolveAccount(requested) : null
-    return runtime !== null && typeof runtime === 'object' ? runtime : null
-  }
-
-  /** 主网页要展示的状态：主账号的全量数据（所有账号共享同一份），叠加当前选中账号的运行状态。 */
-  function accountState(runtime) {
-    const base = pageState()
-    const selected = runtime !== null && typeof runtime.snapshot === 'function' ? runtime.snapshot() : null
-    if (selected !== null && selected.account && selected.account.id !== 'main') {
-      base.account = selected.account
-      base.credential = selected.credential
-      base.chat = selected.chat
-      base.napcat = selected.napcat
-      base.oneBotStatus = selected.oneBotStatus
-      base.dataDir = selected.dataDir
-      if (base.remote && selected.remote) {
-        base.remote = { ...base.remote, ...selected.remote, port: base.remote.port, token: base.remote.token, urls: base.remote.urls }
-      }
-    }
-    base.accounts = typeof accounts === 'function' ? accounts() : []
-    base.activeAccount = typeof activeAccount === 'function' ? activeAccount() : 'main'
-    return base
-  }
-
-  /** 分群网页 token 归属（主账号优先，其次额外账号）。 */
-  function groupPageOwner(token) {
-    if (typeof resolveGroupPageOwner === 'function') {
-      try {
-        const owner = resolveGroupPageOwner(token)
-        if (owner && owner.resolved) return owner
-      } catch {
-        // 回退到本账号
-      }
-    }
-    const resolved = groupPage?.resolve ? groupPage.resolve(token) : { status: 'missing' }
-    return { resolved, runtime: null }
-  }
 
   function authorized(req) {
     const expected = String(getConfig().webToken || '')
@@ -189,8 +148,8 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       // 分群网页 token 也能直接拼在首页地址后面（?token=xxx），跳到对应分群网页，
       // 这样群友只要记住一个域名，输 token 就行，不用记 /g/ 路径。
       const queryToken = String(url.searchParams.get('token') ?? '').trim()
-      if (queryToken.length > 0 && (typeof groupPage?.resolve === 'function' || typeof resolveGroupPageOwner === 'function')) {
-        const resolved = groupPageOwner(queryToken).resolved
+      if (queryToken.length > 0 && typeof groupPage?.resolve === 'function') {
+        const resolved = groupPage.resolve(queryToken)
         if (resolved.status === 'ok') {
           res.writeHead(302, { location: `/g/${encodeURIComponent(queryToken)}`, 'cache-control': 'no-store' })
           res.end()
@@ -256,7 +215,7 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
     }
     if (url.pathname.startsWith('/g/')) {
       const token = url.pathname.slice('/g/'.length)
-      const resolved = groupPageOwner(token).resolved
+      const resolved = groupPage?.resolve ? groupPage.resolve(token) : { status: 'missing' }
       if (resolved.status !== 'ok') {
         const message = resolved.status === 'expired' ? '这个分群网页链接已过期。' : '分群网页不存在。'
         html(req, res, resolved.status === 'expired' ? 410 : 404, `<!doctype html><meta charset="utf-8"><title>分群网页</title><body style="font:16px system-ui;padding:40px">${message}</body>`, false)
@@ -267,9 +226,7 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
     }
     if (url.pathname === '/gapi/state' || url.pathname === '/gapi/overview' || url.pathname === '/gapi/say' || url.pathname === '/gapi/action') {
       const token = String(url.searchParams.get('token') ?? '')
-      const owner = groupPageOwner(token)
-      const resolved = owner.resolved
-      const pageApi = owner.runtime && owner.runtime.groupPage ? owner.runtime.groupPage : groupPage
+      const resolved = groupPage?.resolve ? groupPage.resolve(token) : { status: 'missing' }
       if (resolved.status !== 'ok') {
         json(res, resolved.status === 'expired' ? 410 : 401, { ok: false, error: resolved.status === 'expired' ? '链接已过期' : 'unauthorized' })
         return
@@ -285,7 +242,7 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       }
       if (url.pathname === '/gapi/overview') {
         try {
-          const overview = await pageApi.overview(token)
+          const overview = await groupPage.overview(token)
           json(res, 200, { ok: true, ...overview })
         } catch (error) {
           json(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -299,7 +256,7 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       if (url.pathname === '/gapi/action') {
         const body = await readBody(req)
         try {
-          const result = await pageApi.action(token, String(body.action ?? ''), body)
+          const result = await groupPage.action(token, String(body.action ?? ''), body)
           json(res, 200, { ok: true, ...(result ?? {}) })
         } catch (error) {
           const status = Number(error?.statusCode) || 400
@@ -317,7 +274,7 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
         json(res, 400, { ok: false, error: '消息不能为空' })
         return
       }
-      const results = await pageApi.say(token, text, String(body.mention ?? '')).catch((error) => {
+      const results = await groupPage.say(token, text, String(body.mention ?? '')).catch((error) => {
         logger.warn(`qq-free remote: 分群发言失败 ${error instanceof Error ? error.message : String(error)}`)
         json(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
         return null
@@ -336,11 +293,9 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
     }
     requestCount += 1
     try {
-      const runtime = pickRuntime(req, url)
       if (url.pathname === '/api/state' && req.method === 'GET') {
         // 主网页只拿它渲染需要的字段（页面精简版），面板走 /qq-free/state 拿完整快照。
-        // 数据永远是主账号那一份（所有账号共享），只是运行状态换成当前选中的账号。
-        json(res, 200, accountState(runtime))
+        json(res, 200, pageState())
         return
       }
       if (req.method !== 'POST') {
@@ -349,36 +304,34 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       }
       const body = await readBody(req)
       const target = body.targetId || body.target || ''
-      const sender = runtime !== null && typeof runtime.sendTargets === 'function' ? runtime : null
       if (url.pathname === '/api/send') {
         const text = String(body.text ?? '')
         if (text.trim().length === 0) throw new Error('消息不能为空')
-        const results = await (sender ? sender.sendTargets(target, text, { kind: 'remote', mention: body.mention }) : sendTargets(target, text, { kind: 'remote', mention: body.mention }))
+        const results = await sendTargets(target, text, { kind: 'remote', mention: body.mention })
         json(res, 200, { ok: true, messageId: results[0]?.messageId ?? '', results })
         return
       }
       if (url.pathname === '/api/generate') {
-        const generated = await (sender && typeof sender.composeLine === 'function' ? sender.composeLine(String(body.topic ?? '')) : composeLine(String(body.topic ?? '')))
-        const results = await (sender ? sender.sendTargets(target, generated, { kind: 'remote-deepseek', mention: body.mention }) : sendTargets(target, generated, { kind: 'remote-deepseek', mention: body.mention }))
+        const generated = await composeLine(String(body.topic ?? ''))
+        const results = await sendTargets(target, generated, { kind: 'remote-deepseek', mention: body.mention })
         json(res, 200, { ok: true, text: generated, messageId: results[0]?.messageId ?? '', results })
         return
       }
       if (url.pathname === '/api/media') {
-        const options = { type: body.type, url: body.url, data: body.data, fileName: body.fileName }
-        const caption = typeof body.caption === 'string' ? body.caption : ''
-        const results = await (sender && typeof sender.sendMediaTargets === 'function'
-          ? sender.sendMediaTargets(target, options, caption, body.mention)
-          : sendMediaTargets(target, options, caption, body.mention))
+        const results = await sendMediaTargets(
+          target,
+          { type: body.type, url: body.url, data: body.data, fileName: body.fileName },
+          typeof body.caption === 'string' ? body.caption : '',
+          body.mention,
+        )
         json(res, 200, { ok: true, messageId: results[0]?.messageId ?? '', results })
         return
       }
       const name = url.pathname.slice('/api/'.length)
-      // 配置/群设置一律改主账号（共享配置，镜像到所有账号）；只有「立即自动发言」按当前选中账号发
-      const actionApi = name === 'auto' && runtime !== null && runtime.remoteApi ? runtime.remoteApi : api
-      if (actionApi && typeof actionApi[name] === 'function') {
-        const result = await actionApi[name](body)
+      if (api && typeof api[name] === 'function') {
+        const result = await api[name](body)
         // 轻量接口（OneBot 扫码登录等）不需要回传整份状态
-        json(res, 200, LIGHT_API.has(name) ? { ok: true, ...(result ?? {}) } : { ok: true, ...(result ?? {}), state: accountState(runtime) })
+        json(res, 200, LIGHT_API.has(name) ? { ok: true, ...(result ?? {}) } : { ok: true, ...(result ?? {}), state: pageState() })
         return
       }
       json(res, 404, { ok: false, error: 'not found' })
