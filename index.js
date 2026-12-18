@@ -10791,7 +10791,8 @@ async function applyAccount(ctx, config, instance, hub) {
 
   ctx.effect(() => {
     const tick = () => {
-      if (!isActiveResponder()) return
+      // 定时公告 / 沉默清理按主账号的群 openid 执行，只由主账号跑
+      if (!IS_PRIMARY) return
       void runAnnouncements().catch((error) => {
         logger.warn(`qq-free: 定时公告失败 ${error instanceof Error ? error.message : String(error)}`)
       })
@@ -10924,7 +10925,19 @@ async function applyAccount(ctx, config, instance, hub) {
   function findBoard(input) {
     const value = String(input ?? '').trim()
     if (value.length === 0) return null
-    return state.boards.find((board) => board.id === value || board.name === value) ?? null
+    const local = state.boards.find((board) => board.id === value || board.name === value) ?? null
+    if (local !== null || IS_PRIMARY) return local
+    // 额外账号：板块在主账号数据里，把板块里的目标按群名映射成本账号自己的目标
+    const primaryRuntime = hub.runtimes.get('main')
+    const pState = typeof primaryRuntime?.getState === 'function' ? primaryRuntime.getState() : null
+    const pb = (pState?.boards || []).find((board) => board && (board.id === value || board.name === value)) ?? null
+    if (!pb) return null
+    const targetIds = (pb.targetIds || []).map((id) => {
+      const localTarget = findTarget(id)
+      return localTarget ? localTarget.id : ''
+    }).filter(Boolean)
+    if (targetIds.length === 0) return null
+    return { ...pb, targetIds }
   }
 
   /** 目标可以是单个会话，也可以是板块（1–3 个群）。 */
