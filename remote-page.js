@@ -90,10 +90,6 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <button class="ghost" id="refreshBtn">刷新</button>
         <button class="ghost" id="logoutBtn">退出</button>
       </div>
-      <div class="row" style="margin-top:8px">
-        <label style="flex:1">当前机器人<select id="accountPick"></select></label>
-      </div>
-      <div class="muted" id="accountHint"></div>
       <div class="muted" id="statusText"></div>
       <div class="row" id="overviewBadges"></div>
       <div class="notice hidden" id="globalNotice"></div>
@@ -741,7 +737,6 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 <script>
 (function () {
   var token = localStorage.getItem('qqf_remote_token') || ''
-  var currentAccount = localStorage.getItem('qqf_account') || 'main'
   var state = null
   var mediaFile = null
   var memberRoster = []
@@ -794,7 +789,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     joinStar: '开启 GitHub star 审核',
   }
 
-  function headers() { return { 'authorization': 'Bearer ' + token, 'content-type': 'application/json', 'x-qqf-account': currentAccount } }
+  function headers() { return { 'authorization': 'Bearer ' + token, 'content-type': 'application/json' } }
   function notice(el, text, kind) {
     if (typeof el === 'string') el = $(el)
     if (!el) return
@@ -982,36 +977,6 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
   function renderHeader() {
     var badge = $('statusBadge')
     var chat = state.chat || {}
-    // 当前机器人：主网页统一控制台，所有账号共享同一份数据，这里显示/切换当前操作的账号
-    var account = state.account || {}
-    if (account.id && account.id !== currentAccount) {
-      currentAccount = account.id
-      localStorage.setItem('qqf_account', currentAccount)
-    }
-    var pick = $('accountPick')
-    if (pick) {
-      var accounts = Array.isArray(state.accounts) ? state.accounts : []
-      var signature = accounts.map(function (a) { return a.id + ':' + (a.name || '') + ':' + (a.appId || '') }).join('|')
-      if (pick.getAttribute('data-sig') !== signature) {
-        pick.innerHTML = ''
-        accounts.forEach(function (a) {
-          var opt = document.createElement('option')
-          opt.value = a.id
-          opt.textContent = (a.name || a.id) + '（' + (a.appId || '未配置') + '）' + (a.primary ? ' · 主账号' : '')
-          pick.appendChild(opt)
-        })
-        pick.setAttribute('data-sig', signature)
-      }
-      if (account.id) pick.value = account.id
-    }
-    var activeId = state.activeAccount || 'main'
-    var activeName = activeId
-    var list = Array.isArray(state.accounts) ? state.accounts : []
-    for (var i = 0; i < list.length; i += 1) if (list[i].id === activeId) activeName = list[i].name || list[i].id
-    $('accountHint').textContent = account.id
-      ? '当前机器人：' + (account.name || account.id) + '（AppID ' + (account.appId || '未配置') + '）'
-        + (account.id === activeId ? ' · 群内非 @ 事件由它处理' : ' · 群内非 @ 事件由 ' + activeName + ' 处理（@ 它时仍由它回复）')
-      : ''
     badge.textContent = chat.state === 'connected' ? '通道已连接' : (chat.enabled ? '通道未连接' : '通道未启用')
     badge.className = 'badge' + (chat.state === 'connected' ? ' on' : '')
     $('statusText').textContent = '版本 ' + (state.version || '未知')
@@ -2309,16 +2274,6 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     showLogin('')
   }
   $('refreshBtn').onclick = function () { loadState(true) }
-  $('accountPick').onchange = function () {
-    currentAccount = $('accountPick').value || 'main'
-    localStorage.setItem('qqf_account', currentAccount)
-    // 切换当前机器人：同时把它设为群内非 @ 事件的当前处理账号
-    post('/api/config', { activeAccount: currentAccount }).then(function () {
-      return loadState(true)
-    }).catch(function (error) {
-      notice('globalNotice', error.message || String(error), 'err')
-    })
-  }
 
   document.querySelectorAll('.tab').forEach(function (tabBtn) {
     tabBtn.onclick = function () {
