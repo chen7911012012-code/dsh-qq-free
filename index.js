@@ -956,7 +956,7 @@ function mirrorPair(p, s) {
   let changedS = false
   let changedP = false
   if (!Array.isArray(s.groupBlocks)) s.groupBlocks = []
-  if (!Array.isArray(s.groupWelcomes) || typeof s.groupWelcomes !== 'object') s.groupWelcomes = {}
+  if (!s.groupWelcomes || typeof s.groupWelcomes !== 'object' || Array.isArray(s.groupWelcomes)) s.groupWelcomes = {}
   if (!Array.isArray(s.announcements)) s.announcements = []
   if (!Array.isArray(s.pageAnnouncements)) s.pageAnnouncements = []
   if (!Array.isArray(s.blockedMembers)) s.blockedMembers = []
@@ -1168,7 +1168,12 @@ async function applyAccount(ctx, config, instance, hub) {
     for (const [key, value] of Object.entries(primary)) {
       if (!ACCOUNT_SCOPED_KEYS.has(key)) shared[key] = value
     }
-    return { ...shared, ...pickConfig(readJson(CONFIG_FILE, {})) }
+    const own = pickConfig(readJson(CONFIG_FILE, {}))
+    const ownScoped = {}
+    for (const [key, value] of Object.entries(own)) {
+      if (ACCOUNT_SCOPED_KEYS.has(key)) ownScoped[key] = value
+    }
+    return { ...shared, ...ownScoped }
   }
 
   /**
@@ -1818,6 +1823,7 @@ async function applyAccount(ctx, config, instance, hub) {
   function persistState() {
     state.log = state.log.slice(-MAX_LOG)
     writeJson(STATE_FILE, state)
+    if (!hub.mirroring) hub.scheduleMirror()
   }
 
   function rememberError(message) {
