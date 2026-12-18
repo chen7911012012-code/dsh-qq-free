@@ -784,6 +784,7 @@ export function createChatChannel(deps) {
       } catch (error) {
         logger.warn(`qq-free channel: 签到失败 ${error instanceof Error ? error.message : String(error)}`)
       }
+      logger.info(`DEBUG checkin reply=${JSON.stringify(checkinReply)?.slice(0, 120)}`)
       // 签到可以返回 { text, avatar }：文字和二次元配图合成同一条消息
       const checkinText = typeof checkinReply === 'string'
         ? checkinReply
