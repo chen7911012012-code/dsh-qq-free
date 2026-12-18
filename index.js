@@ -548,13 +548,17 @@ function normalizeQaEntries(raw) {
     : []
 }
 
-/** 多账号共享的小工具：配置重载广播（任一账号改共享设置，其他账号立刻生效）。 */
-function createAccountHub({ primaryConfigFile, qaFile }) {
-  return {
+/** 多账号共享的小工具：配置重载广播 + 状态镜像 + 当前主处理账号。 */
+function createAccountHub({ primaryConfigFile, qaFile, logger }) {
+  const hub = {
     primaryConfigFile,
     qaFile,
+    logger,
     instances: [],
+    runtimes: new Map(),
     reloaders: new Set(),
+    mirroring: false,
+    mirrorTimer: null,
     registerReloader(fn) {
       this.reloaders.add(fn)
       return () => this.reloaders.delete(fn)
@@ -569,76 +573,484 @@ function createAccountHub({ primaryConfigFile, qaFile }) {
         }
       }
     },
+    attach(id, runtime) {
+      this.runtimes.set(id, runtime)
+    },
+    primary() {
+      return this.runtimes.get('main') ?? null
+    },
+    /** 群内非 @ 事件由哪个账号处理（配置项 activeAccount，默认主账号）。 */
+    activeAccountId() {
+      const primary = this.primary()
+      const configured = String(primary?.getConfig?.()?.activeAccount ?? '').trim()
+      return configured.length > 0 && this.runtimes.has(configured) ? configured : 'main'
+    },
+    scheduleMirror() {
+      if (this.mirroring) return
+      if (this.mirrorTimer !== null) return
+      this.mirrorTimer = setTimeout(() => {
+        this.mirrorTimer = null
+        try {
+          mirrorAccounts(this)
+        } catch (error) {
+          logger?.warn?.(`qq-free: 账号数据同步失败 ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }, 800)
+      this.mirrorTimer.unref?.()
+    },
+  }
+  return hub
+}
+
+// ── 账号数据镜像：让所有机器人的配置/数据保持一模一样 ─────────────────────────
+
+function normGroupName(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[\s\u200b-\u200f\u2060-\u206f\ufe0f\ufffd]/g, '')
+    .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
+}
+
+function normMemberName(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    // eslint-disable-next-line no-misleading-character-class
+    .replace(/[\u{1f000}-\u{1faff}\u{2600}-\u{27bf}\u{2b00}-\u{2bff}\u{fe0f}\u{200d}\u{20e3}\u{1f3fb}-\u{1f3ff}]/gu, '')
+    .replace(/[\s\u200b-\u200f\u2060-\u206f\ufe0f\ufffd]/g, '')
+    .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
+}
+
+function cloneJson(value) {
+  try {
+    return JSON.parse(JSON.stringify(value))
+  } catch {
+    return value
   }
 }
 
-/** 第一次启动额外账号时，生成它自己的配置文件（只放按账号隔离的项，其余共享主账号配置）。 */
+function sameJson(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function splitGroupMemberKey(key) {
+  const text = String(key ?? '')
+  const index = text.indexOf(':')
+  return index > 0 ? [text.slice(0, index), text.slice(index + 1)] : ['', '']
+}
+
+/** 找出主账号和额外账号里「同一个 QQ 群」的 openid 对应关系（先按 QQ 群号，再按群名唯一匹配）。 */
+function buildGroupLinks(p, s) {
+  const pGroups = (p.targets || []).filter((t) => t && t.scope === 'group')
+  const sGroups = (s.targets || []).filter((t) => t && t.scope === 'group')
+  const pNap = p.napcatGroupMap && typeof p.napcatGroupMap === 'object' ? p.napcatGroupMap : {}
+  const sNap = s.napcatGroupMap && typeof s.napcatGroupMap === 'object' ? s.napcatGroupMap : {}
+  const links = []
+  const usedP = new Set()
+  for (const sg of sGroups) {
+    const sQq = String(sNap[sg.openid] ?? '').trim()
+    if (!sQq) continue
+    const pg = pGroups.find((g) => !usedP.has(g.openid) && String(pNap[g.openid] ?? '').trim() === sQq)
+    if (pg) {
+      usedP.add(pg.openid)
+      links.push({ p: pg.openid, s: sg.openid })
+    }
+  }
+  for (const sg of sGroups) {
+    if (links.some((l) => l.s === sg.openid)) continue
+    const name = normGroupName(sg.name)
+    if (!name) continue
+    const candidates = pGroups.filter((g) => !usedP.has(g.openid) && normGroupName(g.name) === name)
+    if (candidates.length === 1) {
+      usedP.add(candidates[0].openid)
+      links.push({ p: candidates[0].openid, s: sg.openid })
+    }
+  }
+  return links
+}
+
+/** 群内成员映射：主账号 member openid ↔ 额外账号 member openid（按 QQ 号优先，其次唯一昵称）。 */
+function buildMemberMap(p, s, pg, sg) {
+  const pMembers = (p.members || []).filter((m) => m && m.groupOpenid === pg)
+  const sMembers = (s.members || []).filter((m) => m && m.groupOpenid === sg)
+  const map = new Map()
+  const reverse = new Map()
+  const pByQq = new Map()
+  for (const m of pMembers) {
+    const qq = String(m.qq ?? '').trim()
+    if (/^\d{5,}$/.test(qq) && !pByQq.has(qq)) pByQq.set(qq, m.openid)
+  }
+  for (const m of sMembers) {
+    const qq = String(m.qq ?? '').trim()
+    if (!/^\d{5,}$/.test(qq)) continue
+    const pOpenid = pByQq.get(qq)
+    if (pOpenid && !map.has(pOpenid)) {
+      map.set(pOpenid, m.openid)
+      reverse.set(m.openid, pOpenid)
+    }
+  }
+  const pByName = new Map()
+  for (const m of pMembers) {
+    const key = normMemberName(m.name)
+    if (!key) continue
+    pByName.set(key, pByName.has(key) ? null : m.openid)
+  }
+  const sByName = new Map()
+  for (const m of sMembers) {
+    const key = normMemberName(m.name)
+    if (!key) continue
+    sByName.set(key, sByName.has(key) ? null : m.openid)
+  }
+  for (const [name, pOpenid] of pByName) {
+    if (!pOpenid || map.has(pOpenid)) continue
+    const sOpenid = sByName.get(name)
+    if (sOpenid && !reverse.has(sOpenid)) {
+      map.set(pOpenid, sOpenid)
+      reverse.set(sOpenid, pOpenid)
+    }
+  }
+  // 用主账号补全额外账号成员资料（QQ号/昵称/等级），方便后续按 QQ 精确匹配与认主人
+  const pByOpenid = new Map(pMembers.map((m) => [m.openid, m]))
+  for (const m of sMembers) {
+    const pOpenid = reverse.get(m.openid)
+    const pm = pOpenid ? pByOpenid.get(pOpenid) : null
+    if (!pm) continue
+    if (!String(m.name ?? '').trim() && pm.name) m.name = pm.name
+    if (!String(m.qq ?? '').trim() && /^\d{5,}$/.test(String(pm.qq ?? ''))) m.qq = String(pm.qq)
+    if (m.qqLevel === undefined && Number.isFinite(Number(pm.qqLevel))) m.qqLevel = Number(pm.qqLevel)
+    if (m.level === undefined && Number.isFinite(Number(pm.level))) m.level = Number(pm.level)
+    if ((!m.role || m.role === 'member') && pm.role) m.role = pm.role
+  }
+  return { map, reverse, pMembers, sMembers }
+}
+
+function mergeRecordInto(target, key, record) {
+  if (!record) return false
+  if (sameJson(target[key], record)) return false
+  target[key] = record
+  return true
+}
+
+/** 把主账号某个群的设置（群功能开关/欢迎/入群规则/公告等）复制到额外账号的对应群。 */
+function mirrorGroupSettings(p, s, pg, sg) {
+  let changed = false
+  const pb = (p.groupBlocks || []).find((b) => b && b.groupOpenid === pg)
+  if (pb) {
+    const next = { ...cloneJson(pb), groupOpenid: sg }
+    const idx = s.groupBlocks.findIndex((b) => b && b.groupOpenid === sg)
+    if (idx >= 0) {
+      if (!sameJson(s.groupBlocks[idx], next)) {
+        s.groupBlocks[idx] = next
+        changed = true
+      }
+    } else {
+      s.groupBlocks.push(next)
+      changed = true
+    }
+  } else if ((s.groupBlocks || []).some((b) => b && b.groupOpenid === sg)) {
+    s.groupBlocks = s.groupBlocks.filter((b) => !(b && b.groupOpenid === sg))
+    changed = true
+  }
+  for (const key of ['groupWelcomes', 'joinAnswers', 'joinLevelRules', 'joinStarRules', 'joinWhitelistRules', 'joinVerifyRules']) {
+    if (!s[key] || typeof s[key] !== 'object') s[key] = {}
+    const source = p[key] && typeof p[key] === 'object' ? p[key] : {}
+    if (source[pg] !== undefined) {
+      const next = cloneJson(source[pg])
+      if (!sameJson(s[key][sg], next)) {
+        s[key][sg] = next
+        changed = true
+      }
+    } else if (s[key][sg] !== undefined) {
+      delete s[key][sg]
+      changed = true
+    }
+  }
+  const pFeatureBlocks = (p.featureBlocks || []).filter((x) => x && x.groupOpenid === pg)
+    .map((x) => ({ ...cloneJson(x), groupOpenid: sg }))
+  const sFeatureBlocks = (s.featureBlocks || []).filter((x) => !(x && x.groupOpenid === sg))
+  const nextFeatureBlocks = [...sFeatureBlocks, ...pFeatureBlocks]
+  if (!sameJson(s.featureBlocks || [], nextFeatureBlocks)) {
+    s.featureBlocks = nextFeatureBlocks
+    changed = true
+  }
+  if (!s.joinBanners || typeof s.joinBanners !== 'object') s.joinBanners = {}
+  if (p.joinBanners && p.joinBanners[pg] === true) {
+    if (s.joinBanners[sg] !== true) {
+      s.joinBanners[sg] = true
+      changed = true
+    }
+  } else if (s.joinBanners[sg] !== undefined) {
+    delete s.joinBanners[sg]
+    changed = true
+  }
+  if (!s.napcatGroupMap || typeof s.napcatGroupMap !== 'object') s.napcatGroupMap = {}
+  if (p.napcatGroupMap && p.napcatGroupMap[pg] !== undefined) {
+    if (s.napcatGroupMap[sg] !== p.napcatGroupMap[pg]) {
+      s.napcatGroupMap[sg] = p.napcatGroupMap[pg]
+      changed = true
+    }
+  }
+  // 群公告（groupOpenids 数组）
+  const pAnn = (p.announcements || []).filter((a) => a && Array.isArray(a.groupOpenids) && a.groupOpenids.includes(pg))
+    .map((a) => ({ ...cloneJson(a), groupOpenids: a.groupOpenids.map((g) => (g === pg ? sg : g)) }))
+  const sAnnKeep = (s.announcements || []).filter((a) => !(a && Array.isArray(a.groupOpenids) && a.groupOpenids.includes(sg)))
+  const annMap = new Map()
+  for (const a of [...sAnnKeep, ...pAnn]) annMap.set(a.id, a)
+  const nextAnn = [...annMap.values()]
+  if (!sameJson(s.announcements || [], nextAnn)) {
+    s.announcements = nextAnn
+    changed = true
+  }
+  // 分群网页公告（groups 数组）
+  const pPa = (p.pageAnnouncements || []).filter((a) => a && Array.isArray(a.groups) && a.groups.includes(pg))
+    .map((a) => ({ ...cloneJson(a), groups: a.groups.map((g) => (g === pg ? sg : g)) }))
+  const sPaKeep = (s.pageAnnouncements || []).filter((a) => !(a && Array.isArray(a.groups) && a.groups.includes(sg)))
+  const paMap = new Map()
+  for (const a of [...sPaKeep, ...pPa]) paMap.set(a.id, a)
+  const nextPa = [...paMap.values()]
+  if (!sameJson(s.pageAnnouncements || [], nextPa)) {
+    s.pageAnnouncements = nextPa
+    changed = true
+  }
+  for (const key of ['groupChangeRequests', 'groupRequestHistory']) {
+    const pItems = (p[key] || []).filter((x) => x && x.groupOpenid === pg).map((x) => ({ ...cloneJson(x), groupOpenid: sg }))
+    const next = [...(s[key] || []).filter((x) => !(x && x.groupOpenid === sg)), ...pItems]
+    if (!sameJson(s[key] || [], next)) {
+      s[key] = next
+      changed = true
+    }
+  }
+  const st = (s.targets || []).find((t) => t && t.openid === sg)
+  const pt = (p.targets || []).find((t) => t && t.openid === pg)
+  if (st && pt && pt.name && st.name !== pt.name) {
+    st.name = pt.name
+    changed = true
+  }
+  return changed
+}
+
+/** 群成员级数据：黑名单/代管/签到/运势/违规次数/活跃度/入群时间，按成员映射双向合并。 */
+function mirrorGroupMemberData(p, s, pg, sg, memberMap) {
+  let changedS = false
+  let changedP = false
+  const { map, reverse } = memberMap
+  // 主账号 → 额外账号（设置类：屏蔽名单、代管）
+  for (const key of ['blockedMembers', 'blockedMentions']) {
+    const pItems = (p[key] || []).filter((x) => x && x.groupOpenid === pg && map.has(x.memberOpenid))
+      .map((x) => ({ ...cloneJson(x), groupOpenid: sg, memberOpenid: map.get(x.memberOpenid) }))
+    const next = [...(s[key] || []).filter((x) => !(x && x.groupOpenid === sg)), ...pItems]
+    if (!sameJson(s[key] || [], next)) {
+      s[key] = next
+      changedS = true
+    }
+  }
+  {
+    const pItems = (p.groupManagers || []).filter((x) => x && x.groupOpenid === pg && map.has(x.memberOpenid))
+      .map((x) => ({ ...cloneJson(x), groupOpenid: sg, memberOpenid: map.get(x.memberOpenid) }))
+    const next = [...(s.groupManagers || []).filter((x) => !(x && x.groupOpenid === sg)), ...pItems]
+    if (!sameJson(s.groupManagers || [], next)) {
+      s.groupManagers = next
+      changedS = true
+    }
+  }
+  // 双向合并的数据类
+  const mergePair = (key, pick) => {
+    const source = p[key] && typeof p[key] === 'object' ? p[key] : {}
+    const target = s[key] && typeof s[key] === 'object' ? s[key] : {}
+    for (const [pOpenid, sOpenid] of map) {
+      const pKey = `${pg}:${pOpenid}`
+      const sKey = `${sg}:${sOpenid}`
+      const pv = source[pKey]
+      const sv = target[sKey]
+      const winner = pick(pv, sv)
+      if (winner === 'p' && pv !== undefined) {
+        const copy = cloneJson(pv)
+        if (copy && typeof copy === 'object') {
+          if ('groupOpenid' in copy) copy.groupOpenid = sg
+          if ('memberOpenid' in copy) copy.memberOpenid = sOpenid
+        }
+        if (!sameJson(target[sKey], copy)) {
+          target[sKey] = copy
+          changedS = true
+        }
+      } else if (winner === 's' && sv !== undefined) {
+        const copy = cloneJson(sv)
+        if (copy && typeof copy === 'object') {
+          if ('groupOpenid' in copy) copy.groupOpenid = pg
+          if ('memberOpenid' in copy) copy.memberOpenid = pOpenid
+        }
+        if (!sameJson(source[pKey], copy)) {
+          source[pKey] = copy
+          changedP = true
+        }
+      }
+    }
+  }
+  mergePair('checkins', (pv, sv) => {
+    if (!pv && !sv) return ''
+    if (!pv) return 's'
+    if (!sv) return 'p'
+    const pd = String(pv.lastDate ?? '')
+    const sd = String(sv.lastDate ?? '')
+    if (pd !== sd) return pd > sd ? 'p' : 's'
+    const pp = Number(pv.points) || 0
+    const sp = Number(sv.points) || 0
+    if (pp !== sp) return pp > sp ? 'p' : 's'
+    return String(pv.lastAt ?? '') >= String(sv.lastAt ?? '') ? 'p' : 's'
+  })
+  mergePair('fortunes', (pv, sv) => {
+    if (!pv && !sv) return ''
+    if (!pv) return 's'
+    if (!sv) return 'p'
+    return String(pv.date ?? '') >= String(sv.date ?? '') ? 'p' : 's'
+  })
+  mergePair('strikes', (pv, sv) => {
+    if (!pv && !sv) return ''
+    if (!pv) return 's'
+    if (!sv) return 'p'
+    const pc = Number(pv.count) || 0
+    const sc = Number(sv.count) || 0
+    if (pc !== sc) return pc > sc ? 'p' : 's'
+    return String(pv.lastAt ?? '') >= String(sv.lastAt ?? '') ? 'p' : 's'
+  })
+  mergePair('memberActivity', (pv, sv) => {
+    if (!pv && !sv) return ''
+    if (!pv) return 's'
+    if (!sv) return 'p'
+    const pt = String(pv.lastAt ?? '')
+    const st = String(sv.lastAt ?? '')
+    if (pt !== st) return pt > st ? 'p' : 's'
+    return (Number(pv.count) || 0) >= (Number(sv.count) || 0) ? 'p' : 's'
+  })
+  // 入群时间：哪边有就用哪边
+  if (!s.memberJoins || typeof s.memberJoins !== 'object') s.memberJoins = {}
+  if (!p.memberJoins || typeof p.memberJoins !== 'object') p.memberJoins = {}
+  for (const [pOpenid, sOpenid] of map) {
+    const pKey = `${pg}:${pOpenid}`
+    const sKey = `${sg}:${sOpenid}`
+    if (p.memberJoins[pKey] !== undefined && s.memberJoins[sKey] === undefined) {
+      s.memberJoins[sKey] = p.memberJoins[pKey]
+      changedS = true
+    } else if (s.memberJoins[sKey] !== undefined && p.memberJoins[pKey] === undefined) {
+      p.memberJoins[pKey] = s.memberJoins[sKey]
+      changedP = true
+    }
+  }
+  // 额外账号新发现的成员（主账号里没有对应人）：按 QQ/昵称补进主账号
+  for (const sm of memberMap.sMembers) {
+    if (reverse.has(sm.openid)) continue
+    const qq = String(sm.qq ?? '').trim()
+    const name = String(sm.name ?? '').trim()
+    if (!qq && !name) continue
+    const existing = (p.members || []).find((m) => m && m.groupOpenid === pg
+      && ((qq && String(m.qq ?? '') === qq) || (name && normMemberName(m.name) === normMemberName(name) && normMemberName(name).length > 0)))
+    if (existing) {
+      if (!String(existing.qq ?? '').trim() && qq) { existing.qq = qq; changedP = true }
+      if (!String(existing.name ?? '').trim() && name) { existing.name = name; changedP = true }
+    }
+  }
+  return { changedS, changedP }
+}
+
+/** 两个账号之间做一次完整镜像：设置以主账号为准，数据双向合并。 */
+function mirrorPair(p, s) {
+  let changedS = false
+  let changedP = false
+  if (!Array.isArray(s.groupBlocks)) s.groupBlocks = []
+  if (!Array.isArray(s.groupWelcomes) || typeof s.groupWelcomes !== 'object') s.groupWelcomes = {}
+  if (!Array.isArray(s.announcements)) s.announcements = []
+  if (!Array.isArray(s.pageAnnouncements)) s.pageAnnouncements = []
+  if (!Array.isArray(s.blockedMembers)) s.blockedMembers = []
+  if (!Array.isArray(s.blockedMentions)) s.blockedMentions = []
+  if (!Array.isArray(s.groupManagers)) s.groupManagers = []
+  if (!s.checkins || typeof s.checkins !== 'object') s.checkins = {}
+  if (!s.fortunes || typeof s.fortunes !== 'object') s.fortunes = {}
+  if (!s.strikes || typeof s.strikes !== 'object') s.strikes = {}
+  if (!s.memberActivity || typeof s.memberActivity !== 'object') s.memberActivity = {}
+  if (!Array.isArray(p.blockedMembers)) p.blockedMembers = []
+  if (!Array.isArray(p.blockedMentions)) p.blockedMentions = []
+  if (!Array.isArray(p.groupManagers)) p.groupManagers = []
+  if (!p.checkins || typeof p.checkins !== 'object') p.checkins = {}
+  if (!p.fortunes || typeof p.fortunes !== 'object') p.fortunes = {}
+  if (!p.strikes || typeof p.strikes !== 'object') p.strikes = {}
+  if (!p.memberActivity || typeof p.memberActivity !== 'object') p.memberActivity = {}
+  for (const link of buildGroupLinks(p, s)) {
+    if (mirrorGroupSettings(p, s, link.p, link.s)) changedS = true
+    const memberMap = buildMemberMap(p, s, link.p, link.s)
+    const memberChanged = mirrorGroupMemberData(p, s, link.p, link.s, memberMap)
+    if (memberChanged.changedS) changedS = true
+    if (memberChanged.changedP) changedP = true
+  }
+  return { changedS, changedP }
+}
+
+function mirrorAccounts(hub) {
+  const primary = hub.primary()
+  if (!primary) return
+  const p = primary.getState()
+  if (!p) return
+  let changedP = false
+  hub.mirroring = true
+  try {
+    for (const [id, rt] of hub.runtimes) {
+      if (id === 'main') continue
+      const s = rt.getState()
+      if (!s) continue
+      const result = mirrorPair(p, s)
+      if (result.changedS) {
+        try { rt.persistRaw() } catch { /* ignore */ }
+      }
+      if (result.changedP) changedP = true
+    }
+    if (changedP) {
+      try { primary.persistRaw() } catch { /* ignore */ }
+    }
+  } finally {
+    hub.mirroring = false
+  }
+}
+
+/**
+ * 额外账号的配置文件：只保留按账号隔离的项（凭据/网页/同步开关），
+ * 其余配置一律实时读主账号那一份，保证所有机器人配置一模一样。
+ * 额外账号不再单独开网页面板（统一在主账号主网页里切换）。
+ */
 function ensureSecondaryAccountConfig({ dataDir, configFile, def, index, primaryEffective, primaryState }) {
   if (existsSync(configFile)) {
-    const existing = pickConfig(readJson(configFile, {}))
-    if (!existing.appId || !existing.appSecret) {
-      writeJson(configFile, pickConfig({ ...existing, appId: def.appId, appSecret: def.appSecret }))
-      existing.appId = existing.appId || def.appId
-      existing.appSecret = existing.appSecret || def.appSecret
+    const raw = pickConfig(readJson(configFile, {}))
+    const scoped = {}
+    for (const [key, value] of Object.entries(raw)) {
+      if (ACCOUNT_SCOPED_KEYS.has(key)) scoped[key] = value
     }
-    return existing
-  }
-  const used = new Set()
-  if (primaryEffective.webToken) used.add(String(primaryEffective.webToken))
-  for (const page of Array.isArray(primaryState.groupPages) ? primaryState.groupPages : []) {
-    if (page && page.token) used.add(String(page.token))
-  }
-  let token = newWebPassword()
-  for (let attempt = 0; attempt < 50 && used.has(token); attempt += 1) token = newWebPassword()
-  const primaryPort = Number(primaryEffective.webPort) || 8788
-  let port = 8789 + index
-  if (port === primaryPort) port += 1
-  // Tailscale Funnel 只支持 443 / 8443 / 10000：第一个额外账号用 8443，其余只走局域网（1 = 不管理公网）
-  const httpsPort = index === 0 ? 8443 : 1
-  let publicBaseUrl = ''
-  const primaryBase = normalizeBaseUrl(primaryEffective.publicBaseUrl)
-  if (primaryBase.length > 0 && httpsPort > 1) {
-    try {
-      const url = new URL(primaryBase)
-      url.port = String(httpsPort)
-      publicBaseUrl = url.origin
-    } catch {
-      publicBaseUrl = ''
+    if (!scoped.appId || !scoped.appSecret) {
+      scoped.appId = scoped.appId || def.appId
+      scoped.appSecret = scoped.appSecret || def.appSecret
     }
+    // 统一主网页：额外账号不再跑自己的网页面板/公网入口
+    scoped.webEnabled = false
+    scoped.funnelHttpsPort = 1
+    delete scoped.publicBaseUrl
+    scoped.cloudEnabled = false
+    scoped.cloudAuto = false
+    scoped.githubEnabled = false
+    scoped.githubAuto = false
+    scoped.tunnelEnabled = false
+    const cleaned = pickConfig(scoped)
+    if (!existsSync(configFile) || JSON.stringify(cleaned) !== JSON.stringify(raw)) {
+      writeJson(configFile, cleaned)
+    }
+    return cleaned
   }
-  const primaryLog = String(primaryEffective.replyLogFile || 'qq-replies.md')
-  const logDir = isAbsolute(primaryLog) ? dirname(primaryLog) : process.cwd()
-  const replyLogFile = join(logDir, `qq-replies-${def.appId || def.id}.md`)
-  const config = {
+  const config = pickConfig({
     appId: def.appId,
     appSecret: def.appSecret,
-    webEnabled: primaryEffective.webEnabled === true,
-    webPort: port,
-    webToken: token,
-    publicBaseUrl,
-    funnelHttpsPort: httpsPort,
-    replyLogFile,
-    napcatSyncEnabled: primaryEffective.napcatSyncEnabled === true,
-    napcatWsUrl: primaryEffective.napcatWsUrl || 'ws://127.0.0.1:3001',
+    webEnabled: false,
+    funnelHttpsPort: 1,
     cloudEnabled: false,
     cloudAuto: false,
     githubEnabled: false,
     githubAuto: false,
     tunnelEnabled: false,
-    ownerOpenid: '',
-    defaultTarget: '',
-    autoTarget: '',
-    welcomeGroups: [],
-    moderationGroups: [],
-    joinVerifyGroups: [],
-    fortuneGroups: [],
-    inactiveCleanupGroups: [],
-    welcomeEnabled: primaryEffective.welcomeEnabled === true,
-    joinNoticeEnabled: primaryEffective.joinNoticeEnabled !== false,
-    joinVerifyEnabled: primaryEffective.joinVerifyEnabled === true,
-    fortuneEnabled: primaryEffective.fortuneEnabled === true,
-    moderationEnabled: primaryEffective.moderationEnabled === true,
-  }
+  })
   mkdirSync(dataDir, { recursive: true })
   writeJson(configFile, config)
   return config
