@@ -487,8 +487,11 @@ export function createChatChannel(deps) {
         standby = false
       }
       if (standby) {
+        logger.info(`DEBUG standby check type=${type} mentions=${mentionsBot(data)}`)
         if (type !== 'GROUP_AT_MESSAGE_CREATE' && type !== 'GROUP_MESSAGE_CREATE') return
         if (type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)) return
+      } else {
+        logger.info(`DEBUG not standby type=${type}`)
       }
     }
     // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
