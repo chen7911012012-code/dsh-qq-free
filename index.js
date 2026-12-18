@@ -14,8 +14,8 @@
  * @module @local/dsh-qq-free
  */
 
-import { createHash, randomInt } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomInt } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,13 +24,8 @@ import { createNapCatClient, qqAvatarUrl } from './napcat.js'
 import { createRemoteServer } from './remote.js'
 import { createCloudSync } from './cloud.js'
 import { createGitHubSync } from './github.js'
-import { createGitHubStar, extractUsername, parseRepo } from './github-star.js'
-import { createJoinWhitelist } from './join-whitelist.js'
 import { createTunnel } from './tunnel.js'
-import { imageDisplaySize, pickCheckinImage } from './checkin-image.js'
-import { deleteMarkdownImage, listMarkdownImages, uploadMarkdownImage } from './media-library.js'
 import { detectTailscaleBaseUrl, ensureTailscaleFunnel, findTailscaleBinary, joinBaseUrl, normalizeBaseUrl } from './public-url.js'
-import { createOneBotLogin } from './onebot-login.js'
 import { renderVerificationImage } from './verification-image.js'
 
 export const name = 'qq-free'
@@ -60,10 +55,6 @@ const PACKAGE_VERSION = (() => {
 const CONFIG_FILE = join(DATA_DIR, 'config.json')
 const STATE_FILE = join(DATA_DIR, 'state.json')
 const QA_FILE = join(DATA_DIR, 'qa.json')
-/** 签到精选池：人挑过的图放这里，签到优先从这里抽（池空才走网络图源）。 */
-const CHECKIN_POOL_DIR = join(DATA_DIR, 'checkin-pool')
-/** 插件自带的精选池（随插件发布）：数据目录没有池子时用它。 */
-const BUNDLED_CHECKIN_POOL_DIR = join(PLUGIN_DIR, 'assets', 'checkin-pool')
 
 // 启动验证：每次插件启动都联网核对「是不是最新版 / 是不是原版」
 const UPDATE_REPO = 'chen7911012012-code/dsh-qq-free'
@@ -140,40 +131,6 @@ async function fetchLatestVersion() {
 const MAX_LOG = 200
 const MAX_TEXT = 1500
 
-/**
- * 把超长文本切成若干段（每段不超过 size），用于「超过平台限制自动分段发送」。
- * 切分优先级：换行 > 句号/问号/感叹号 > 空格 > 硬切，尽量不把一句话劈开。
- */
-function splitLongText(text, size = MAX_TEXT) {
-  const value = String(text ?? '')
-  if (value.length <= size) return value.length > 0 ? [value] : []
-  const chunks = []
-  let rest = value
-  while (rest.length > size) {
-    const window = rest.slice(0, size)
-    let cut = -1
-    // 1) 最近的换行
-    const newline = window.lastIndexOf('\n')
-    if (newline > size * 0.5) cut = newline + 1
-    // 2) 句末标点
-    if (cut < 0) {
-      const m = /[。！？!?；;…](?=[^。！？!?；;…]*$)/.exec(window)
-      if (m && m.index > size * 0.5) cut = m.index + m[0].length
-    }
-    // 3) 空格
-    if (cut < 0) {
-      const space = window.lastIndexOf(' ')
-      if (space > size * 0.6) cut = space + 1
-    }
-    // 4) 硬切
-    if (cut <= 0) cut = size
-    chunks.push(rest.slice(0, cut).trim())
-    rest = rest.slice(cut).trim()
-  }
-  if (rest.length > 0) chunks.push(rest)
-  return chunks.filter((chunk) => chunk.length > 0)
-}
-
 const DEFAULT_PERSONA = '你是一个真实、幽默、热心的 QQ 群友，说话简短自然，像在群里随手聊天，不用 Markdown，不列出条目。'
 
 const DEFAULT_CONFIG = {
@@ -191,8 +148,6 @@ const DEFAULT_CONFIG = {
   autoTarget: '',
   autoIntervalMinutes: 120,
   autoTopics: '',
-  // 自主发言配图：留空 = 只发文字；填了就把图和文字合成一条发
-  autoImageUrl: '',
   qaThreshold: 0.45,
   chatEnabled: false,
   chatPersona: '',
@@ -204,9 +159,6 @@ const DEFAULT_CONFIG = {
   joinNoticeAvatar: true,
   replyLogFile: 'qq-replies.md',
   chatUseQa: true,
-  // 问答库触发方式：keyword=只认关键词（必须整句就是关键词或问题原文，不混在闲聊里）
-  //               at=只认 @机器人 时提问；both=两者都认
-  qaTriggerMode: 'both',
   webEnabled: false,
   webPort: 8788,
   webToken: '',
@@ -236,13 +188,6 @@ const DEFAULT_CONFIG = {
   // 入群验证失败怎么处理：kick=踢出本群（默认），mute=禁言自定义时长
   joinVerifyFailAction: 'kick',
   joinVerifyMuteMinutes: 60,
-  // GitHub star 入群审核的提示文案（每群的项目链接在 state.joinStarRules 里）
-  joinStarTextNeedUsername: '请填写 GitHub username 后再申请入群（在入群申请的问题里填你的 GitHub 用户名，例如 octocat）。',
-  joinStarTextUserMissing: '没有在 GitHub 上找到用户 {user}，请确认用户名是否正确后重新申请。',
-  joinStarTextNeedStar: '请先给项目点 star：{repo} ，点完后再申请一次入群。',
-  // 名单链接自动同意入群：每个群一份 { enabled, url, outside }，链接里的 QQ 号会随时更新。
-  // 名单里的申请人直接同意；名单外怎么处理由 outside 决定：ignore=不管（默认，转人工）/ reject=自动拒绝。
-  joinWhitelistIntervalMinutes: 5,
   fortuneEnabled: true,
   fortuneGroups: [],
   fortuneImageEnabled: true,
@@ -257,21 +202,13 @@ const DEFAULT_CONFIG = {
   inactiveCleanupMonthDay: 1,
   tunnelEnabled: false,
   tunnelBin: '',
-  // OneBot 只读同步：只用来读群成员昵称，不回复任何消息（OneBot 通过 LLBot 登录 QQ）
+  // NapCat / OneBot 只读同步：只用来读群成员昵称，不回复任何消息（电脑版 QQ 扫码登录 NapCat）
   napcatSyncEnabled: false,
   napcatWsUrl: 'ws://127.0.0.1:3001',
-  // OneBot 自身状态（get_status/get_version_info）的后台刷新间隔（秒，60~3600）。
-  // 默认 5 分钟：之前每分钟查一次，LLBot 日志里每分钟三条「收到正向 Websocket 消息」。
-  napcatStatusRefreshSeconds: 300,
   // 入群检测来源：official=官方机器人事件（默认），onebot=OneBot 事件；只能在主网页/面板里手动切换
   joinDetectSource: 'official',
-  // 私聊（c2c）：默认只开启闲聊；关闭后私信机器人不回复任何内容
-  privateChatEnabled: true,
   // 新发现的群默认关闭全部功能（获取信息恒开）；老版本默认关闭该策略，保持原有行为
   defaultBlockNewGroups: false,
-  // 机器人被人拉进新群时，先主动发一条「请联系主人开启功能」，让群主知道要授权
-  joinBannerEnabled: true,
-  joinBannerText: '请加主人3645411938开启功能',
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
 }
@@ -352,8 +289,6 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinNoticeAvatar') {
       out[key] = value === true || value === 'true'
-    } else if (key === 'qaTriggerMode') {
-      out[key] = ['keyword', 'at', 'both'].includes(String(value)) ? String(value) : 'both'
     } else if (key === 'chatUseQa') {
       out[key] = value === true || value === 'true'
     } else if (key === 'webEnabled') {
@@ -362,24 +297,12 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'defaultBlockNewGroups') {
       out[key] = value === true || value === 'true'
-    } else if (key === 'joinBannerEnabled') {
-      out[key] = value === true || value === 'true'
-    } else if (key === 'joinBannerText') {
-      const text = String(value ?? '').trim().slice(0, 200)
-      if (text.length === 0) continue
-      out[key] = text
-    } else if (key === 'napcatStatusRefreshSeconds') {
-      const n = Number(value)
-      if (!Number.isFinite(n)) continue
-      out[key] = Math.max(60, Math.min(3600, Math.round(n)))
     } else if (key === 'napcatWsUrl') {
       const url = String(value ?? '').trim()
       if (!/^wss?:\/\//i.test(url)) continue
       out[key] = url.slice(0, 200)
     } else if (key === 'joinDetectSource') {
       out[key] = value === 'onebot' ? 'onebot' : 'official'
-    } else if (key === 'privateChatEnabled') {
-      out[key] = value !== false
     } else if (key === 'webPort') {
       const port = Number(value)
       if (!Number.isFinite(port)) continue
@@ -432,10 +355,6 @@ function pickConfig(input) {
       out[key] = value === true || value === 'true'
     } else if (key === 'joinVerifyEnabled') {
       out[key] = value === true || value === 'true'
-    } else if (key === 'joinWhitelistIntervalMinutes') {
-      const minutes = Number(value)
-      if (!Number.isFinite(minutes)) continue
-      out[key] = Math.max(1, Math.min(1440, Math.round(minutes)))
     } else if (key === 'inactiveCleanupEnabled') {
       out[key] = value === true || value === 'true'
     } else if (key === 'fortuneEnabled') {
@@ -445,6 +364,8 @@ function pickConfig(input) {
     } else if (key === 'cloudEnabled' || key === 'cloudAuto') {
       out[key] = value === true || value === 'true'
     } else if (key === 'githubEnabled' || key === 'githubAuto') {
+      out[key] = value === true || value === 'true'
+    } else if (key === 'creatorMode') {
       out[key] = value === true || value === 'true'
     } else if (key === 'tunnelEnabled') {
       out[key] = value === true || value === 'true'
@@ -581,106 +502,6 @@ export async function apply(ctx, config) {
     return next
   }
 
-  /**
-   * 保存「面板 / 主网页」提交的整段配置。
-   *
-   * DSH 面板和主网页（远程网页）共用同一套校验和副作用：
-   * 换 AppID 要清旧账号数据、OneBot 设置要立刻生效、全局功能设置要写进各群开关。
-   * 任何一处漏掉，都会出现「面板改了生效、主网页改了不生效」的错觉。
-   */
-  function applyPanelConfig(submitted) {
-    const input = submitted && typeof submitted === 'object' && submitted.config && typeof submitted.config === 'object'
-      ? submitted.config
-      : (submitted ?? {})
-    const known = pickConfig(input)
-    const unknown = Object.keys(input).filter((key) => !EDITABLE_KEYS.has(key))
-    if (unknown.length > 0) throw new Error(`不支持的字段：${unknown.join(', ')}`)
-    const current = pickConfig(readJson(CONFIG_FILE, {}))
-    const next = { ...current, ...known }
-    if (Object.prototype.hasOwnProperty.call(known, 'moderationMuteAfter')
-      || Object.prototype.hasOwnProperty.call(known, 'moderationKickAfter')) {
-      assertModerationThresholds(next.moderationMuteAfter, next.moderationKickAfter)
-    }
-    if (!writeJson(CONFIG_FILE, next)) throw new Error(`无法写入配置文件：${CONFIG_FILE}`)
-    const previousAppId = String(liveConfig.appId ?? '')
-    reloadConfig()
-    const nextAppId = String(liveConfig.appId ?? '')
-    const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
-    // 换了 appId：清掉旧账号的群/成员数据、旧网关 session，并用新账号重新连接
-    const resetBySwitch = maybeResetForAccountSwitch()
-    if (accountChanged || resetBySwitch) {
-      state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
-      persistState()
-      try { chatChannel.stop() } catch { /* ignore */ }
-      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
-    }
-    applyNapCatState()
-    // 群管理里的全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，
-    // 把改到的功能按绝对状态写进各群「群功能开关」（只处理本次真正改了的，保存别的设置不碰群开关）
-    const touchedFeatureKeys = []
-    for (const [feature, flagKey] of Object.entries(FEATURE_FLAG_KEYS)) {
-      const listKey = FEATURE_GROUP_KEYS[feature]
-      if (Object.prototype.hasOwnProperty.call(known, flagKey)
-        || Object.prototype.hasOwnProperty.call(known, listKey)) {
-        touchedFeatureKeys.push(feature)
-      }
-    }
-    if (touchedFeatureKeys.length > 0) {
-      syncFeatureBlocksFromGlobalConfig(touchedFeatureKeys)
-      // 再把全局 flag / 名单按各群最终开关重算一遍，保证「群管理」里显示的就是实际生效的
-      reconcileFeatureConfig()
-    }
-    return { changed: Object.keys(known) }
-  }
-
-  /**
-   * 保存「远程发言网页」设置（面板 / 主网页共用）。
-   * 端口、口令、固定公网地址、启停都在这里落地，改完立刻重开监听。
-   */
-  function saveRemoteSettings(body) {
-    const current = pickConfig(readJson(CONFIG_FILE, {}))
-    const next = { ...current }
-    if ('enabled' in body) next.webEnabled = body.enabled === true
-    if ('port' in body) {
-      const port = Number(body.port)
-      if (!Number.isFinite(port)) throw new Error('端口不合法')
-      next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
-    }
-    // 外网只走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律停用
-    if ('tunnelEnabled' in body) next.tunnelEnabled = false
-    if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
-    if ('publicBaseUrl' in body) {
-      const raw = String(body.publicBaseUrl ?? '').trim()
-      const normalized = normalizeBaseUrl(raw)
-      if (raw.length > 0 && normalized.length === 0) {
-        throw new Error('固定公网地址必须以 http:// 或 https:// 开头')
-      }
-      next.publicBaseUrl = normalized
-    }
-    if (body.regenerate === true) {
-      next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
-    } else if (typeof body.token === 'string' && body.token.trim().length > 0) {
-      const requested = body.token.trim()
-      if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
-      if (state.groupPages.some((item) => String(item.token || '') === requested)) {
-        throw new Error('网页密码已被分群网页使用，请换一个')
-      }
-      next.webToken = requested
-    }
-    if (!isWebPassword(next.webToken)) {
-      next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
-    }
-    if (!writeJson(CONFIG_FILE, next)) throw new Error('保存远程发言设置失败')
-    reloadConfig()
-    if (next.webEnabled) remoteServer.start()
-    else remoteServer.stop()
-    // 外网只走 Tailscale Funnel：收掉可能残留的 cloudflared 隧道
-    tunnel.stop(true)
-    // 清空固定地址后自动重新识别；顺便修复 Funnel，保证地址固定
-    safeBackground(ensureStablePublicUrl(), '恢复固定公网地址')
-    return { saved: true }
-  }
-
   /** 违规处罚次数校验：0 表示不启用该处罚，两个都启用时踢出必须晚于禁言。 */
   function assertModerationThresholds(muteAfter, kickAfter) {
     const mute = Math.round(Number(muteAfter) || 0)
@@ -793,20 +614,7 @@ export async function apply(ctx, config) {
     state.migrations.checkinDefaultsOff = true
     persistState()
   }
-  // 「群管理」（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回消息）改成常开能力：
-  // 机器人进任何群都默认可用，不受群功能开关控制，后台也不再显示这一项。
-  // 历史数据里可能还留着 commands，清掉，免得变成「看着能关、其实关不掉」的死开关。
-  if (state.migrations.groupAdminAlwaysOn !== true) {
-    for (const block of state.groupBlocks) {
-      if (Array.isArray(block.features)) block.features = block.features.filter((item) => item !== 'commands')
-      if (Array.isArray(block.enabled)) block.enabled = block.enabled.filter((item) => item !== 'commands')
-    }
-    state.migrations.groupAdminAlwaysOn = true
-    persistState()
-  }
   state.memberJoins = state.memberJoins !== null && typeof state.memberJoins === 'object' ? state.memberJoins : {}
-  // 机器人被拉进新群时发的「请联系主人开启功能」提示：记录已发过的群，避免重复刷
-  state.joinBanners = state.joinBanners !== null && typeof state.joinBanners === 'object' ? state.joinBanners : {}
   state.announcements = Array.isArray(state.announcements)
     ? state.announcements.filter((item) => item && typeof item.id === 'string' && typeof item.text === 'string').slice(-100)
     : []
@@ -827,60 +635,14 @@ export async function apply(ctx, config) {
   state.cleanupSlots = state.cleanupSlots !== null && typeof state.cleanupSlots === 'object' ? state.cleanupSlots : {}
   // QQ号 -> QQ资料卡等级缓存（跨群、跨重启复用）
   state.napcatLevels = state.napcatLevels !== null && typeof state.napcatLevels === 'object' ? state.napcatLevels : {}
-  // 官方 bot_state 缓存（2026-12-11 起响应带 admin_permissions）：
-  // groupOpenid -> { role, allowProactiveMsg, recvScope, adminPermissions, joinedAt, at }
-  state.botStates = state.botStates !== null && typeof state.botStates === 'object' ? state.botStates : {}
   state.groupPages = Array.isArray(state.groupPages)
     ? state.groupPages.filter((item) => item && typeof item.groupOpenid === 'string' && typeof item.token === 'string').slice(-100)
     : []
   state.fortunes = state.fortunes !== null && typeof state.fortunes === 'object' ? state.fortunes : {}
-  // 签到配图：已经发过的图（滚动保留最近 500 条），保证每次签到都换一张
-  state.checkinImageSeen = Array.isArray(state.checkinImageSeen)
-    ? state.checkinImageSeen.filter((item) => typeof item === 'string').slice(-500)
-    : []
-  // 签到配图对应的平台素材（qqbot-media://）：内容 sha1 -> { url, imageId, at }
-  state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
-  // 素材对应的本地文件：内容 sha1 -> 本地路径（Markdown 图片被拒时走富媒体兜底）
-  state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object'
-    ? state.checkinMediaFallback
-    : {}
-  // 赞助收款图的平台素材引用（只传一次，一直复用）
-  state.sponsorMedia = state.sponsorMedia !== null && typeof state.sponsorMedia === 'object'
-    ? state.sponsorMedia
-    : {}
   // 每个群独立的「入群问答自动通过」：答案一致的入群申请直接同意
   state.joinAnswers = state.joinAnswers !== null && typeof state.joinAnswers === 'object' ? state.joinAnswers : {}
   // 每个群独立的「按 QQ 资料卡等级自动同意入群」：{ enabled, minLevel }
   state.joinLevelRules = state.joinLevelRules !== null && typeof state.joinLevelRules === 'object' ? state.joinLevelRules : {}
-  // 每个群独立的「GitHub star 审核」：{ enabled, repoUrl } —— 每个群的 GitHub 项目分开配
-  state.joinStarRules = state.joinStarRules !== null && typeof state.joinStarRules === 'object' ? state.joinStarRules : {}
-  // 每个群独立的「名单链接自动同意入群」：{ enabled, url, outside } —— 链接里的 QQ 号会随时更新
-  state.joinWhitelistRules = state.joinWhitelistRules !== null && typeof state.joinWhitelistRules === 'object'
-    ? state.joinWhitelistRules
-    : {}
-  for (const [key, rule] of Object.entries(state.joinWhitelistRules)) {
-    if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) {
-      delete state.joinWhitelistRules[key]
-      continue
-    }
-    const url = String(rule.url ?? '').trim().slice(0, 500)
-    state.joinWhitelistRules[key] = {
-      enabled: rule.enabled === true && /^https?:\/\//i.test(url),
-      url,
-      // 名单外怎么处理：ignore=不管（默认）/ reject=自动拒绝
-      outside: rule.outside === 'reject' ? 'reject' : 'ignore',
-      updatedAt: String(rule.updatedAt ?? ''),
-    }
-  }
-  for (const [key, rule] of Object.entries(state.joinStarRules)) {
-    if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) { delete state.joinStarRules[key]; continue }
-    const repoUrl = String(rule.repoUrl ?? '').slice(0, 200)
-    state.joinStarRules[key] = {
-      enabled: rule.enabled === true && parseRepo(repoUrl) !== null,
-      repoUrl,
-      updatedAt: String(rule.updatedAt ?? ''),
-    }
-  }
   for (const [key, rule] of Object.entries(state.joinLevelRules)) {
     if (!rule || typeof rule !== 'object' || typeof key !== 'string' || key.length === 0) { delete state.joinLevelRules[key]; continue }
     state.joinLevelRules[key] = {
@@ -971,20 +733,14 @@ export async function apply(ctx, config) {
     state.memberJoins = {}
     state.memberActivity = {}
     state.napcatLevels = {}
-    state.botStates = {}
     state.pendingJoins = []
     state.joinVerifications = []
     state.joinAnswers = {}
     state.joinLevelRules = {}
-    state.joinStarRules = {}
-    // 名单链接（QQ 号名单）跟机器人账号无关：换账号保留，不用重新填链接
-    state.joinWhitelistRules = {}
-    state.lastWhitelistAudit = null
     state.groupWelcomes = {}
     state.groupBlocks = []
     state.featureBlocks = []
-    // 🔴 分群网页链接永久不变：换账号清理时保留 groupPages，
-    // 否则 17 个 /g/<token> 链接会全部失效，群友书签作废。
+    state.groupPages = []
     state.groupManagers = []
     state.groupChangeRequests = []
     state.groupRequestHistory = []
@@ -992,11 +748,6 @@ export async function apply(ctx, config) {
     state.announcements = []
     state.boards = []
     state.checkins = {}
-    state.checkinImageSeen = []
-    // 素材是按旧账号（appId）传的，换账号后引用一律失效
-    state.checkinMedia = {}
-    state.checkinMediaFallback = {}
-    state.sponsorMedia = {}
     state.fortunes = {}
     state.strikes = {}
     state.cleanupSlots = {}
@@ -1077,13 +828,17 @@ export async function apply(ctx, config) {
     usedWebPasswords.add(generated)
     saveConfigPatch({ webToken: generated })
   }
-  // 🔴 分群网页 token 永久不变：只登记已有 token 到去重集合，绝不重新生成覆盖。
-  // 历史逻辑在 token 与主 token 冲突/为空时会重置，导致群友的 /g/<token> 链接失效，已废弃。
+  let groupPagesChanged = false
   for (const page of state.groupPages) {
-    if (typeof page.token === 'string' && page.token.length > 0) {
+    if (typeof page.token === 'string' && page.token.length > 0 && !usedWebPasswords.has(page.token)) {
       usedWebPasswords.add(page.token)
+      continue
     }
+    page.token = uniqueWebPassword(usedWebPasswords)
+    usedWebPasswords.add(page.token)
+    groupPagesChanged = true
   }
+  if (groupPagesChanged) persistState()
 
   /**
    * 启动验证：每次插件启动联网核对最新版本与正版身份。
@@ -1335,10 +1090,9 @@ export async function apply(ctx, config) {
 
   /** 收到新群事件时自动把群加进会话目标，面板下一次轮询就能看到。 */
   // 新发现的群默认「屏蔽全部功能」（只有获取信息恒开），除非调用方显式传 defaultBlock: false。
-  function rememberGroupTarget({ groupOpenid, groupName, defaultBlock, botAdded }) {
+  function rememberGroupTarget({ groupOpenid, groupName, defaultBlock }) {
     const openid = String(groupOpenid ?? '').trim()
     if (!/^[A-Za-z0-9_-]{8,}$/.test(openid)) return
-    markGroupMember(openid)
     const existing = state.targets.find((target) => target.scope === 'group' && target.openid === openid)
     if (existing) {
       if (groupName && (!existing.name || existing.name.startsWith('QQ 群 '))) {
@@ -1355,8 +1109,6 @@ export async function apply(ctx, config) {
         })
       }
       persistState()
-      // 机器人是被拉进「已知的群」也要发提示（例如曾退出过、这次又被拉回来）
-      if (botAdded === true) safeBackground(sendJoinBanner(openid, existing.name || groupName || ''), '新群开功能提示')
       return
     }
     const target = {
@@ -1385,117 +1137,6 @@ export async function apply(ctx, config) {
     logger.info(`qq-free: 自动发现新群 ${openid}${blockNewGroup ? '，默认屏蔽全部功能' : ''}`)
     if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: target.id })
     if (!target.nameResolved) safeBackground(fillGroupName(openid, target), '补全群名')
-    // 机器人被拉进新群：先发「请联系主人开启功能」，否则群主不知道要授权
-    if (botAdded === true) safeBackground(sendJoinBanner(openid, target.name), '新群开功能提示')
-  }
-
-  // ── 群成员状态：机器人不在的群，后台不再显示（分群网页链接保持原样） ──────
-  const groupMembershipCache = new Map()
-  const GROUP_MEMBERSHIP_TTL_MS = 5 * 60_000
-
-  /** 官方 bot_state：200=在群，11293=非群成员，11255=群已注销；其他错误返回 null（不下结论）。 */
-  async function checkBotInGroup(groupOpenid, force = false) {
-    const cached = groupMembershipCache.get(groupOpenid)
-    if (!force && cached !== undefined && Date.now() - cached.at < GROUP_MEMBERSHIP_TTL_MS) return cached.inGroup
-    if (!liveConfig.appId || !liveConfig.appSecret) return null
-    try {
-      const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`)
-      // 2026-12-11 起 bot_state 带 admin_permissions / allow_proactive_msg / recv_msg_setting / member_role：
-      // 顺手缓存下来，群信息、/状态、权限自检和事件处理共用
-      rememberBotState(groupOpenid, {
-        memberOpenid: String(data?.member_openid ?? ''),
-        joinedAt: String(data?.joined_at ?? ''),
-        role: String(data?.member_role ?? ''),
-        allowProactiveMsg: typeof data?.allow_proactive_msg === 'boolean' ? data.allow_proactive_msg : undefined,
-        recvScope: String(data?.recv_msg_setting ?? ''),
-        adminPermissions: normalizeAdminPermissions(data?.admin_permissions),
-      })
-      groupMembershipCache.set(groupOpenid, { at: Date.now(), inGroup: true })
-      return true
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (/11293|非群成员|11255|已注销|不存在/.test(message)) {
-        groupMembershipCache.set(groupOpenid, { at: Date.now(), inGroup: false })
-        return false
-      }
-      return null
-    }
-  }
-
-  /** 标记「机器人已不在这个群」：后台目标列表隐藏它，但 state / 分群链接都保留。 */
-  function markGroupNotMember(groupOpenid, reason = '') {
-    const openid = String(groupOpenid ?? '').trim()
-    if (openid.length === 0) return false
-    const target = state.targets.find((item) => item.scope === 'group' && item.openid === openid)
-    let changed = false
-    if (target && target.notMember !== true) {
-      target.notMember = true
-      target.leftAt = new Date().toISOString()
-      changed = true
-    }
-    if (state.joinBanners[openid] === true) {
-      delete state.joinBanners[openid]
-      changed = true
-    }
-    // 这个群的入群验证倒计时停掉，避免给不在的群继续排队处罚
-    const pending = state.joinVerifications.filter((item) => item.groupOpenid === openid)
-    for (const item of pending) {
-      const timer = verificationTimers.get(verificationKey(item.groupOpenid, item.memberOpenid))
-      if (timer !== undefined) clearTimeout(timer)
-      verificationTimers.delete(verificationKey(item.groupOpenid, item.memberOpenid))
-    }
-    if (pending.length > 0) {
-      state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== openid)
-      changed = true
-    }
-    if (changed) {
-      persistState()
-      appendLog({
-        at: new Date().toISOString(), scope: 'group', openid, name: target?.name || openid,
-        text: `机器人已不在群${reason ? `（${reason}）` : ''}，后台不再显示该群`,
-        ok: true, kind: 'group-membership',
-      })
-      logger.info(`qq-free: 机器人已不在群 ${target?.name || openid}，后台不再显示（链接保留）`)
-    }
-    groupMembershipCache.set(openid, { at: Date.now(), inGroup: false })
-    return changed
-  }
-
-  /** 机器人重新进群 / 在群里出现：恢复显示。 */
-  function markGroupMember(groupOpenid) {
-    const openid = String(groupOpenid ?? '').trim()
-    const target = state.targets.find((item) => item.scope === 'group' && item.openid === openid)
-    if (target && target.notMember === true) {
-      delete target.notMember
-      delete target.leftAt
-      persistState()
-      logger.info(`qq-free: 机器人重新在群 ${target.name || openid}`)
-    }
-    if (target) groupMembershipCache.set(openid, { at: Date.now(), inGroup: true })
-  }
-
-  let membershipSweepBusy = false
-  /** 逐个群查 bot_state：不在的群标 notMember；重新进群的恢复显示。 */
-  async function sweepGroupMembership({ force = false } = {}) {
-    if (membershipSweepBusy) return { checked: 0, hidden: 0, restored: 0 }
-    if (!liveConfig.appId || !liveConfig.appSecret) return { checked: 0, hidden: 0, restored: 0 }
-    membershipSweepBusy = true
-    const stats = { checked: 0, hidden: 0, restored: 0 }
-    try {
-      const targets = state.targets.filter((item) => item.scope === 'group')
-      for (const target of targets) {
-        const inGroup = await checkBotInGroup(target.openid, force)
-        stats.checked += 1
-        if (inGroup === false && markGroupNotMember(target.openid, 'bot_state 检查')) stats.hidden += 1
-        else if (inGroup === true && target.notMember === true) {
-          markGroupMember(target.openid)
-          stats.restored += 1
-        }
-      }
-    } finally {
-      membershipSweepBusy = false
-    }
-    return stats
   }
 
   // ── 问答库 ───────────────────────────────────────────────────────────────
@@ -1559,53 +1200,6 @@ export async function apply(ctx, config) {
     let intersection = 0
     for (const gram of a) if (b.has(gram)) intersection += 1
     return (2 * intersection) / (a.size + b.size)
-  }
-
-  /**
-   * 严格问答匹配：只用于「关键词触发」模式。
-   *
-   * 只认两种情况，命中不掺水：
-   *   1. 整句（去掉标点空格后）完全等于问题原文
-   *   2. 整句完全等于某个关键词，或多个关键词按顺序拼接（允许中间有空格）
-   * 不做包含匹配、不做相似度匹配——避免闲聊里带到一个词就误触发。
-   */
-  function findQaStrictMatch(question) {
-    const query = normalizeText(question)
-    if (query.length === 0) return null
-    for (const entry of qa) {
-      if (!entry.enabled) continue
-      const target = normalizeText(entry.question)
-      if (target.length > 0 && target === query) return { entry, score: 1 }
-      const keywords = entry.keywords.map(normalizeText).filter((k) => k.length > 0)
-      if (keywords.length === 0) continue
-      // 单个关键词整句命中
-      if (keywords.some((keyword) => keyword === query)) return { entry, score: 1 }
-      // 多个关键词整句拼接命中（顺序拼接，中间可有空格）
-      if (keywords.length > 1 && keywords.join('') === query) return { entry, score: 1 }
-      // 关键词之间用空格分隔时，query 去掉空格后也能对上
-      const joined = keywords.join('')
-      const queryNoSpace = query
-      if (joined.length > 0 && joined === queryNoSpace) return { entry, score: 1 }
-    }
-    return null
-  }
-
-  /**
-   * 按当前触发方式选匹配函数：
-   *   keyword → 只做严格关键词匹配（不认模糊）
-   *   at      → 只有 @机器人 时才走问答库（用宽松匹配）
-   *   both    → @机器人 时宽松匹配；没 @ 时也允许严格关键词匹配
-   * @returns {{entry: object, score: number}|null}
-   */
-  function matchQaForMessage(question, { mentioned = false } = {}) {
-    if (liveConfig.chatUseQa === false) return null
-    const mode = ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
-      ? String(liveConfig.qaTriggerMode)
-      : 'both'
-    if (mode === 'keyword') return findQaStrictMatch(question)
-    if (mode === 'at') return mentioned ? findQaMatch(question) : null
-    // both
-    return mentioned ? findQaMatch(question) : findQaStrictMatch(question)
   }
 
   /**
@@ -1755,29 +1349,10 @@ export async function apply(ctx, config) {
     const cfg = liveConfig
     const trimmed = String(text ?? '').trim()
     if (trimmed.length === 0) throw new Error('消息内容不能为空')
-    // 超过平台单条上限：自动拆成多条依次发送，不丢内容
-    // （第一条带 @ / @全体，后面的只发正文，避免重复提醒）
-    if (trimmed.length > MAX_TEXT) {
-      const chunks = splitLongText(trimmed, MAX_TEXT)
-      let firstMessageId = ''
-      let sentCount = 0
-      for (let index = 0; index < chunks.length; index += 1) {
-        const chunkMeta = index === 0
-          ? meta
-          : { ...meta, mention: '', everyone: false }
-        const sent = await sendText(target, chunks[index], chunkMeta)
-        sentCount += 1
-        if (index === 0) firstMessageId = sent.messageId
-      }
-      logger.info(`qq-free: 消息超长（${trimmed.length} 字），已分段发送 ${sentCount} 条`)
-      return { messageId: firstMessageId, chunks: sentCount, text: trimmed }
-    }
+    if (trimmed.length > MAX_TEXT) throw new Error(`消息过长（${trimmed.length} 字），最多 ${MAX_TEXT} 字`)
     if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
     if (!target.openid) throw new Error('缺少目标 openid')
-    // ignoreBlock：「新群开功能提示」这类必须能发出去的通知，不受「全部屏蔽」限制
-    if (target.scope === 'group' && isGroupAllBlocked(target.openid) && meta.ignoreBlock !== true) {
-      throw new Error('这个群已屏蔽所有功能，不会发送消息')
-    }
+    if (target.scope === 'group' && isGroupAllBlocked(target.openid)) throw new Error('这个群已屏蔽所有功能，不会发送消息')
     if (quotaExceeded(target) && meta.ignoreDailyLimit !== true) {
       throw new Error(`今天给这个会话的主动消息已达到上限（${liveConfig.dailyLimit} 条），可在「连接与模型」里调高每日配额`)
     }
@@ -1861,9 +1436,6 @@ export async function apply(ctx, config) {
       throw new Error(failure)
     }
     const messageId = body && typeof body.id === 'string' ? body.id : ''
-    // 引用气泡要的是索引：机器人自己发的消息用响应里的 ext_info.ref_idx（REFIDX_…），
-    // 不是 message_id。后面「文字 + 图片」拆两条发时靠它把图片引用到文字那条上。
-    const refIdx = body && typeof body.ext_info?.ref_idx === 'string' ? body.ext_info.ref_idx : ''
     const entry = {
       at: new Date().toISOString(),
       scope: target.scope,
@@ -1878,7 +1450,7 @@ export async function apply(ctx, config) {
     state.usage[key] = usageFor(target) + 1
     appendLog(entry)
     state.lastError = ''
-    return { messageId, refIdx, entry }
+    return { messageId, entry }
   }
 
   const MEDIA_LABELS = { 1: '图片', 2: '视频', 3: '语音', 4: '文件' }
@@ -1980,9 +1552,9 @@ export async function apply(ctx, config) {
     return { messageId, fileInfo: uploadBody.file_info, type: fileType, label }
   }
 
-  // ── 头像：OneBot 拿 QQ 号 → QQ 头像直链 → 和文字并成一条消息 ─────────────
+  // ── 头像：NapCat 拿 QQ 号 → QQ 头像直链 → 和文字并成一条消息 ─────────────
 
-  /** 头像直链：QQ 号来自 OneBot（OneBot 本身没有头像接口），头像用 QQ 官方头像地址。 */
+  /** 头像直链：QQ 号来自 NapCat（NapCat 本身没有头像接口），头像用 QQ 官方头像地址。 */
   function avatarFromQq(qq) {
     return qqAvatarUrl(qq, 640)
   }
@@ -2016,35 +1588,13 @@ export async function apply(ctx, config) {
     return body
   }
 
-  /**
-   * 上传一张图片，只拿 file_info，不单独发消息。
-   * 支持 http(s) 直链（平台代下载）或本地文件路径 / Buffer（base64 直传，≤5MB）。
-   */
-  async function uploadImageFile(target, source) {
+  /** 上传一张网络图片，只拿 file_info，不单独发消息。 */
+  async function uploadImageFile(target, url) {
     const cfg = liveConfig
+    const value = String(url ?? '').trim()
+    if (!/^https?:\/\//i.test(value)) throw new Error('头像地址不是 http(s) 链接')
     if (target.scope !== 'group' && target.scope !== 'c2c') throw new Error(`未知的会话类型：${target.scope}`)
     if (!target.openid) throw new Error('缺少目标 openid')
-    let payload
-    if (Buffer.isBuffer(source)) {
-      if (source.length === 0) throw new Error('图片内容为空')
-      if (source.length > 5 * 1024 * 1024) throw new Error('图片超过 5MB，没法直传')
-      payload = { file_type: 1, file_name: 'image.png', file_data: source.toString('base64') }
-    } else if (source !== null && typeof source === 'object' && typeof source.path === 'string') {
-      const absPath = resolve(source.path)
-      let info
-      try {
-        info = statSync(absPath)
-      } catch {
-        throw new Error(`本地图片不存在：${absPath}`)
-      }
-      if (!info.isFile()) throw new Error('本地路径不是文件')
-      if (info.size > 5 * 1024 * 1024) throw new Error('本地图片超过 5MB，没法直传')
-      payload = { file_type: 1, file_name: basename(absPath), file_data: readFileSync(absPath).toString('base64') }
-    } else {
-      const value = String(source ?? '').trim()
-      if (!/^https?:\/\//i.test(value)) throw new Error('图片地址不是 http(s) 链接')
-      payload = { file_type: 1, url: value }
-    }
     const token = await getAccessToken(cfg)
     const base = String(cfg.apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
     const targetPath = target.scope === 'c2c'
@@ -2053,7 +1603,7 @@ export async function apply(ctx, config) {
     const response = await fetch(`${base}${targetPath}/files`, {
       method: 'POST',
       headers: { authorization: `QQBot ${token}`, 'content-type': 'application/json', 'user-agent': 'dsh-qq-free/1.7' },
-      body: JSON.stringify({ ...payload, srv_send_msg: false }),
+      body: JSON.stringify({ file_type: 1, url: value, srv_send_msg: false }),
       signal: AbortSignal.timeout(60_000),
     })
     const raw = await response.text()
@@ -2065,7 +1615,7 @@ export async function apply(ctx, config) {
     }
     if (!response.ok || body === null || typeof body.file_info !== 'string') {
       const message = (body && body.message) || raw.slice(0, 200) || response.statusText
-      throw new Error(`图片上传失败：HTTP ${response.status} ${message}`)
+      throw new Error(`头像上传失败：HTTP ${response.status} ${message}`)
     }
     return body.file_info
   }
@@ -2116,12 +1666,10 @@ export async function apply(ctx, config) {
     const sent = await sendText(target, trimmed, meta)
     try {
       const fileInfo = await uploadImageFile(target, avatar)
-      // 引用要填索引（REFIDX_…）：别拿 messageId 充数，平台不认，气泡不会出现
-      const quoteId = String(sent.refIdx ?? '').trim()
       await postTargetMessage(target, {
         msg_type: 7,
         media: { file_info: fileInfo },
-        ...(quoteId.length > 0 ? { message_reference: { message_id: quoteId } } : {}),
+        ...(sent.messageId ? { message_reference: { message_id: sent.messageId } } : {}),
       })
       return 'quoted'
     } catch (error) {
@@ -2402,7 +1950,7 @@ export async function apply(ctx, config) {
    * 官方入群事件只给 openid，用「入群时间 ±5 秒唯一」在 OneBot 成员列表里找到这个人。
    */
   async function resolveOneBotJoinInfo(groupOpenid, joinTimestamp, nameHint = '') {
-    const empty = { qq: '', qqLevel: NaN, level: NaN, avatar: '', name: '' }
+    const empty = { qq: '', qqLevel: 0, level: NaN, avatar: '', name: '' }
     if (napcatClient.status().connected !== true) {
       logger.warn('qq-free: 入群欢迎没补 QQ号：OneBot 未连接')
       return empty
@@ -2430,108 +1978,48 @@ export async function apply(ctx, config) {
         qq = recent[0].item.qq
         logger.info(`qq-free: 入群欢迎匹配到 OneBot 入群通知 QQ ${qq}（误差 ${recent[0].delta} 秒）`)
       }
-      // 4.2 兜底：没收到 OneBot 入群通知时，按「入群时间 ±5 秒唯一」在 OneBot 成员列表里找（只在入群时按需查一次）
+      // 4.2 兜底：拉一次群成员列表，按入群时间匹配
+      let match = null
       if (qq.length === 0) {
-        try {
-          const members = await napcatClient.listMembers(groupId)
-          const found = joinSeconds > 0
-            ? members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
-            : []
-          if (found.length === 1) {
-            qq = String(found[0].user_id ?? '')
-            displayName = String(found[0].card ?? '').trim() || String(found[0].nickname ?? '').trim()
-            logger.info(`qq-free: 入群欢迎按入群时间匹配到 OneBot 成员 QQ ${qq}`)
-          }
-        } catch {
-          // 成员列表拉取失败就保持未知
+        const members = await napcatClient.listMembers(groupId)
+        logger.info(`qq-free: 入群欢迎解析：拉到群 ${groupId} 成员 ${Array.isArray(members) ? members.length : 'null'} 个`)
+        if (!Array.isArray(members) || members.length === 0) return empty
+        if (joinSeconds > 0) {
+          const found = members.filter((member) => Math.abs((Number(member?.join_time) || 0) - joinSeconds) <= 5)
+          if (found.length === 1) match = found[0]
         }
-      }
-      if (qq.length === 0) {
-        logger.info(`qq-free: 入群欢迎没补到 QQ号：OneBot 未推送入群通知，成员列表也没按入群时间匹配到`)
-        return empty
+        if (match === null && nameHint.length > 0) {
+          const key = normalizeNameLoose(nameHint)
+          const found = members.filter((member) => [normalizeNameLoose(member?.card), normalizeNameLoose(member?.nickname)]
+            .some((value) => value.length > 0 && value === key))
+          if (found.length === 1) match = found[0]
+        }
+        if (match === null) {
+          logger.warn(`qq-free: 入群欢迎没补 QQ号：群 ${groupId} 成员列表里没匹配到入群时间 ${joinSeconds}`)
+          return empty
+        }
+        qq = String(match.user_id ?? '').trim()
+        displayName = String(match.card ?? '').trim() || String(match.nickname ?? '').trim()
       }
       if (!/^\d{5,}$/.test(qq)) return empty
-      let qqLevel = NaN
+      let qqLevel = 0
       let level = NaN
       try {
         const info = await napcatClient.getMemberInfo(groupId, qq)
-        if (info) {
-          const qqLevelValue = Number(info.qq_level)
-          // 0 也是有效等级（新号/活跃天数不足）
-          if (Number.isFinite(qqLevelValue) && qqLevelValue >= 0) qqLevel = qqLevelValue
-          const levelValue = Number(info.level)
-          if (Number.isFinite(levelValue)) level = levelValue
-          if (displayName.length === 0) {
-            displayName = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
-          }
+        const qqLevelValue = Number(info?.qq_level)
+        if (Number.isFinite(qqLevelValue) && qqLevelValue > 0) qqLevel = qqLevelValue
+        const levelValue = Number(info?.level)
+        if (Number.isFinite(levelValue)) level = levelValue
+        if (displayName.length === 0) {
+          displayName = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
         }
       } catch {
-        // 详情失败再用资料卡兜底
+        // 详情失败就用列表里的字段
       }
-      if (!qqLevelKnown(qqLevel)) {
-        try {
-          const stranger = await napcatClient.getStrangerInfo(qq)
-          const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
-          if (raw !== undefined && raw !== null && raw !== '') {
-            const value = Number(raw)
-            if (Number.isFinite(value) && value >= 0) qqLevel = value
-          }
-        } catch {
-          // 保持未知
-        }
-      }
-      if (qqLevelKnown(qqLevel)) state.napcatLevels[qq] = Number(qqLevel)
       return { qq, qqLevel, level, avatar: qqAvatarUrl(qq), name: displayName }
     } catch (error) {
       logger.warn(`qq-free: 入群欢迎解析失败：${error instanceof Error ? error.message : String(error)}`)
       return empty
-    }
-  }
-
-  /**
-   * 机器人被拉进新群时，先主动发一条「请联系主人开启功能」。
-   *
-   * 为什么要这样：新群默认是「全部屏蔽」状态，群主不看到这句话就不知道要来找主人开权限。
-   * 这条消息**不受任何群功能开关限制**（新群正是全关状态），也不占用每日主动配额。
-   * 同一个群只发一次（`state.joinBanners`），机器人退了再进也不重复刷。
-   */
-  async function sendJoinBanner(groupOpenid, groupName = '') {
-    if (liveConfig.joinBannerEnabled === false) return
-    const openid = String(groupOpenid ?? '').trim()
-    if (openid.length === 0) return
-    if (state.joinBanners[openid] === true) return
-    const text = String(liveConfig.joinBannerText ?? '').trim() || '请加主人3645411938开启功能'
-    state.joinBanners[openid] = true
-    persistState()
-    const target = { scope: 'group', openid, name: groupName || '' }
-    try {
-      await sendText(target, text, { kind: 'join-banner', ignoreDailyLimit: true, ignoreBlock: true })
-      appendLog({
-        at: new Date().toISOString(),
-        scope: 'group',
-        openid,
-        name: groupName || '新群',
-        text,
-        ok: true,
-        kind: 'join-banner',
-      })
-      logger.info(`qq-free: 已向新群 ${groupName || openid} 发送开功能提示`)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      // 发送失败不记「已发过」，下次事件还能再试
-      delete state.joinBanners[openid]
-      persistState()
-      appendLog({
-        at: new Date().toISOString(),
-        scope: 'group',
-        openid,
-        name: groupName || '新群',
-        text: '新群开功能提示发送失败',
-        ok: false,
-        error: message,
-        kind: 'join-banner',
-      })
-      logger.warn(`qq-free: 新群开功能提示发送失败 ${message}`)
     }
   }
 
@@ -2563,7 +2051,7 @@ export async function apply(ctx, config) {
     let oneBot = /^\d{5,}$/.test(suppliedQq)
       ? {
         qq: suppliedQq,
-        qqLevel: qqLevelKnown(data.qqLevel) ? Number(data.qqLevel) : NaN,
+        qqLevel: Number(data.qqLevel) || 0,
         level: Number(data.level),
         avatar: qqAvatarUrl(suppliedQq),
         name: String(data.username ?? '').trim(),
@@ -2578,14 +2066,14 @@ export async function apply(ctx, config) {
       }
     }
     const qq = String(oneBot?.qq ?? '').trim()
-    const qqLevel = oneBot?.qqLevel
+    const qqLevel = Number(oneBot?.qqLevel) || 0
     const avatar = String(oneBot?.avatar ?? '').trim()
     const displayName = hintName || String(oneBot?.name ?? '').trim()
     // 按用户要求：入群欢迎不 @ 新成员（只发头像 + 资料文字）
     const lines = [text]
     if (displayName.length > 0) lines.push(`昵称：${displayName}`)
     lines.push(`QQ号：${qq.length > 0 ? qq : '未知'}`)
-    lines.push(`QQ等级：${formatQqLevel(qqLevel)}`)
+    lines.push(`QQ等级：${qqLevel > 0 ? `Lv ${qqLevel}` : '未知'}`)
     const joinTimeText = formatJoinTime(joinTimestamp)
     if (joinTimeText.length > 0) lines.push(`入群时间：${joinTimeText}`)
     const body = lines.join('\n')
@@ -2691,195 +2179,14 @@ export async function apply(ctx, config) {
     return { list: state.joinLevelRules }
   }
 
-  // ── GitHub star 入群审核（每群独立：各自的 GitHub 项目）──────────────────
-  /**
-   * 每个群一份规则：{ enabled, repoUrl }。
-   * 开启后，入群申请会先取申请人填的 GitHub username，再核对：
-   *   ① GitHub 上有没有这个人 ② 有没有给这个群配置的项目点 star
-   * 都通过就自动同意入群；否则在群里提示对方（缺 username / 用户不存在 / 没点 star）。
-   */
-  function getJoinStarRule(groupOpenid) {
-    // 入群申请处理没开启时，star 审核也不生效
-    if (!featureEnabled(groupOpenid, 'joinRequest')) return null
-    const rule = state.joinStarRules[groupOpenid]
-    if (!rule || rule.enabled !== true) return null
-    const parsed = parseRepo(rule.repoUrl)
-    if (parsed === null) return null
-    return { enabled: true, repoUrl: String(rule.repoUrl ?? ''), repo: parsed.slug, parsed }
-  }
-
-  function saveJoinStarRule({ groupOpenid, enabled, repoUrl }) {
-    const openid = assertGroupOpenid(groupOpenid)
-    const url = String(repoUrl ?? '').trim().slice(0, 200)
-    if (enabled === true && parseRepo(url) === null) {
-      throw new Error('要开启 star 审核，请填一个合法的 GitHub 项目链接，例如 https://github.com/owner/repo')
-    }
-    const rule = {
-      enabled: enabled === true,
-      repoUrl: url,
-      updatedAt: new Date().toISOString(),
-    }
-    state.joinStarRules[openid] = rule
-    persistState()
-    return rule
-  }
-
-  function handleJoinStar(body) {
-    const action = String(body.action ?? 'save')
-    if (action === 'save') {
-      return { joinStar: saveJoinStarRule({ groupOpenid: body.groupOpenid, enabled: body.enabled, repoUrl: body.repoUrl }) }
-    }
-    if (action === 'test') {
-      const username = extractUsername(String(body.username ?? ''))
-      if (username.length === 0) throw new Error('先填一个 GitHub username 来核对')
-      const parsed = parseRepo(body.repoUrl)
-      if (parsed === null) throw new Error('项目链接格式不对，例如 https://github.com/owner/repo')
-      return { result: { username, repo: parsed.slug } }
-    }
-    return { list: state.joinStarRules, status: githubStar.status() }
-  }
-
-  /** 名单链接自动同意入群的规则（每群一份）：{ enabled, url, outside } */
-  function getJoinWhitelistRule(groupOpenid) {
-    // 名单链接是独立开关：不要求本群开启「入群申请处理」，
-    // 否则用户在名单里却因为群功能没开而被挡在门外。
-    const rule = state.joinWhitelistRules[groupOpenid]
-    if (!rule || rule.enabled !== true) return null
-    const url = String(rule.url ?? '').trim()
-    if (url.length === 0 || !/^https?:\/\//i.test(url)) return null
-    // 名单外怎么处理：ignore=不管（默认）/ reject=自动拒绝
-    return { enabled: true, url, outside: rule.outside === 'reject' ? 'reject' : 'ignore' }
-  }
-
-  function saveJoinWhitelistRule({ groupOpenid, enabled, url, outside }) {
-    const openid = assertGroupOpenid(groupOpenid)
-    const target = String(url ?? '').trim().slice(0, 500)
-    if (enabled === true && !/^https?:\/\//i.test(target)) {
-      throw new Error('要开启名单自动同意，请先填一个 http(s) 开头的名单链接')
-    }
-    const previous = state.joinWhitelistRules[openid]
-    const rule = {
-      enabled: enabled === true,
-      url: target,
-      // 没传就沿用上次的选择，默认「不管」
-      outside: outside === undefined
-        ? (previous?.outside === 'reject' ? 'reject' : 'ignore')
-        : (outside === 'reject' ? 'reject' : 'ignore'),
-      updatedAt: new Date().toISOString(),
-    }
-    state.joinWhitelistRules[openid] = rule
-    persistState()
-    // 链接换了就把旧链接的缓存丢掉，下一次判断立刻按新链接算
-    if (previous && String(previous.url ?? '') !== target) joinWhitelist.invalidate(previous.url)
-    joinWhitelist.invalidate(target)
-    return rule
-  }
-
-  /** 入群提示文案模板：{user} {repo} {group} */
-  function renderStarText(template, vars) {
-    return String(template ?? '').replace(/\{(\w+)\}/g, (whole, key) => (
-      Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key] ?? '') : whole
-    ))
-  }
-
-  /**
-   * GitHub star 审核：返回 'approved' 表示已自动同意并结束；返回 null 表示继续走原来的流程。
-   * 任何一步异常都不会卡住入群申请——只记录日志，转人工。
-   */
-  async function auditJoinStar(entry, rule) {
-    state.statsGitHub = state.statsGitHub !== null && typeof state.statsGitHub === 'object'
-      ? state.statsGitHub
-      : { checked: 0, approved: 0, warned: 0 }
-    state.statsGitHub.checked += 1
-    // 1. 取申请人填的 GitHub username：问答答案优先，其次验证消息
-    const candidates = [entry.verifyMessage, ...(entry.verifyQa ?? []).map((qa) => qa.answer), ...(entry.verifyQa ?? []).map((qa) => qa.question)]
-    let username = ''
-    for (const text of candidates) {
-      username = extractUsername(text)
-      if (username.length > 0) break
-    }
-    const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name ?? entry.groupOpenid
-    const vars = { user: username, repo: rule.repoUrl, repo_slug: rule.repo, group: groupName }
-
-    const record = (result, message, sent) => {
-      state.lastStarAudit = {
-        at: new Date().toISOString(),
-        groupOpenid: entry.groupOpenid,
-        memberOpenid: entry.memberOpenid,
-        username: entry.username || entry.memberOpenid,
-        result,
-        github: vars.user,
-        repo: rule.repo,
-        message,
-        sent,
-      }
-      persistState()
-    }
-
-    if (username.length === 0) {
-      record('need-username', '', false)
-      appendLog({
-        at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
-        text: `${entry.username || entry.memberOpenid} 没填 GitHub username`, ok: true, kind: 'join-approval',
-      })
-      logger.info(`qq-free star: ${entry.username || entry.memberOpenid} 未填 GitHub username`)
-      return { ok: false, reason: 'need-username', vars }
-    }
-
-    const result = await githubStar.verify(username, rule.repoUrl)
-    vars.user = result.username || username
-    if (result.repo) vars.repo_slug = result.repo
-
-    if (result.reason === 'starred') {
-      record('starred', '', false)
-      return { ok: true, reason: 'starred', vars }
-    }
-
-    record(result.reason, '', false)
-    appendLog({
-      at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
-      text: `GitHub star 核对未通过（${result.reason}）：${vars.user || username}`, ok: false, kind: 'join-approval',
-    })
-    logger.info(`qq-free star: 未通过（${result.reason}）${vars.user || username}`)
-    return { ok: false, reason: result.reason, vars }
-  }
-
-  /** GitHub star 未通过时在群里给对方提示（只在最终判定不入群时才发，避免和其它条件冲突）。 */
-  async function sendStarFailNotice(entry, starResult) {
-    const vars = starResult?.vars ?? {}
-    let message
-    if (starResult?.reason === 'need-username') message = renderStarText(liveConfig.joinStarTextNeedUsername, vars)
-    else if (starResult?.reason === 'user-missing') message = renderStarText(liveConfig.joinStarTextUserMissing, vars)
-    else if (starResult?.reason === 'not-starred') message = renderStarText(liveConfig.joinStarTextNeedStar, vars)
-    else if (starResult?.reason === 'bad-repo') message = '本群的 GitHub 项目链接没配置好，请联系管理员。'
-    else message = `核对 GitHub 时出错：${starResult?.error || '网络异常'}，请稍后再申请。`
-    return sendStarNotice(entry, message)
-  }
-
-  /** 在群里发一条 star 审核提示；失败只记日志（不影响入群申请继续转人工）。 */
-  async function sendStarNotice(entry, text) {
-    try {
-      await sendText(
-        { scope: 'group', openid: entry.groupOpenid, name: '入群 Star 审核' },
-        text,
-        { kind: 'join-star', ignoreDailyLimit: true, ignoreBlock: true },
-      )
-      return true
-    } catch (error) {
-      logger.warn(`qq-free star: 群内提示发送失败 ${error instanceof Error ? error.message : String(error)}`)
-      return false
-    }
-  }
-
-  function joinAnswersMatch(rule, entry) {
-    const expected = normalizeAnswer(rule.answer)
+  function joinAnswersMatch(rule, entry) {    const expected = normalizeAnswer(rule.answer)
     if (expected.length === 0) return false
     const candidates = [entry.verifyMessage]
     for (const qa of entry.verifyQa ?? []) candidates.push(qa.answer)
     return candidates.some((value) => normalizeAnswer(value) === expected)
   }
 
-  async function autoApproveJoinRequest(entry, reason = '入群问答答案正确') {
+  async function autoApproveJoinRequest(entry) {
     const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
     await groupApi('POST', `${groupPath}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
       op: 'approve',
@@ -2900,50 +2207,11 @@ export async function apply(ctx, config) {
       scope: 'group',
       openid: entry.groupOpenid,
       name: '入群审批',
-      text: `自动通过 ${entry.username || entry.memberOpenid}（${reason}）`,
+      text: `自动通过 ${entry.username || entry.memberOpenid}（入群问答答案正确）`,
       ok: true,
       kind: 'join-approval',
     })
-    logger.info(`qq-free: 已自动通过 ${entry.username || entry.memberOpenid}（${reason}）`)
-  }
-
-  /**
-   * 名单制「名单外自动拒绝」。
-   * @returns {Promise<boolean>} 是否真的拒绝了（false = 调用失败，已转人工）
-   */
-  async function autoRejectJoinRequest(entry, reason = '不在名单内') {
-    const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
-    try {
-      await groupApi('POST', `${groupPath}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
-        op: 'decline',
-        ...(entry.joinRequestId ? { join_request_id: entry.joinRequestId } : {}),
-        reject_reason: String(reason).slice(0, 200),
-      })
-    } catch (error) {
-      logger.warn(`qq-free: 自动拒绝入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
-      return false
-    }
-    state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
-    state.lastApproval = {
-      at: new Date().toISOString(),
-      operator: '名单制',
-      action: 'decline',
-      memberOpenid: entry.memberOpenid,
-      username: entry.username,
-      groupOpenid: entry.groupOpenid,
-    }
-    persistState()
-    appendLog({
-      at: new Date().toISOString(),
-      scope: 'group',
-      openid: entry.groupOpenid,
-      name: '入群审批',
-      text: `自动拒绝 ${entry.username || entry.memberOpenid}（${reason}）`,
-      ok: true,
-      kind: 'join-approval',
-    })
-    logger.info(`qq-free: 已自动拒绝 ${entry.username || entry.memberOpenid}（${reason}）`)
-    return true
+    logger.info(`qq-free: 入群问答匹配，已自动通过 ${entry.username || entry.memberOpenid}`)
   }
 
   function queueJoinRequest(entry) {
@@ -2963,11 +2231,7 @@ export async function apply(ctx, config) {
 
   async function recordJoinRequest(data) {
     const groupOpenid = String(data.group_openid ?? '')
-    // 名单链接是独立开关：这个群没打开「入群申请处理」也要按名单放行，
-    // 否则用户在名单里却因为群功能没开而被挡在门外。
-    const whitelistRule = getJoinWhitelistRule(groupOpenid)
-    // 群功能「入群申请处理」关着、又没开名单制：不自动批，但「入群申请通知」和人工审批照常走
-    const joinRequestBlocked = isGroupFeatureBlocked(groupOpenid, 'joinRequest')
+    if (isGroupFeatureBlocked(groupOpenid, 'joinRequest')) return
     const entry = {
       groupOpenid,
       memberOpenid: String(data.member_openid ?? ''),
@@ -2990,155 +2254,53 @@ export async function apply(ctx, config) {
     if (entry.groupOpenid.length === 0 || entry.memberOpenid.length === 0) return
     // 先补 QQ号/资料卡等级：等级门槛和入群问答都要用到
     await enrichJoinRequest(entry).catch(() => {})
-
-    // 先把所有开了的审核条件都算出来，**全部通过才自动同意**。
-    // 群功能「入群申请处理」关着、也没开名单制 → 不做任何自动判定，只走通知 + 人工。
-    const autoAuditOn = joinRequestBlocked !== true || whitelistRule !== null
-    const starRule = autoAuditOn ? getJoinStarRule(entry.groupOpenid) : null
-    const levelRule = autoAuditOn ? getJoinLevelRule(entry.groupOpenid) : null
-    const answerRule = autoAuditOn ? getJoinAnswerRule(entry.groupOpenid) : null
+    const levelRule = getJoinLevelRule(entry.groupOpenid)
+    const answerRule = getJoinAnswerRule(entry.groupOpenid)
     const answerOk = answerRule !== null && joinAnswersMatch(answerRule, entry)
-    const levelKnown = qqLevelKnown(entry.qqLevel)
-    const levelOk = levelRule !== null && levelKnown && Number(entry.qqLevel) >= levelRule.minLevel
-
-    // 名单制判定：名单命中 / 名单外（命中时 inList=true）
-    let inList = false
-    let whitelistChecked = false
-    let whitelistError = ''
-    if (whitelistRule !== null) {
-      whitelistChecked = true
+    const levelOk = levelRule !== null
+      && Number.isFinite(Number(entry.qqLevel)) && Number(entry.qqLevel) > 0
+      && Number(entry.qqLevel) >= levelRule.minLevel
+    // 开了等级门槛：必须先达到等级；如果同时开了问答自动通过，还要答案正确。
+    // 没开等级门槛：保持原来的「答案正确就直接同意」。
+    const autoApprove = levelRule !== null
+      ? (levelOk && (answerRule === null || answerOk))
+      : answerOk
+    if (autoApprove) {
       try {
-        const verdict = await joinWhitelist.match(entry.groupOpenid, entry.qq)
-        inList = verdict.matched === true
-        state.lastWhitelistAudit = {
-          at: new Date().toISOString(),
-          groupOpenid: entry.groupOpenid,
-          memberOpenid: entry.memberOpenid,
-          username: entry.username || '',
-          qq: entry.qq,
-          result: verdict.matched ? 'in-list' : (verdict.reason === 'no-qq' ? 'no-qq' : 'not-in-list'),
-          count: verdict.count,
-        }
-        persistState()
-      } catch (error) {
-        // 名单拉不到：不能当成「名单外」把人拒了，按「不管」处理
-        whitelistError = error instanceof Error ? error.message : String(error)
-        logger.warn(`qq-free whitelist: 名单核对出错，转人工 ${whitelistError}`)
-      }
-    }
-
-    const name = entry.username || entry.memberOpenid
-    const logDecision = (text) => {
-      appendLog({
-        at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
-        text, ok: true, kind: 'join-approval',
-      })
-    }
-
-    /**
-     * 判定顺序（按用户要求）：
-     *   1. 名单制开着：名单外 → 按群设置处理（ignore=不管 / reject=自动拒绝），不再看其它条件
-     *   2. 名单外但名单拉取失败 → 不管（不能因为链接挂了把所有人都拒了）
-     *   3. 所有开了的审核条件（名单 / 问答 / 等级 / star）**全部通过** → 自动同意
-     *   4. 任一条件没通过 → 不拒绝、不自动同意，转人工
-     */
-    if (whitelistChecked && !inList && whitelistError.length === 0) {
-      if (whitelistRule.outside === 'reject') {
-        const rejected = await autoRejectJoinRequest(entry, '不在名单内')
-        state.lastWhitelistAudit.result = rejected ? 'rejected' : 'reject-failed'
-        persistState()
-        if (rejected) return
-        // 拒绝接口失败：不要把申请扔掉，转人工
-        queueJoinRequest(entry)
-        return
-      }
-      logDecision(`${name} 不在名单内，按群设置「不管」，转人工`)
-      logger.info(`qq-free: ${name} 不在名单内（不管），转人工`)
-      queueJoinRequest(entry)
-      return
-    }
-
-    // star 审核：开着就去核对（结果参与「全部通过」判断，这里不自己同意、也不发提示）
-    let starOk = true
-    let starResult = null
-    if (starRule !== null) {
-      try {
-        starResult = await auditJoinStar(entry, starRule)
-        starOk = starResult?.ok === true
-        if (starOk) state.statsGitHub.approved += 1
-        else state.statsGitHub.warned += 1
-        persistState()
-      } catch (error) {
-        logger.warn(`qq-free star: 审核出错，转人工 ${error instanceof Error ? error.message : String(error)}`)
-        starOk = false
-        starResult = { ok: false, reason: 'error' }
-      }
-    }
-
-    const conditions = []
-    if (whitelistChecked && whitelistError.length === 0) conditions.push({ key: '名单', ok: inList })
-    if (answerRule !== null) conditions.push({ key: '入群问答', ok: answerOk })
-    if (levelRule !== null) conditions.push({ key: 'QQ 等级', ok: levelOk })
-    if (starRule !== null) conditions.push({ key: 'GitHub star', ok: starOk })
-    const failed = conditions.filter((item) => item.ok !== true)
-    // 没有任何审核条件：不自动批，转人工（否则会变成「什么都同意」）
-    const allOk = conditions.length > 0 && failed.length === 0
-
-    if (allOk) {
-      const reason = conditions.map((item) => item.key).join(' + ')
-      try {
-        await autoApproveJoinRequest(entry, `全部条件通过（${reason}）`)
-        if (whitelistChecked) rememberWhitelistApproval(entry.groupOpenid, entry.memberOpenid)
-        persistState()
+        await autoApproveJoinRequest(entry)
         return
       } catch (error) {
         logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
-        queueJoinRequest(entry)
-        return
       }
     }
-
-    // 有没通过的条件（或根本没条件）：不拒绝、转人工。star 没过就在群里按文案提示对方一次。
-    if (starRule !== null && starOk !== true) await sendStarFailNotice(entry, starResult)
-    if (conditions.length === 0) {
-      logger.info(`qq-free: ${name} 该群没开任何自动审核规则，转人工`)
-      queueJoinRequest(entry)
-      return
-    }
-    logDecision(`${name} 未通过：${failed.map((item) => item.key).join('、')}，不自动同意，转人工`)
-    logger.info(`qq-free: ${name} 未通过 ${failed.map((item) => item.key).join('、')}，转人工`)
     queueJoinRequest(entry)
   }
 
   /**
    * 申请人的 QQ 资料卡等级。
    * 资料卡（`get_stranger_info`）对陌生人也能查，所以申请人**没入群也能看到等级**；
-   * 只要 OneBot 连着、并且拿到了 QQ 号就行。
+   * 只要 NapCat 连着、并且拿到了 QQ 号就行。
    * @returns {Promise<boolean>} 是否拿到了等级
    */
   async function fetchStrangerLevel(entry) {
     if (napcatClient.status().connected !== true) return false
     const qq = String(entry.qq ?? '').trim()
     if (!/^\d{5,}$/.test(qq)) return false
-    if (qqLevelKnown(entry.qqLevel)) return true
+    if (Number(entry.qqLevel) > 0) return true
     // 先看本地缓存（同一个 QQ 不重复查）
-    const cached = state.napcatLevels?.[qq]
-    if (qqLevelKnown(cached)) {
-      entry.qqLevel = Number(cached)
+    const cached = Number(state.napcatLevels?.[qq])
+    if (Number.isFinite(cached) && cached > 0) {
+      entry.qqLevel = cached
       return true
     }
     try {
       const stranger = await napcatClient.getStrangerInfo(qq)
-      const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
-      if (raw !== undefined && raw !== null && raw !== '') {
-        const value = Number(raw)
-        // 0 也是有效等级（新号/活跃天数不足）：照样记下来显示「Lv 0」，不再当成「未知」
-        if (Number.isFinite(value) && value >= 0) {
-          entry.qqLevel = value
-          state.napcatLevels[qq] = value
-          persistState()
-          return true
-        }
+      const value = Number(stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level)
+      if (Number.isFinite(value) && value > 0) {
+        entry.qqLevel = value
+        state.napcatLevels[qq] = value
+        persistState()
+        return true
       }
     } catch {
       // 查不到资料卡就保持未知
@@ -3152,7 +2314,7 @@ export async function apply(ctx, config) {
     if (known) {
       if (known.qq) entry.qq = String(known.qq)
       if (Number.isFinite(Number(known.level))) entry.level = Number(known.level)
-      if (qqLevelKnown(known.qqLevel)) entry.qqLevel = Number(known.qqLevel)
+      if (Number.isFinite(Number(known.qqLevel)) && Number(known.qqLevel) > 0) entry.qqLevel = Number(known.qqLevel)
     }
     if (napcatClient.status().connected === true) {
       try {
@@ -3188,24 +2350,9 @@ export async function apply(ctx, config) {
             }
           }
         }
-        // 昵称是空白/不可见字符（归一化后为空）或昵称没对上时：用「申请时间」对申请列表里的
-        // request_id（毫秒时间戳）定位同群、时间最接近的那条，避免昵称空白就永远拿不到 QQ号。
-        if (match === null) {
-          const applySeconds = joinTimeSeconds(entry.applyAt || entry.receivedAt)
-          if (applySeconds > 0) {
-            const timed = requests.filter((item) => {
-              if (targetName.length > 0 && normalizeGroupName(item.group_name) !== targetName) return false
-              const requestMs = Number(item.request_id)
-              if (!Number.isFinite(requestMs) || requestMs < 1e12) return false
-              return Math.abs(Math.floor(requestMs / 1000) - applySeconds) <= 180
-            })
-            const uins = [...new Set(timed.map(requesterUin).filter((value) => /^\d{5,}$/.test(value)))]
-            if (uins.length === 1) match = newest(timed.filter((item) => requesterUin(item) === uins[0]))
-          }
-        }
         let joinQq = match ? requesterUin(match) : ''
         if (!/^\d{5,}$/.test(joinQq) && applicant.length > 0) {
-          // 申请列表里没有时，用 OneBot 实时推送的入群申请事件补 QQ 号
+          // 申请列表里没有时，用 NapCat 实时推送的入群申请事件补 QQ 号
           const eventMatch = [...napcatEventCache.requests].reverse().find((item) => /^\d{5,}$/.test(item.userId)
             && normalizeGroupName(item.nickname) === applicant)
           if (eventMatch) joinQq = eventMatch.userId
@@ -3215,7 +2362,7 @@ export async function apply(ctx, config) {
         // 申请列表拿不到时继续用本地记录里的 QQ号
       }
     }
-    // QQ号 不管是本地记录来的还是 OneBot 来的，都查一次资料卡等级（能查资料卡就能看到，未入群也显示）
+    // QQ号 不管是本地记录来的还是 NapCat 来的，都查一次资料卡等级（能查资料卡就能看到，未入群也显示）
     await fetchStrangerLevel(entry)
     persistState()
   }
@@ -3263,9 +2410,7 @@ export async function apply(ctx, config) {
     const name = entry.username || entry.memberOpenid
     const qqLevelValue = Number(entry.qqLevel)
     const groupLevelValue = Number(entry.level)
-    const qqLevelText = qqLevelKnown(entry.qqLevel)
-      ? `Lv ${Math.round(qqLevelValue)}`
-      : '未知（OneBot 未取到资料卡）'
+    const qqLevelText = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知（NapCat 未取到资料卡）'
     const groupLevelText = Number.isFinite(groupLevelValue) ? `Lv ${groupLevelValue}` : '未入群'
     const lines = [
       '📥 新入群申请',
@@ -3286,7 +2431,7 @@ export async function apply(ctx, config) {
     return lines.join('\n')
   }
 
-  /** 官方用户信息接口里的头像：OneBot 没匹配到 QQ 号时用它兜底（失败就省略）。 */
+  /** 官方用户信息接口里的头像：NapCat 没匹配到 QQ 号时用它兜底（失败就省略）。 */
   async function fetchUserAvatar(...openids) {
     for (const openid of openids) {
       if (!openid) continue
@@ -3301,11 +2446,11 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 入群申请人的头像：优先用 OneBot 匹配到的 QQ 号拼 QQ 头像直链；
+   * 入群申请人的头像：优先用 NapCat 匹配到的 QQ 号拼 QQ 头像直链；
    * 拿不到 QQ 号时退回官方申请事件 / 用户信息接口给的头像。
    */
   async function resolveJoinAvatar(entry) {
-    // recordJoinRequest 已经补过一次 QQ号，这里只在缺的时候再查，避免重复请求 OneBot
+    // recordJoinRequest 已经补过一次 QQ号，这里只在缺的时候再查，避免重复请求 NapCat
     if (!/^\d{5,}$/.test(String(entry.qq ?? ''))) await enrichJoinRequest(entry).catch(() => {})
     const napcatAvatar = avatarFromQq(entry.qq)
     if (napcatAvatar.length > 0) return napcatAvatar
@@ -3447,173 +2592,13 @@ export async function apply(ctx, config) {
     return role === 'admin' || role === 'owner' || isOwnerMember(memberOpenid)
   }
 
-  /**
-   * 权限完整性自检：逐项探测当前群「插件需要用到的能力」是否可用。
-   *
-   * 每一项都真实调用一次接口（只读，不改群状态），把失败原因归类成用户能看懂的一句话，
-   * 用于回答「为什么这个功能没反应」。
-   */
-  async function checkGroupPermissions(groupOpenid) {
-    const saved = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid) ?? null
-    const groupName = saved?.name ?? groupOpenid
-    const checks = []
-
-    async function probe(key, label, feature, run) {
-      const started = Date.now()
-      try {
-        const detail = await run()
-        checks.push({
-          key,
-          label,
-          feature,
-          ok: true,
-          ms: Date.now() - started,
-          detail: detail === undefined || detail === null ? '' : String(detail).slice(0, 200),
-        })
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        checks.push({
-          key,
-          label,
-          feature,
-          ok: false,
-          ms: Date.now() - started,
-          error: message.slice(0, 300),
-          reason: explainPermissionError(message),
-        })
-      }
-    }
-
-    // 1. 官方群信息（群名、群主、人数）
-    await probe('group-info', '读取群信息', null, async () => {
-      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
-      return String(info?.group_name ?? info?.name ?? 'OK')
-    })
-
-    // 1.5 机器人群内状态与管理员权限（2026-12-11 官方更新：bot_state 返回 admin_permissions 等）
-    await probe('bot-state', '机器人群内状态与权限', null, async () => {
-      const st = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`)
-      rememberBotState(groupOpenid, {
-        memberOpenid: String(st?.member_openid ?? ''),
-        joinedAt: String(st?.joined_at ?? ''),
-        role: String(st?.member_role ?? ''),
-        allowProactiveMsg: typeof st?.allow_proactive_msg === 'boolean' ? st.allow_proactive_msg : undefined,
-        recvScope: String(st?.recv_msg_setting ?? ''),
-        adminPermissions: normalizeAdminPermissions(st?.admin_permissions),
-      })
-      return botStateText(st)
-    })
-
-    // 2. 群成员详情（「获取信息」命令依赖）
-    await probe('member-detail', '读取群成员资料', 'commands', async () => {
-      const owner = String(liveConfig.ownerOpenid ?? '').trim()
-      if (owner.length === 0) return '无主人 openid，跳过实测'
-      const info = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(owner)}`)
-      return String(info?.username ?? 'OK')
-    })
-
-    // 3. 群成员列表：不再自动整表加载；手动同步/加载名单走 OneBot 只读接口
-    await probe('member-list', '获取群成员列表（OneBot 只读同步）', 'commands', async () => {
-      const st = napcatClient.status()
-      if (st.connected !== true) throw new Error('OneBot 未连接')
-      return 'OneBot 已连接：可在后台手动「同步群成员 / 加载群成员名单」（不自动整表加载）'
-    })
-
-    // 4. 禁言/解除禁言（群管理依赖，常开）
-    await probe('restrict', '禁言 / 解除禁言', 'commands', async () => {
-      // 只读：查询当前禁言规则，不修改
-      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`)
-      return '可读取禁言规则'
-    })
-
-    // 5. 主动消息（入群欢迎、定时公告依赖）：bot_state 现在直接给出群主是否允许主动消息
-    await probe('proactive', '发送主动消息（欢迎/公告）', 'welcome', async () => {
-      const st = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`).catch(() => null)
-      if (st) {
-        rememberBotState(groupOpenid, {
-          allowProactiveMsg: typeof st.allow_proactive_msg === 'boolean' ? st.allow_proactive_msg : undefined,
-        })
-      }
-      if (st && st.allow_proactive_msg === false) {
-        throw new Error('群主未开启「允许机器人主动发言」（在 QQ 群设置里打开后才能发欢迎/公告）')
-      }
-      if (st && st.allow_proactive_msg === true) return '群主已允许机器人主动发言'
-      return '凭据可用（主动消息额度需实际发送才能确认）'
-    })
-
-    // 6. 入群申请处理（官方接口是 join_request_list，之前误写成 join_requests 一直 404）
-    await probe('join-request', '处理入群申请', 'joinRequest', async () => {
-      const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/join_request_list`)
-      const list = Array.isArray(data?.list) ? data.list : (Array.isArray(data?.requests) ? data.requests : [])
-      return `待处理 ${list.length} 条`
-    })
-
-    // 7. OneBot 连接（撤回复述、QQ号/等级补全依赖）
-    await probe('onebot', 'OneBot 连接（QQ号/等级/复述）', 'recall', async () => {
-      const st = napcatClient.status()
-      if (st.connected !== true) throw new Error('OneBot 未连接（请检查 LLBot 是否在线）')
-      return `已登录 ${st.loginNickname || ''} ${st.loginUser || ''}`.trim()
-    })
-
-    // 8. 撤回消息（违规内容自动撤回依赖）
-    await probe('recall-api', '撤回群消息', 'moderation', async () => {
-      if (napcatClient.status().connected === true) return 'OneBot 可用作兜底'
-      await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
-      return '仅官方接口可用'
-    })
-
-    // 汇总：把失败的项按功能归组，给出「哪项能力没开」
-    const failed = checks.filter((item) => item.ok !== true)
-    const missing = [...new Set(failed.map((item) => item.reason).filter(Boolean))]
-    const enabledFeatures = GROUP_FEATURES.filter((feature) => featureEnabled(groupOpenid, feature))
-    const lines = [
-      `🔧 权限完整性自检：${groupName}`,
-      `已开启功能：${enabledFeatures.length > 0 ? enabledFeatures.join('、') : '（全部关闭）'}`,
-      '常开能力：获取信息、群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回）',
-      '',
-    ]
-    for (const item of checks) {
-      lines.push(`${item.ok ? '✅' : '❌'} ${item.label}${item.detail ? ` — ${item.detail}` : ''}${item.ok ? '' : ` — ${item.reason}`}`)
-    }
-    if (missing.length > 0) {
-      lines.push('', '需要处理：')
-      for (const item of missing) lines.push(`· ${item}`)
-    } else {
-      lines.push('', '结论：本群该用到的权限都正常。')
-    }
-    return {
-      groupOpenid,
-      groupName,
-      checks,
-      missing,
-      enabledFeatures,
-      text: lines.join('\n'),
-      ok: missing.length === 0,
-    }
-  }
-
-  /** 把接口报错翻译成「缺什么权限」。 */
-  function explainPermissionError(message) {
-    const text = String(message ?? '')
-    if (/群主未开启|未开启.*主动发言/.test(text)) return '群主未在群设置里开启「允许机器人主动发言」'
-    if (/11253|没有.*权限|permission|forbidden|403/i.test(text)) return '缺少该接口权限（QQ 开放平台未开通）'
-    if (/40034105|主动消息/.test(text)) return '缺少「主动消息」权限/额度（QQ 开放平台）'
-    if (/40054002|禁言/.test(text)) return '机器人在本群被禁言'
-    if (/未连接|OneBot/.test(text)) return 'OneBot 未连接'
-    if (/群名没有对上/.test(text)) return '群名与 OneBot 群不匹配'
-    if (/11001|不支持的调用/.test(text)) return '平台不支持该接口调用（接口地址或能力已变更）'
-    if (/超时|timeout/i.test(text)) return '接口超时（网络或平台限流）'
-    if (/401|token/i.test(text)) return '机器人凭据失效（appId/appSecret）'
-    return '接口调用失败'
-  }
-
   async function groupInfoReply(groupOpenid) {
     const saved = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid) ?? null
     let official = null
     try {
       official = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/info`)
     } catch {
-      // 群信息接口可能需要内邀权限，退回 OneBot / 本地信息
+      // 群信息接口可能需要内邀权限，退回 NapCat / 本地信息
     }
     let napcatDetail = null
     let napcatInfo = null
@@ -3636,10 +2621,15 @@ export async function apply(ctx, config) {
           } catch {
             // 部分 OneBot 实现没有 get_group_info
           }
+          try {
+            napcatMembers = await napcatClient.listMembers(groupId)
+          } catch {
+            // 成员列表失败时用资料里的 memberNum
+          }
         }
       }
     } catch {
-      // OneBot 不可用时完全退回官方/本地
+      // NapCat 不可用时完全退回官方/本地
     }
     const name = String(napcatInfo?.group_name ?? napcatDetail?.groupName ?? official?.group_name ?? official?.name ?? saved?.name ?? '').trim() || '未知'
     // 建群时间：优先 OneBot 群资料（groupCreateTime / group_create_time），官方接口不开放时这就是唯一来源
@@ -3660,71 +2650,11 @@ export async function apply(ctx, config) {
       `群成员：${memberCount !== null ? `${memberCount} 人` : '未知'}`,
       `群 openid：${groupOpenid}`,
     ]
-    // 2026-12-11 起官方群信息接口带 owner_openid（群主）；旧字段 group_founder_openid 兜底
-    const ownerOpenid = String(official?.owner_openid ?? official?.group_founder_openid ?? '').trim()
-    if (ownerOpenid.length > 0) lines.push(`群主 openid：${ownerOpenid}`)
-    const botState = state.botStates?.[groupOpenid]
-    if (botState && typeof botState === 'object') {
-      lines.push(`机器人：${botStateText({
-        member_role: botState.role,
-        allow_proactive_msg: botState.allowProactiveMsg,
-        recv_msg_setting: botState.recvScope,
-        admin_permissions: botState.adminPermissions,
-      })}`)
-    }
-    // 2026-12-11 新增「查询群公告列表」：顺手显示最新一条（没有权限/接口不可用时省略）
-    try {
-      const ann = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/announces?limit=1`)
-      const first = Array.isArray(ann?.announces) ? ann.announces[0] : null
-      if (first) {
-        const kind = first.type === 'instruction' ? '入群须知' : '群公告'
-        const text = String(first.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
-        const date = String(first.publish_time ?? '').replace('T', ' ').slice(0, 16)
-        lines.push(`最新${kind}：${text || '（无文字）'}${date ? `（${date}）` : ''}`)
-      }
-    } catch {
-      // 没有公告接口权限时省略
-    }
-    return lines.join('\n')
-  }
-
-  /** 查询群公告列表（官方 2026-12-11 新增接口）：只读展示最新 5 条，含入群须知。 */
-  async function groupAnnouncementsReply(groupOpenid) {
-    const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/announces?limit=5`)
-    const list = Array.isArray(data?.announces) ? data.announces : []
-    if (list.length === 0) return '📢 群公告：当前群没有公告或入群须知。'
-    const lines = [`📢 群公告（${list.length} 条）`]
-    list.forEach((item, index) => {
-      const kind = item?.type === 'instruction' ? '入群须知' : '公告'
-      const pinned = item?.pinned === true ? '📌置顶 ' : ''
-      const content = String(item?.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
-      const images = Array.isArray(item?.images) ? item.images.length : 0
-      const meta = [
-        String(item?.publish_time ?? '').replace('T', ' ').slice(0, 16),
-        String(item?.publisher_name ?? '').trim() ? `发布人：${String(item.publisher_name).trim()}` : '',
-        Number(item?.read_count) > 0 ? `已读 ${Number(item.read_count)}` : '',
-      ].filter(Boolean).join(' · ')
-      lines.push(`${index + 1}. [${kind}]${pinned}${content || '（无文字）'}${images > 0 ? `（${images} 张图）` : ''}${meta ? `\n   ${meta}` : ''}`)
-    })
-    if (String(data?.next_cursor ?? '').length > 0) lines.push('（还有更多公告，仅显示最新 5 条）')
+    if (official?.group_founder_openid) lines.push(`群主 openid：${official.group_founder_openid}`)
     return lines.join('\n')
   }
 
   const verificationTimers = new Map()
-  /**
-   * 名单链接已经放行的人（groupOpenid:memberOpenid → 放行时间）。
-   * 入群事件比申请事件晚到，这里留个记号，让入群人机验证直接跳过这个人。
-   */
-  const whitelistApprovedMembers = new Map()
-  /** 放行记号只留 10 分钟：入群事件正常几秒内就到，太久没来就不用再等。 */
-  const WHITELIST_APPROVAL_TTL_MS = 10 * 60_000
-  function rememberWhitelistApproval(groupOpenid, memberOpenid) {
-    const now = Date.now()
-    for (const [key, at] of whitelistApprovedMembers) {
-      if (now - at > WHITELIST_APPROVAL_TTL_MS) whitelistApprovedMembers.delete(key)
-    }
-    whitelistApprovedMembers.set(verificationKey(groupOpenid, memberOpenid), now)
-  }
 
   function verificationKey(groupOpenid, memberOpenid) {
     return `${groupOpenid}:${memberOpenid}`
@@ -3792,61 +2722,45 @@ export async function apply(ctx, config) {
     clearVerification(entry)
     const action = joinVerifyFailAction()
     let ok = true
-    let detail = ''
     if (action === 'mute') {
       const minutes = joinVerifyMuteMinutes()
-      const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
-      const member = {
-        op: 'add',
-        member_openid: entry.memberOpenid,
-        mute_expire_at: new Date(Date.now() + minutes * 60_000).toISOString(),
-      }
       try {
-        await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [member] })
+        await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/restrict_chat_setting`, {
+          members: [{
+            op: 'add',
+            member_openid: entry.memberOpenid,
+            mute_expire_at: new Date(Date.now() + minutes * 60_000).toISOString(),
+          }],
+        })
       } catch (error) {
-        detail = error instanceof Error ? error.message : String(error)
-        // 同一个人之前已经有禁言记录（或被别的机器人抢先禁言）时，QQ 平台对 add 会报错，
-        // 这里按群管理里「禁言」命令同样的做法退一步用 update，避免超时该禁言却没禁上。
-        try {
-          await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [{ ...member, op: 'update' }] })
-          ok = true
-          detail = ''
-        } catch (retryError) {
-          ok = false
-          detail = detail.length > 0 ? detail : (retryError instanceof Error ? retryError.message : String(retryError))
-        }
+        ok = false
+        logger.warn(`qq-free: 验证失败禁言失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      if (!ok) logger.warn(`qq-free: 验证失败禁言失败 ${detail}`)
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
-        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? `已禁言 ${minutes} 分钟` : `禁言 ${minutes} 分钟失败`}${ok ? '' : `：${detail}`}`,
+        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? `已禁言 ${minutes} 分钟` : `禁言 ${minutes} 分钟失败`}`,
         ok, kind: 'join-verify',
-        ...(ok ? {} : { error: detail }),
       })
     } else {
       try {
         await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/batch_remove_members`, { member_openids: [entry.memberOpenid] })
       } catch (error) {
         ok = false
-        detail = error instanceof Error ? error.message : String(error)
-        logger.warn(`qq-free: 验证失败踢人失败 ${detail}`)
+        logger.warn(`qq-free: 验证失败踢人失败 ${error instanceof Error ? error.message : String(error)}`)
       }
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
-        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? '已移出群聊' : `移出群聊失败：${detail}`}`,
+        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? '已移出群聊' : '移出群聊失败'}`,
         ok, kind: 'join-verify',
-        ...(ok ? {} : { error: detail }),
       })
     }
     if (reason) {
       try {
-        const note = ok ? '' : `\n（执行失败：${detail}；请管理员手动处理）`
-        await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' }, `${joinVerifyFailureText(entry, reason)}${note}`, { kind: 'join-verify', ignoreDailyLimit: true })
+        await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' }, joinVerifyFailureText(entry, reason), { kind: 'join-verify', ignoreDailyLimit: true })
       } catch {
         // ignore
       }
     }
-    return ok
   }
 
   function scheduleVerification(entry) {
@@ -3873,52 +2787,45 @@ export async function apply(ctx, config) {
   async function isGroupAllMuted(groupOpenid) {
     try {
       const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`)
-      return isMuteRuleActive(data?.global_rule)
+      const rule = data?.global_rule ?? {}
+      const mode = String(rule.mode ?? 'none')
+      if (mode.length === 0 || mode === 'none') return false
+      const now = new Date()
+      const nowMinute = now.getHours() * 60 + now.getMinutes()
+      const parseClock = (value) => {
+        const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? ''))
+        return match ? Number(match[1]) * 60 + Number(match[2]) : null
+      }
+      const inClockRange = (start, end) => {
+        if (start === null || end === null) return false
+        if (start <= end) return nowMinute >= start && nowMinute < end
+        return nowMinute >= start || nowMinute < end
+      }
+      const weekday = now.getDay() === 0 ? 7 : now.getDay()
+      const recurring = Array.isArray(rule.recurring_rules) ? rule.recurring_rules : []
+      if (recurring.length > 0) {
+        return recurring.some((item) => {
+          if (item.enabled === false) return false
+          const days = Array.isArray(item.weekdays) ? item.weekdays.map(Number) : []
+          if (days.length > 0 && !days.includes(weekday)) return false
+          return inClockRange(parseClock(item.start_time), parseClock(item.end_time))
+        })
+      }
+      const schedules = Array.isArray(rule.schedule_rules) ? rule.schedule_rules : []
+      if (schedules.length > 0) {
+        return schedules.some((item) => {
+          if (item.enabled === false) return false
+          const start = Date.parse(String(item.start_time ?? item.start_at ?? ''))
+          const end = Date.parse(String(item.end_time ?? item.end_at ?? ''))
+          if (!Number.isFinite(start) || !Number.isFinite(end)) return false
+          return Date.now() >= start && Date.now() < end
+        })
+      }
+      return true
     } catch {
       // 查不到禁言状态时按未禁言处理，避免把新成员一直挂着
       return false
     }
-  }
-
-  /**
-   * 群级禁言规则当前是否生效（官方 GET restrict_chat_setting 的 global_rule）：
-   *   mode=always 始终禁言；mode=schedule 时定时/周期规则命中才算禁言。
-   * 定时（schedule_rules）和周期（recurring_rules）可能同时存在，任一命中即生效。
-   */
-  function isMuteRuleActive(rule) {
-    const mode = String(rule?.mode ?? 'none')
-    if (mode.length === 0 || mode === 'none') return false
-    if (mode === 'always' || mode === 'all') return true
-    const now = new Date()
-    const nowMinute = now.getHours() * 60 + now.getMinutes()
-    const parseClock = (value) => {
-      const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? ''))
-      return match ? Number(match[1]) * 60 + Number(match[2]) : null
-    }
-    const inClockRange = (start, end) => {
-      if (start === null || end === null) return false
-      if (start <= end) return nowMinute >= start && nowMinute < end
-      return nowMinute >= start || nowMinute < end
-    }
-    const weekday = now.getDay() === 0 ? 7 : now.getDay()
-    const recurring = Array.isArray(rule?.recurring_rules) ? rule.recurring_rules : []
-    const schedules = Array.isArray(rule?.schedule_rules) ? rule.schedule_rules : []
-    // mode=schedule 但没有规则：不算禁言（以前这里会当成一直禁言，导致新成员永远被挂着）
-    if (recurring.length === 0 && schedules.length === 0) return false
-    const recurringActive = recurring.some((item) => {
-      if (item.enabled === false) return false
-      const days = Array.isArray(item.weekdays) ? item.weekdays.map(Number) : []
-      if (days.length > 0 && !days.includes(weekday)) return false
-      return inClockRange(parseClock(item.start_time), parseClock(item.end_time))
-    })
-    if (recurringActive) return true
-    return schedules.some((item) => {
-      if (item.enabled === false) return false
-      const start = Date.parse(String(item.start_time ?? item.start_at ?? ''))
-      const end = Date.parse(String(item.end_time ?? item.end_at ?? ''))
-      if (!Number.isFinite(start) || !Number.isFinite(end)) return false
-      return Date.now() >= start && Date.now() < end
-    })
   }
 
   async function startJoinVerification(data, options = {}) {
@@ -3929,17 +2836,6 @@ export async function apply(ctx, config) {
     if (isGroupFeatureBlocked(groupOpenid, 'joinVerify')) return
     // 机器人自己被拉群不验证；其他新成员（包括主人/代管/管理员）都进入验证
     if (data.bot === true) return
-    // 名单链接放行过的人不再做人机验证：名单里是管理员明确放行的人，
-    // 再让他输验证码、超时还要被禁言/踢出，等于白名单白写了。
-    if (whitelistApprovedMembers.has(verificationKey(groupOpenid, memberOpenid))) {
-      whitelistApprovedMembers.delete(verificationKey(groupOpenid, memberOpenid))
-      appendLog({
-        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
-        text: `${String(data.username ?? data.member_nickname ?? memberOpenid)} 在名单链接里，已放行、跳过人机验证`,
-        ok: true, kind: 'join-verify',
-      })
-      return
-    }
     const name = String(data.username ?? data.member_nickname ?? '新成员')
     if (options.skipMuteCheck !== true && await isGroupAllMuted(groupOpenid)) {
       state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== groupOpenid || item.memberOpenid !== memberOpenid)
@@ -4015,14 +2911,14 @@ export async function apply(ctx, config) {
     }
   }
 
-  async function recallGroupMessage(groupOpenid, messageId, label = '撤回未验证成员消息') {
+  async function recallGroupMessage(groupOpenid, messageId) {
     const id = String(messageId ?? '')
     if (id.length === 0) return false
     try {
       await groupApi('DELETE', `/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(id)}`)
       return true
     } catch (error) {
-      logger.warn(`qq-free: ${label}失败 ${error instanceof Error ? error.message : String(error)}`)
+      logger.warn(`qq-free: 撤回未验证成员消息失败 ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
   }
@@ -4073,21 +2969,9 @@ export async function apply(ctx, config) {
       return {
         handled: true,
         reply: joinVerifyFailAction() === 'mute'
-          ? `验证失败 2 次，正在将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
-          : `验证失败 2 次，正在将 ${name} 移出群聊。`,
-        // 处罚结果要回写到群里：禁言/踢人失败时管理员才知道得手动处理
-        afterReply: async () => {
-          const ok = await penalizeUnverified(entry)
-          if (ok === false) {
-            try {
-              await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' },
-                `⚠️ ${name} 的验证失败处理没有执行成功（${joinVerifyFailAction() === 'mute' ? '禁言' : '移出群聊'}），请管理员手动处理。`,
-                { kind: 'join-verify', ignoreDailyLimit: true })
-            } catch {
-              // ignore
-            }
-          }
-        },
+          ? `验证失败 2 次，已将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
+          : `验证失败 2 次，已将 ${name} 移出群聊。`,
+        afterReply: async () => { await penalizeUnverified(entry) },
       }
     }
     return {
@@ -4251,8 +3135,8 @@ export async function apply(ctx, config) {
     if (cleanupBusy) return { skipped: true }
     if (!force && liveConfig.inactiveCleanupEnabled !== true) return { skipped: true }
     const enabledGroups = (Array.isArray(liveConfig.inactiveCleanupGroups) ? liveConfig.inactiveCleanupGroups : [])
-      // 沉默清理属于「群管理」能力：常开，只排除「全部屏蔽」的群
-      .filter((groupOpenid) => !isGroupAllBlocked(groupOpenid))
+      // 沉默清理属于「群管理命令」能力：该群没开启就跳过
+      .filter((groupOpenid) => featureEnabled(groupOpenid, 'commands'))
     if (enabledGroups.length === 0) return { skipped: true }
     cleanupBusy = true
     const now = new Date()
@@ -4306,7 +3190,7 @@ export async function apply(ctx, config) {
               groupResult.warning = '官方成员列表为空，改用本地已知成员'
             }
           }
-          // 等级以 OneBot 识别到的「本群等级」为准：一次拉全群名单，避免逐个请求
+          // 等级以 NapCat 识别到的「本群等级」为准：一次拉全群名单，避免逐个请求
           let napcatMembers = null
           try {
             napcatMembers = await napcatRosterForLevels(groupOpenid)
@@ -4324,7 +3208,7 @@ export async function apply(ctx, config) {
             const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
             const levelRaw = member.level ?? member.member_level ?? member.group_level ?? record?.level
             let level = Number(levelRaw)
-            // 官方接口没有等级、本地也还没同步到：用 OneBot 的成员列表识别真实本群等级
+            // 官方接口没有等级、本地也还没同步到：用 NapCat 的成员列表识别真实本群等级
             if (!Number.isFinite(level) && Array.isArray(napcatMembers) && napcatMembers.length > 0) {
               const napcatLevel = napcatLevelForMember(napcatMembers, groupOpenid, memberOpenid, member.username)
               if (Number.isFinite(napcatLevel)) {
@@ -4333,7 +3217,7 @@ export async function apply(ctx, config) {
               }
             }
             if (!Number.isFinite(level)) {
-              // OneBot 也识别不到时，才退回本地发言次数估算：少于 10 条按 1 级
+              // NapCat 也识别不到时，才退回本地发言次数估算：少于 10 条按 1 级
               level = (Number(member.local_count) || 0) >= 10 ? 2 : 1
               groupResult.unknownLevel += 1
             }
@@ -4418,24 +3302,13 @@ export async function apply(ctx, config) {
     return `累计 ${Number(record.points) || 0} 积分 · 已签到 ${Number(record.days) || 0} 次`
   }
 
-  /** 「这张图出自哪」：角色 + 作品，两个都没有就返回空串。 */
-  function checkinCaption(record) {
-    const character = String(record?.character ?? '').trim()
-    const work = String(record?.work ?? '').trim()
-    if (character.length > 0 && work.length > 0) return `🎴 出自《${work}》· ${character}`
-    if (character.length > 0) return `🎴 ${character}`
-    if (work.length > 0) return `🎴 出自《${work}》`
-    return ''
-  }
-
   /** 「签到」/「@机器人 签到」：每天一次，随机 +1~5 积分；被全部屏蔽的群不响应。 */
   async function handleCheckIn(data) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const memberOpenid = String(data.author?.member_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
     const text = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at[^>]*>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, '')
       .trim()
@@ -4448,18 +3321,7 @@ export async function apply(ctx, config) {
     const name = String(data.author?.member_nickname ?? data.author?.username ?? '').trim()
       || memberDisplayName('', memberOpenid)
     if (record.lastDate === dateKeyValue) {
-      // 当天重复签到：图**沿用**那天已经发过的那张，不再找新图
-      const againImage = await checkinImageForRecord(record)
-      const againCaption = checkinCaption(record)
-      const againText = [
-        '今天已经签到过了，明天再来～',
-        `（${checkinSummary(record)}）`,
-        ...(againCaption.length > 0 ? [againCaption] : []),
-        `今日祝语：${checkinBlessing(dateKeyValue)}`,
-      ].join('\n')
-      state.checkins[key] = record
-      persistState()
-      return { text: againText, ...againImage }
+      return `今天已经签到过了，明天再来～（${checkinSummary(record)}）\n今日祝语：${checkinBlessing(dateKeyValue)}`
     }
     const gain = randomInt(1, 6)
     record.points = (Number(record.points) || 0) + gain
@@ -4469,13 +3331,7 @@ export async function apply(ctx, config) {
     record.lastAt = new Date().toISOString()
     record.groupOpenid = groupOpenid
     record.memberOpenid = memberOpenid
-    // 每次签到换一张没用过的二次元图；本次的图记在记录里，当天重复签到直接用同一张
-    record.imageUrl = ''
-    record.imageSize = null
-    record.character = ''
-    record.work = ''
     state.checkins[key] = record
-    const picture = await checkinImageForRecord(record)
     persistState()
     appendLog({
       at: new Date().toISOString(),
@@ -4486,360 +3342,7 @@ export async function apply(ctx, config) {
       ok: true,
       kind: 'checkin',
     })
-    const caption = checkinCaption(record)
-    const successText = [
-      `✅ 签到成功，今日 +${gain} 积分`,
-      checkinSummary(record),
-      ...(caption.length > 0 ? [caption] : []),
-      `今日祝语：${checkinBlessing(dateKeyValue)}`,
-    ].join('\n')
-    // 配图必须和文字在同一条消息里（由 sendReply 合成 Markdown），拿不到图就只发文字
-    return { text: successText, ...picture }
-  }
-
-  /**
-   * 赞助：群里 @机器人「赞助」、私聊直接发「赞助」都触发。
-   * 回一句「谢谢赞助」+ 收款码，图和文字合成**同一条** Markdown 消息。
-   * 这是内置行为，没有开关、不受任何群功能屏蔽影响。
-   */
-  async function handleSponsor(input) {
-    // channel 递过来的是 { scope, openid, type, data }，这里兼容直接传事件体的写法
-    const envelope = input !== null && typeof input === 'object' && input.data !== null && typeof input.data === 'object'
-      ? input
-      : null
-    const data = envelope === null ? input : envelope.data
-    if (data === null || typeof data !== 'object') return null
-    // 群里只认 @了机器人的「赞助」，别人闲聊提到这两个字不抢话
-    if (String(data.group_openid ?? data.group_id ?? '').length > 0) {
-      const mentions = Array.isArray(data.mentions) ? data.mentions : []
-      const atMe = mentions.some((mention) => mention && (mention.is_you === true || mention.bot === true))
-        || /<qqbot-at-user\b/i.test(String(data.content ?? ''))
-      const type = String(envelope?.type ?? '')
-      if (!atMe && type !== 'GROUP_AT_MESSAGE_CREATE') return null
-    }
-    const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
-    const scope = groupOpenid.length > 0 ? 'group' : 'c2c'
-    const openid = scope === 'group' ? groupOpenid : String(data.author?.user_openid ?? data.author?.id ?? '')
-    if (openid.length === 0) return null
-    const plain = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, '')
-      .trim()
-      // 群聊里没 @ 机器人就不抢话
-      .replace(/^[/／]/, '')
-    if (!/^(赞助|打赏|赞赏|捐款|投喂|请喝奶茶|赞助一下)[!！。.，,~～?？]*$/.test(plain)) return null
-    const image = await sponsorImage()
-    return {
-      text: '谢谢你！谢谢赞助——主人会拿去给机器人续命的 ( ˘ω˘ )',
-      ...image,
-    }
-  }
-
-  /** 赞助收款图：本地 assets/sponsor.webp，上传成平台素材后引用，图一定显示得出来。 */
-  async function sponsorImage() {
-    const file = join(PLUGIN_DIR, 'assets', 'sponsor.webp')
-    const size = { width: 300, height: 300 }
-    if (!existsSync(file)) return { avatar: '', avatarSize: size, avatarFile: '' }
-    const cached = state.sponsorMedia
-    if (cached !== null && typeof cached === 'object' && typeof cached.url === 'string' && cached.url.length > 0) {
-      return { avatar: cached.url, avatarSize: size, avatarFile: file }
-    }
-    try {
-      const data = readFileSync(file)
-      const uploaded = await uploadMarkdownImage({
-        apiBase: String(liveConfig.apiBase || 'https://api.sgroup.qq.com'),
-        token: await getAccessToken(liveConfig),
-        data,
-        fileName: 'sponsor.webp',
-        contentType: 'image/webp',
-      })
-      state.sponsorMedia = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
-      persistState()
-      logger.info(`qq-free: 赞助图已上传平台素材 ${uploaded.imageId}`)
-      return { avatar: uploaded.url, avatarSize: size, avatarFile: file }
-    } catch (error) {
-      logger.warn(`qq-free: 赞助图上传平台失败，改用本机地址 ${error instanceof Error ? error.message : String(error)}`)
-    }
-    // 上传失败就用本机公网地址（文件已经能通过 /checkin/ 之外的静态路由取到）
-    const base = String(siteBaseUrl() || '').trim().replace(/\/+$/, '')
-    if (/^https:\/\//i.test(base)) {
-      return { avatar: `${base}/assets/sponsor.webp`, avatarSize: size, avatarFile: file }
-    }
-    return { avatar: '', avatarSize: size, avatarFile: file }
-  }
-
-  /** 已经用过的签到配图（全局不重复：别人的签到用过的也不再发）。 */
-  function usedCheckinImages() {
-    const used = new Set()
-    for (const item of Object.values(state.checkins)) {
-      const url = String(item?.imageUrl ?? '').trim()
-      if (url.length > 0) used.add(url)
-    }
-    for (const url of state.checkinImageSeen) {
-      if (typeof url === 'string' && url.length > 0) used.add(url)
-    }
-    return used
-  }
-
-  /** 记住用过的图（滚动保留最近 500 条，避免 state 无限长大）。 */
-  function rememberCheckinImage(url) {
-    if (url.length === 0) return
-    state.checkinImageSeen = [...state.checkinImageSeen.filter((item) => item !== url), url].slice(-500)
-  }
-
-  /** 配图显示尺寸：优先用下载时量到的真实宽高。 */
-  function checkinAvatarSize(size) {
-    const width = Number(size?.width) || 0
-    const height = Number(size?.height) || 0
-    if (width <= 0 || height <= 0) return { width: 320, height: 420 }
-    return imageDisplaySize(width, height)
-  }
-
-  /** 已经发过的签到图地址（qqbot-media:// 素材引用 或 公网直链）。 */
-  function isUsableImageUrl(value) {
-    return /^(https?:|qqbot-media:)\/\//i.test(String(value ?? '').trim())
-  }
-
-  /**
-   * 给一条签到记录配图：
-   * - 记录里已经有图（当天重复签到）→ 直接用那一张，不再找新图；
-   * - 没有图（第一次签到，或升级前的旧记录）→ 找一张**没用过**的，写进记录。
-   * 找不到图就返回空 avatar，签到文字照常发。
-   * @returns {Promise<{avatar: string, avatarSize: {width: number, height: number}}>}
-   */
-  async function checkinImageForRecord(record) {
-    const existing = String(record.imageUrl ?? '').trim()
-    if (isUsableImageUrl(existing)) {
-      // 老记录里存的可能是公网直链（平台转存经常失败，图上不去）：有本地文件就补传成平台素材
-      if (!/^qqbot-media:\/\//i.test(existing)) {
-        const upgraded = await upgradeCheckinImage(record)
-        if (upgraded.length > 0) {
-          return { avatar: upgraded, avatarSize: checkinAvatarSize(record.imageSize), avatarFile: checkinImageFileFor(upgraded) }
-        }
-      }
-      return {
-        avatar: existing,
-        avatarSize: checkinAvatarSize(record.imageSize),
-        avatarFile: checkinImageFileFor(existing),
-      }
-    }
-    let picked = null
-    try {
-      // 精选池优先：checkin-pool/ 里的图是人挑过的「好看且不涩」，池子空了才走网络图源。
-      // 数据目录的池子优先（用户自己加的图），其次是插件自带的池子（随插件发布）。
-      picked = await pickCheckinImage({
-        used: usedCheckinImages(),
-        logger,
-        poolDir: [CHECKIN_POOL_DIR, BUNDLED_CHECKIN_POOL_DIR],
-      })
-    } catch (error) {
-      logger.warn(`qq-free: 签到配图获取失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (picked === null) return { avatar: '', avatarSize: { width: 320, height: 420 } }
-    // 优先传成平台素材（qqbot-media://），平台不用再去公网转存，图一定显示得出来
-    record.imageUrl = await publishCheckinImage(picked)
-    record.imageFile = checkinImageFileFor(record.imageUrl)
-    record.imageSize = { width: picked.width, height: picked.height }
-    record.character = String(picked.character ?? '').slice(0, 40)
-    record.work = String(picked.work ?? '').slice(0, 60)
-    rememberCheckinImage(picked.url)
-    if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
-    logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}${record.character ? ` · ${record.character}` : ''}`)
-    return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked), avatarFile: record.imageFile }
-  }
-
-  /**
-   * 旧记录（存的还是公网直链）补做一次素材上传：能拿到本地文件就传平台，
-   * 成功后把记录里的地址换成 qqbot-media://，以后重复签到也用新地址。
-   * @returns {Promise<string>} 新的素材引用；补不了返回空串
-   */
-  async function upgradeCheckinImage(record) {
-    const file = checkinImageFileFor(record.imageUrl)
-    if (file.length === 0) return ''
-    try {
-      const data = readFileSync(file)
-      const lower = file.toLowerCase()
-      const contentType = lower.endsWith('.png') ? 'image/png'
-        : lower.endsWith('.webp') ? 'image/webp'
-          : lower.endsWith('.gif') ? 'image/gif' : 'image/jpeg'
-      const uploaded = await uploadMarkdownImage({
-        apiBase: String(liveConfig.apiBase || 'https://api.sgroup.qq.com'),
-        token: await getAccessToken(liveConfig),
-        data,
-        fileName: `checkin-${Date.now().toString(36)}.${lower.split('.').pop()}`,
-        contentType,
-      })
-      const sha1 = createHash('sha1').update(data).digest('hex')
-      state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
-      state.checkinMedia[sha1] = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
-      state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object' ? state.checkinMediaFallback : {}
-      state.checkinMediaFallback[sha1] = file
-      record.imageUrl = uploaded.url
-      record.imageFile = file
-      logger.info(`qq-free: 旧签到配图已补传平台素材 ${uploaded.imageId}`)
-      return uploaded.url
-    } catch (error) {
-      logger.warn(`qq-free: 旧签到配图补传失败 ${error instanceof Error ? error.message : String(error)}`)
-      return ''
-    }
-  }
-
-  /** 已发布图片对应的本地文件（平台素材引用或本机链接都能反查到，用来走富媒体兜底）。 */
-  function checkinImageFileFor(url) {
-    const value = String(url ?? '').trim()
-    if (value.length === 0) return ''
-    const sha1 = Object.keys(state.checkinMedia ?? {}).find((key) => state.checkinMedia[key]?.url === value)
-    const file = sha1 !== undefined ? String(state.checkinMediaFallback?.[sha1] ?? '') : ''
-    if (file.length > 0) {
-      try {
-        if (statSync(file).isFile()) return file
-      } catch {
-        return ''
-      }
-    }
-    const match = /\/checkin\/([a-f0-9]{8,40}\.(?:jpg|jpeg|png|webp|gif))$/i.exec(value)
-    if (match === null) return ''
-    const local = join(DATA_DIR, 'checkin', match[1])
-    try {
-      return statSync(local).isFile() ? local : ''
-    } catch {
-      return ''
-    }
-  }
-
-  /** `/assets/<文件名>`：插件自带图片（赞助收款图），只放行 assets 目录里存在的文件。 */
-  function resolveAssetFile(name) {
-    const raw = String(name ?? '').trim()
-    if (!/^[a-zA-Z0-9._-]{1,60}\.(png|jpe?g|webp|gif|svg)$/i.test(raw) || raw.includes('..')) return null
-    const file = join(PLUGIN_DIR, 'assets', raw)
-    try {
-      return statSync(file).isFile() ? file : null
-    } catch {
-      return null
-    }
-  }
-
-  /** `/checkin/<文件名>` 的本地文件解析：只认 checkin 目录里的图片，挡掉 `..` 之类的路径。 */
-  function resolveCheckinImageFile(name) {
-    const raw = String(name ?? '').trim()
-    if (!/^[a-f0-9]{8,40}\.(jpg|jpeg|png|webp|gif)$/i.test(raw)) return null
-    const file = join(DATA_DIR, 'checkin', raw)
-    try {
-      return statSync(file).isFile() ? file : null
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * 把挑好的签到配图存到本地 `checkin/` 目录（内容哈希命名），再**上传到平台素材库**。
-   *
-   * 为什么必须上传：自定义 Markdown 里的公网图片要平台自己下载转存，实测除了官方文档
-   * 示例的 COS 地址，其它图床一律 `40034141 图片转存失败`，消息里只剩文字。
-   * 换成 `qqbot-media://` 引用就没有转存这一步，稳定能显示。
-   *
-   * @param {{data: Buffer, url: string, contentType: string}} picked
-   * @returns {Promise<string>} 可直接写进 Markdown 的图片地址；上传失败时退回自己的公网地址
-   */
-  async function publishCheckinImage(picked) {
-    const stored = storeCheckinImage(picked)
-    const localUrl = stored.url
-    if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return localUrl
-    const sha1 = createHash('sha1').update(picked.data).digest('hex')
-    const cached = state.checkinMedia?.[sha1]
-    if (cached && typeof cached.url === 'string' && cached.url.length > 0) {
-      state.checkinMedia[sha1] = { ...cached, at: new Date().toISOString() }
-      state.checkinMediaFallback = state.checkinMediaFallback !== null && typeof state.checkinMediaFallback === 'object' ? state.checkinMediaFallback : {}
-      state.checkinMediaFallback[sha1] = stored.file
-      return cached.url
-    }
-    try {
-      const cfg = liveConfig
-      const token = await getAccessToken(cfg)
-      const ext = picked.contentType.includes('png') ? 'png'
-        : picked.contentType.includes('webp') ? 'webp'
-          : picked.contentType.includes('gif') ? 'gif' : 'jpg'
-      const uploaded = await uploadMarkdownImage({
-        apiBase: String(cfg.apiBase || 'https://api.sgroup.qq.com'),
-        token,
-        data: picked.data,
-        fileName: `checkin-${Date.now().toString(36)}.${ext}`,
-        contentType: picked.contentType,
-      })
-      state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
-      state.checkinMedia[sha1] = { url: uploaded.url, imageId: uploaded.imageId, at: new Date().toISOString() }
-      // 素材库只留最近 60 条记录，避免 state 无限长大
-      const entries = Object.entries(state.checkinMedia).sort((left, right) => String(right[1]?.at ?? '').localeCompare(String(left[1]?.at ?? '')))
-      for (const [key] of entries.slice(60)) delete state.checkinMedia[key]
-      logger.info(`qq-free: 签到配图已上传平台素材 ${uploaded.imageId}`)
-      void pruneCheckinMedia(token, String(cfg.apiBase || 'https://api.sgroup.qq.com'))
-      return uploaded.url
-    } catch (error) {
-      logger.warn(`qq-free: 签到配图上传平台失败，改用本机地址 ${error instanceof Error ? error.message : String(error)}`)
-      return localUrl
-    }
-  }
-
-  /** 素材库单机器人上限 100 张：只保留最新的 60 张签到图，超出的删掉释放配额。 */
-  async function pruneCheckinMedia(token, apiBase) {
-    try {
-      const images = await listMarkdownImages({ apiBase, token })
-      const ours = images
-        .filter((item) => item.imageId.length > 0 && /^checkin-/i.test(item.fileName))
-        .sort((left, right) => right.createdAt - left.createdAt)
-      for (const item of ours.slice(60)) {
-        await deleteMarkdownImage({ apiBase, token, imageId: item.imageId })
-      }
-    } catch (error) {
-      logger.warn(`qq-free: 清理签到素材失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-  /**
-   * 把图片落到本地 `checkin/` 目录（内容哈希命名），并给出自己的公网直链。
-   * 这只是**兜底**：平台素材上传失败时才用它（公网图在 QQ 那边经常转存失败）。
-   * @returns {{url: string, file: string}} 本机可访问的直链 + 本地文件路径
-   */
-  function storeCheckinImage(picked) {
-    const failed = { url: picked?.url ?? '', file: '' }
-    try {
-      if (!Buffer.isBuffer(picked?.data) || picked.data.length === 0) return failed
-      const ext = picked.contentType.includes('png') ? 'png'
-        : picked.contentType.includes('webp') ? 'webp'
-          : picked.contentType.includes('gif') ? 'gif' : 'jpg'
-      const dir = join(DATA_DIR, 'checkin')
-      mkdirSync(dir, { recursive: true })
-      const digest = createHash('sha1').update(picked.data).digest('hex').slice(0, 20)
-      const file = join(dir, `${digest}.${ext}`)
-      if (!existsSync(file)) writeFileSync(file, picked.data)
-      // 只保留最近 300 张，避免无限占用磁盘
-      try {
-        const kept = readdirSync(dir)
-          .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
-          .sort((left, right) => right.at - left.at)
-        for (const item of kept.slice(300)) {
-          try { unlinkSync(join(dir, item.name)) } catch { /* ignore */ }
-        }
-      } catch {
-        // 清理失败不影响发送
-      }
-      const base = String(siteBaseUrl() || '').trim().replace(/\/+$/, '')
-      // 只有公网地址才当图床用：https 一律可以；http 只在不是内网/本机时用
-      const host = (() => {
-        try { return new URL(base).hostname } catch { return '' }
-      })()
-      const isPrivate = host.length === 0 || host === 'localhost'
-        || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
-        || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
-      if (/^https:\/\//i.test(base) || (/^http:\/\//i.test(base) && !isPrivate)) {
-        return { url: `${base}/checkin/${digest}.${ext}`, file }
-      }
-      return { url: picked?.url ?? '', file }
-    } catch (error) {
-      logger.warn(`qq-free: 签到配图落盘失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return failed
+    return `✅ 签到成功，今日 +${gain} 积分\n${checkinSummary(record)}\n今日祝语：${checkinBlessing(dateKeyValue)}`
   }
 
   async function fetchFortuneImage(groupOpenid, memberOpenid, date) {
@@ -4865,14 +3368,8 @@ export async function apply(ctx, config) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
     const memberOpenid = String(data.author?.member_openid ?? '')
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
-    const text = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[/／]\s*/, '')
-    if (!/^(今日运势|今日运程|抽运势)$/.test(text)) return null
+    const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    if (!/^[/／]?(今日运势|今日运程|抽运势)$/.test(text)) return null
     // 没开启今日运势（或整群功能关闭）时不要有任何反应；只认群功能开关
     if (!featureEnabled(groupOpenid, 'fortune')) return null
     const today = dayKey()
@@ -4923,349 +3420,6 @@ export async function apply(ctx, config) {
     return `（操作人：${operatorLabel(data)}）`
   }
 
-  /**
-   * 官方事件里的引用字段分两类，必须区分开：
-   *   - 真正能删除的**消息 id**：`message_reference.message_id`、正文 `<reply id="…"/>`
-   *   - 平台的**消息索引**：`message_scene.ext` 里的 `ref_msg_idx=REFIDX_…`
-   *     （REFIDX 只是「第几条」的索引，不能直接 DELETE，删它必被拒）
-   * 特别注意 ext 里同时有 `msg_idx`（这条指令自己）和 `ref_msg_idx`（被引用的那条），
-   * 两者绝不能混用：拿 msg_idx 去删会把「撤回」指令本身删掉。
-   */
-  function extractQuoteRef(data) {
-    const messageIds = []
-    const refIndex = ''   // ref_msg_idx：被引用那条的索引
-    let selfIndex = ''    // msg_idx：这条指令自己的索引，只用于日志，绝不拿来删
-    const addTo = (list, value) => {
-      const text = String(value ?? '').trim()
-      if (text.length === 0) return
-      if (text.length > 512) return
-      if (!list.includes(text)) list.push(text)
-    }
-    const fromObject = (value) => {
-      if (value === null || typeof value !== 'object') return
-      for (const key of ['message_id', 'msg_id']) addTo(messageIds, value[key])
-    }
-    for (const key of ['message_reference', 'reference', 'quote', 'quoted_message', 'ref_msg', 'reply_msg']) {
-      const value = data?.[key]
-      if (value !== null && typeof value === 'object') fromObject(value)
-    }
-    const content = String(data?.content ?? '')
-    for (const pattern of [
-      /<qqbot-(?:reply|quote|reference)\b[^>]*\bid="([^"]+)"/i,
-      /<reply\b[^>]*\bid="([^"]+)"/i,
-    ]) {
-      const match = pattern.exec(content)
-      if (match !== null) addTo(messageIds, match[1])
-    }
-    const ext = Array.isArray(data?.message_scene?.ext) ? data.message_scene.ext : []
-    let refIdx = ''
-    for (const item of ext) {
-      const text = String(item ?? '').trim()
-      const ref = /^ref_msg_idx=(.+)$/i.exec(text)
-      if (ref !== null) { refIdx = ref[1].trim(); continue }
-      const self = /^msg_idx=(.+)$/i.exec(text)
-      if (self !== null && selfIndex.length === 0) selfIndex = self[1].trim()
-    }
-    return {
-      messageIds,
-      indices: refIdx.length > 0 ? [refIdx] : [],
-      quoteIndex: refIdx,
-      selfIndex,
-    }
-  }
-
-  /** 兼容旧调用：只要官方给得出可删除的消息 id 就返回它。 */
-  function extractQuotedMessageId(data) {
-    return extractQuoteRef(data).messageIds[0] ?? ''
-  }
-
-  /** 「撤回」类指令文本（允许结尾标点、允许带前导 /）。 */
-  function isRecallCommandText(text) {
-    return /^[/／]?\s*(撤回|撤回消息|撤回这条|撤回本条|撤回一下|撤一下|删除这条|删掉这条|删这条)\s*[。.!！~～]*$/
-      .test(String(text ?? '').trim())
-  }
-
-  /** 这条消息是否带了「引用/回复」标记。 */
-  function looksLikeQuote(data) {
-    const ref = extractQuoteRef(data)
-    if (ref.messageIds.length > 0 || ref.indices.length > 0) return true
-    const source = String(data?.message_scene?.source ?? '').toUpperCase()
-    if (source === 'QUOTE' || source === 'REPLY' || source === 'REFERENCE') return true
-    return /<(?:qqbot-)?reply\b/i.test(String(data?.content ?? ''))
-  }
-
-  /**
-   * OneBot 只做识别：在 OneBot 收到的消息里找到这条「撤回」指令，读它 `reply` 段里
-   * 被引用那条消息的**真实 message_id**（OneBot 的 id 是能直接 delete_msg 的整数）。
-   *
-   * 不依赖「QQ号匹配」——群名片/昵称经常和 openid 对不上，硬按 QQ 过滤会一条都找不到。
-   * 匹配顺序：同群 + 带 reply 段 + 文本像「撤回」→ 时间最近的。
-   * @returns {{id: string, reason: string}} id 为空时 reason 说明卡在哪一步
-   */
-  async function findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content, at }) {
-    if (napcatClient.status().connected !== true) return { id: '', reason: 'OneBot 未连接' }
-    const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-    if (!groupTarget) return { id: '', reason: '本地没有这个群的目标记录' }
-    let groups = []
-    try { groups = await napcatGroups() } catch { groups = [] }
-    const groupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
-    if (groupId.length === 0) return { id: '', reason: `群名「${groupTarget.name}」没对上 OneBot 群号` }
-    const hint = stripMentionText(String(content ?? ''))
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
-      .replace(/^[/／]\s*/, '')
-      .replace(/\s+/g, '')
-      .trim()
-    const isRecallText = (text) => /撤回|撤回消息|删除这条|删掉这条|删这条/.test(String(text ?? '').replace(/\s+/g, ''))
-    const parsedAt = Date.parse(String(at ?? ''))
-    const eventMs = Number.isFinite(parsedAt) && parsedAt > 0 ? parsedAt : Date.now()
-    // 防误删：只认「跟这条指令时间对得上」的引用消息。
-    // 官方事件先到、OneBot 事件还没到时，历史里只能看到更早的「撤回」指令，
-    // 那种情况绝不能拿去删（会删掉别人上一条被引用的消息）。
-    const WINDOW_MS = 120_000
-    const fresh = (seconds) => {
-      const ms = Number(seconds) * 1000
-      if (!Number.isFinite(ms) || ms <= 0) return false
-      return Math.abs(ms - eventMs) <= WINDOW_MS
-    }
-    // 1) 内存缓存（OneBot 事件刚刚收过）：同群 + 有 reply 段 + 消息自身时间对得上
-    //    注意用 item.time（消息发送时间，秒），不是 item.at（入库时间）——
-    //    OneBot 重连后补推旧消息时 at=现在，按 at 判断会把几小时前的旧指令当成新的。
-    //    已经被用掉的引用 id 不再参与（连续两条「撤回」不能重复删同一条）。
-    const cached = napcatEventCache.messages
-      .filter((item) => String(item.groupId) === groupId)
-      .filter((item) => String(item.replyId ?? '').length > 0)
-      .filter((item) => !quoteRecallUsed.has(`${groupId}:${item.replyId}`))
-      .filter((item) => fresh(Number(item.time) || 0))
-      .sort((a, b) => Number(b.time) - Number(a.time))
-    if (cached.length > 0) {
-      const hit = cached.find((item) => isRecallText(item.text))
-        ?? cached.find((item) => hint.length > 0 && String(item.text ?? '').replace(/\s+/g, '').includes(hint))
-      if (hit) return { id: String(hit.replyId), reason: `缓存命中（群消息 ${hit.messageId}）` }
-    }
-    // 2) 缓存没有（插件刚启动 / 消息被裁掉）：用只读接口翻最近的群消息
-    let history = []
-    try {
-      history = await napcatClient.listMessageHistory(groupId, 40)
-    } catch (error) {
-      return { id: '', reason: `读取群消息历史失败：${error instanceof Error ? error.message : String(error)}` }
-    }
-    const rows = (Array.isArray(history) ? history : []).filter((message) => Array.isArray(message?.message))
-    const withReply = rows.filter((message) => message.message.some((segment) => String(segment?.type ?? '') === 'reply'))
-    if (withReply.length === 0) return { id: '', reason: `OneBot 历史里没有带引用标记的消息（共 ${rows.length} 条）` }
-    const decorated = withReply.map((message) => ({
-      message,
-      text: oneBotMessageText(message.message, message.raw_message),
-      seconds: Number(message?.time) || 0,
-      replyId: String(message.message.find((segment) => String(segment?.type ?? '') === 'reply')?.data?.id ?? '').trim(),
-    })).filter((item) => item.replyId.length > 0)
-    if (decorated.length === 0) return { id: '', reason: 'OneBot 的 reply 段里没有 id' }
-    // 时间对不上的引用消息一律排除（防止 OneBot 晚到时删错上一条）
-    const inWindow = decorated
-      .filter((item) => !quoteRecallUsed.has(`${groupId}:${item.replyId}`))
-      .filter((item) => fresh(item.seconds))
-    if (inWindow.length === 0) {
-      const newest = decorated.slice().sort((a, b) => b.seconds - a.seconds)[0]
-      const agoSeconds = Math.round(Math.abs(newest.seconds * 1000 - eventMs) / 1000)
-      return {
-        id: '',
-        reason: `OneBot 里最近的引用消息跟这条指令差了 ${agoSeconds} 秒（超过 ${Math.round(WINDOW_MS / 1000)} 秒就不删，免得删错）`,
-      }
-    }
-    inWindow.sort((a, b) => {
-      const score = (item) => {
-        let value = 0
-        if (isRecallText(item.text)) value += 4
-        if (hint.length > 0 && item.text.replace(/\s+/g, '').includes(hint)) value += 2
-        const delta = Math.abs(item.seconds * 1000 - eventMs)
-        if (delta <= 30_000) value += 3
-        else if (delta <= 60_000) value += 1
-        if (memberName.length > 0 && String(item.message?.sender?.card ?? '').trim() === memberName) value += 1
-        return value
-      }
-      return score(b) - score(a)
-    })
-    const best = inWindow[0]
-    return { id: best.replyId, reason: `历史命中（群消息 ${best.message.message_id}，文本「${best.text.slice(0, 20)}」）` }
-  }
-
-  /**
-   * 撤回一条群消息并**回查确认真的没了**。
-   *
-   * 关键坑（实测）：OneBot 的 `delete_msg` 对「删不动的消息」也返回 retcode:0，
-   * QQ 服务端是静默忽略的——机器人不是群管理员时删别人的消息、或超过时限，
-   * 接口照样报成功，但消息纹丝不动。所以只看返回值会把「没删掉」当成「删掉了」。
-   *
-   * 所以这里删完必须用只读的历史接口回查：历史里还有 = 没删成功。
-   * @returns {Promise<{ok: boolean, detail: string}>}
-   */
-  /**
-   * 撤回一条群消息，并按**id 来源**选择通道、删完回查确认。
-   *
-   * 两个编号体系不能混用：
-   *   - 官方 id（事件里的 message_reference.message_id）→ 只能走官方 DELETE，它是权威的：
-   *     不抛错就是平台真的删了（官方会明确报无权限/过期，不会静默忽略）
-   *   - OneBot id（OneBot reply 段里的整数）→ 只能走 OneBot delete_msg。
-   *     而且它**不可信**：实测机器人不是群管理员时，删别人的消息它照样返回 retcode:0，
-   *     消息却纹丝不动。所以必须用只读历史回查，历史里还有 = 没删掉。
-   *
-   * @param {{groupOpenid: string, messageId: string, source?: 'official'|'onebot', label?: string}} input
-   * @returns {Promise<{ok: boolean, detail: string}>}
-   */
-  async function recallAndVerify({ groupOpenid, messageId, source = 'official', label = '撤回消息' }) {
-    const id = String(messageId ?? '').trim()
-    if (id.length === 0) return { ok: false, detail: '没有消息 id' }
-    const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
-    let groupId = ''
-    try {
-      groupId = await resolveNapcatGroupIdSmart(groupTarget, await napcatGroups())
-    } catch { groupId = '' }
-    const onebotReady = napcatClient.status().connected === true && groupId.length > 0
-
-    // ── 官方 id：走官方接口，它是权威判据 ────────────────────────────────
-    if (source === 'official') {
-      try {
-        await groupApi('DELETE', `/v2/groups/${encodeURIComponent(groupOpenid)}/messages/${encodeURIComponent(id)}`)
-        return { ok: true, detail: `官方接口已撤回（${id}）` }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        // 官方删不掉时（超 2 分钟 / 无权限），可以试试 OneBot 能不能删（编号体系不同，不保证对上）
-        if (!onebotReady) return { ok: false, detail: `官方接口拒绝（${reason}），OneBot 也不可用` }
-        const viaOneBot = await deleteViaOneBot({ groupId, id, label })
-        return viaOneBot.ok
-          ? { ok: true, detail: `官方拒绝（${reason}），OneBot 兜底成功` }
-          : { ok: false, detail: `官方拒绝（${reason}）；${viaOneBot.detail}` }
-      }
-    }
-
-    // ── OneBot id：只能走 OneBot，且必须回查 ───────────────────────────
-    if (!onebotReady) {
-      logger.warn(`qq-free: ${label}：OneBot 未连接或群未匹配，无法删除也无法回查`)
-      return { ok: false, detail: 'OneBot 未连接（或群号没对上），拿到的又是 NapCat 的消息 id，删不了' }
-    }
-    return deleteViaOneBot({ groupId, id, label })
-  }
-
-  /** OneBot 删除 + 回查：历史里还有就如实报失败，绝不凭返回值下结论。 */
-  async function deleteViaOneBot({ groupId, id, label = '撤回消息' }) {
-    const presentBefore = await napcatHasMessage(groupId, id)
-    if (presentBefore === false) {
-      return { ok: false, detail: '历史里查不到这条，无法确认是否删掉（可能太早被挤出窗口）' }
-    }
-    try {
-      await napcatClient.deleteMessage(id)
-    } catch (error) {
-      return { ok: false, detail: `OneBot delete_msg 报错：${error instanceof Error ? error.message : String(error)}` }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 800))
-    const stillThere = await napcatHasMessage(groupId, id)
-    if (stillThere === false) return { ok: true, detail: `OneBot 已删除并回查确认（${id}）` }
-    if (stillThere === null) return { ok: false, detail: 'OneBot 返回成功但历史接口不可用，无法确认，不当作已删' }
-    const role = await napcatSelfRole(groupId).catch(() => '')
-    const roleHint = role === 'member'
-      ? '机器人不是本群管理员，QQ 只允许它撤回自己发的消息'
-      : '可能超过可撤回时限'
-    return {
-      ok: false,
-      detail: `接口返回成功但回查消息仍在群里：${roleHint}（机器人角色=${role || '未知'}）`,
-    }
-  }
-
-  /** 只读：这条消息还在不在群历史里。true=在，false=不在，null=查不了。 */
-  async function napcatHasMessage(groupId, messageId) {
-    const gid = String(groupId ?? '')
-    const mid = String(messageId ?? '')
-    if (gid.length === 0 || mid.length === 0) return null
-    if (napcatClient.status().connected !== true) return null
-    let history = []
-    try {
-      history = await napcatClient.listMessageHistory(gid, 60)
-    } catch {
-      return null
-    }
-    const rows = Array.isArray(history) ? history : []
-    if (rows.length === 0) return null
-    return rows.some((message) => String(message?.message_id ?? '') === mid)
-  }
-
-  /** 只读：机器人在这个群的角色（member / admin / owner）。 */
-  async function napcatSelfRole(groupId) {
-    const selfId = String(napcatClient.status().loginUser ?? '').trim()
-    if (selfId.length === 0) return ''
-    const info = await napcatClient.getMemberInfo(groupId, selfId).catch(() => null)
-    return String(info?.role ?? '')
-  }
-
-  /**
-   * 群主 / 管理员引用一条消息 + @机器人 发「撤回」→ 撤回被引用的那条消息。
-   * 只撤回、不复述内容（用户要求：不要复述）。
-   *
-   * 流程：
-   *   1. 拿到被引用那条的**可删消息 id**（官方 message_reference，或 OneBot 的 reply 段）
-   *   2. 调 recallAndVerify：删除 + 回查群历史确认真的没了
-   *      （只看接口返回值会把「静默忽略」当成成功——机器人不是管理员时就是这样）
-   *   3. 拿不到 id 就说明卡在哪一步
-   */
-  async function handleQuoteRecall({ data, groupOpenid, memberOpenid, memberName, content }) {
-    const ref = extractQuoteRef(data)
-    const quoteHint = looksLikeQuote(data)
-    const steps = []
-    let recalled = false
-    let removedId = ''
-    // 1) 官方给的可删 id（官方编号体系）
-    const officialIds = ref.messageIds.filter((id) => !/^REFIDX_/i.test(id))
-    if (officialIds.length > 0) {
-      const result = await recallAndVerify({
-        groupOpenid, messageId: officialIds[0], source: 'official', label: '引用撤回（官方 id）',
-      })
-      steps.push(`官方 id ${officialIds[0].slice(0, 24)} → ${result.detail}`)
-      if (result.ok) { recalled = true; removedId = officialIds[0] }
-    }
-    // 2) OneBot 识别（官方没 id、或官方 id 删不掉时）——OneBot 的 id 只能走 OneBot
-    if (!recalled) {
-      const onebot = await findQuotedIdViaOneBot({
-        groupOpenid, memberOpenid, memberName, content, at: data?.timestamp ?? data?.time,
-      })
-      steps.push(`OneBot 识别 → ${onebot.id ? `拿到 id ${onebot.id}` : onebot.reason}`)
-      if (onebot.id.length > 0) {
-        const result = await recallAndVerify({
-          groupOpenid, messageId: onebot.id, source: 'onebot', label: '引用撤回（OneBot 识别）',
-        })
-        steps.push(`删 ${onebot.id} → ${result.detail}`)
-        if (result.ok) { recalled = true; removedId = onebot.id }
-      }
-    }
-    // 记录用过的引用 id：同一条引用不能被下一条「撤回」再删一次
-    if (removedId.length > 0) {
-      const groupId = await resolveNapcatGroupIdSmart(
-        state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid),
-        await napcatGroups().catch(() => []),
-      ).catch(() => '')
-      quoteRecallUsed.set(`${groupId || groupOpenid}:${removedId}`, Date.now())
-      for (const [key, at] of quoteRecallUsed) {
-        if (Date.now() - at > 10 * 60_000) quoteRecallUsed.delete(key)
-      }
-    }
-    appendLog({
-      at: new Date().toISOString(),
-      scope: 'group',
-      openid: groupOpenid,
-      name: '群管理',
-      text: recalled
-        ? `引用撤回：已撤回并回查确认（${steps.join('；')}）${operatorNote(data)}`
-        : `引用撤回失败：${steps.join('；') || '没有可用的引用信息'}`,
-      ok: recalled,
-      error: recalled ? '' : (steps.join('；') || '引用信息为空'),
-      kind: 'group-admin',
-    })
-    if (recalled) return `已撤回被引用的那条消息${operatorNote(data)}。`
-    if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
-    const head = steps.length > 0 ? `${steps.map((line) => `· ${line}`).join('\n')}\n` : ''
-    return `撤回失败。\n${head}注意：机器人必须是本群管理员才能删别人的消息；不是管理员时接口会假装成功，但消息不会消失。`
-  }
-
-
   async function handleGroupCommand(data) {
     captureTestGroupOwner(data)
     const role = String(data.author?.member_role ?? '')
@@ -5274,34 +3428,15 @@ export async function apply(ctx, config) {
     const manager = isGroupManager(groupOpenid, memberOpenid, role)
     const raw = String(data.content ?? '')
     const text = raw
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<(?:qqbot-)?(?:reply|quote|reference)\b[^>]*\/?>/gi, '')
       .replace(/<@!?[^>]+>/g, '')
       .replace(/\s+/g, ' ')
       .trim()
-      .replace(/^[/／]\s*/, '')
-
-    // 诊断：任何「撤回/删」相关的消息都先记一笔，失败时才有得查
-    // （以前失败后完全没日志，只能靠猜是没识别还是被权限拦下）
-    if (/撤回|删/.test(text) || /撤回|删/.test(raw)) {
-      const quoted = extractQuoteRef(data)
-      logger.info(`qq-free: 收到撤回类指令 text="${text.slice(0, 40)}" role=${role || '未知'}`
-        + ` manager=${manager} refIds=${quoted.messageIds.length} refIdx=${quoted.quoteIndex ? '有' : '无'}`
-        + ` 原文=${raw.slice(0, 160)}`)
-    }
 
     const mentions = Array.isArray(data.mentions) ? data.mentions : []
     const targetMention = mentions.find((mention) => mention && mention.is_you !== true && mention.member_openid)
     const targetOpenid = String(targetMention?.member_openid ?? '')
     const targetName = String(targetMention?.username ?? targetMention?.member_nickname ?? '')
 
-    // 状态：常开能力，不需要任何权限，也不受群功能开关/全部屏蔽影响
-    if (/^状态$/.test(text)) {
-      // 每次查状态都向 OneBot 拉一次最新的 get_status（online/good/收发统计），拿不到才用缓存
-      await napcatClient.refreshStatus?.()
-      return oneBotStatusText()
-    }
     // 代管管理：只有主人、群主、群管理员可以添加/取消
     if (/^(添加代管|取消代管)$/.test(text)) {
       if (!canConfigureManagers(memberOpenid, role)) return '只有主人、群主或群管理员可以管理代管。'
@@ -5333,23 +3468,6 @@ export async function apply(ctx, config) {
     if (text === '群信息' || text === '获取群信息') {
       if (!manager) return '只有群主、管理员或代管可以获取群信息。'
       return `${await groupInfoReply(groupOpenid)}\n${operatorNote(data)}`
-    }
-    if (text === '群公告' || text === '查看群公告') {
-      if (!manager) return '只有群主、管理员或代管可以查看群公告。'
-      return `${await groupAnnouncementsReply(groupOpenid)}\n${operatorNote(data)}`
-    }
-
-    // 引用（回复）一条消息 + 发「撤回」→ 撤回被引用的那条消息（不需要 @机器人）。
-    // 只撤回、不复述内容；引用 id 官方事件给不出时用 OneBot 只做识别。
-    if (isRecallCommandText(text)) {
-      if (!manager) return '只有群主、管理员或代管可以执行这个操作。'
-      return handleQuoteRecall({
-        data,
-        groupOpenid,
-        memberOpenid,
-        memberName: operatorLabel(data),
-        content: raw,
-      })
     }
 
     if (!manager) {
@@ -5649,7 +3767,7 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 官方事件里没有文字、但确实是合并转发/聊天记录的消息：用 OneBot 只读接口把里面**这一条**的文字展开。
+   * 官方事件里没有文字、但确实是合并转发/聊天记录的消息：用 NapCat 只读接口把里面**这一条**的文字展开。
    * 只认「同群 + 同一个 QQ 号 + 发送时间和这条消息对得上（±20 秒）+ 确实带合并转发段」的那条，
    * 绝不拿这个人上一条转发顶替，避免把普通消息误判成违规。
    */
@@ -5679,7 +3797,7 @@ export async function apply(ctx, config) {
     return ''
   }
 
-  /** 这条 OneBot 消息里有没有合并转发段（没有就不展开，免得把普通消息当转发）。 */
+  /** 这条 NapCat 消息里有没有合并转发段（没有就不展开，免得把普通消息当转发）。 */
   function hasForwardSegment(message) {
     const segments = Array.isArray(message?.message) ? message.message : []
     if (segments.some((segment) => segment && (segment.type === 'forward' || segment.type === 'node'))) return true
@@ -5687,7 +3805,7 @@ export async function apply(ctx, config) {
     return /\[CQ:forward/.test(raw)
   }
 
-  /** 把一条 OneBot 消息里的合并转发展开成纯文本。 */
+  /** 把一条 NapCat 消息里的合并转发展开成纯文本。 */
   async function expandForwardText(message) {
     const segments = Array.isArray(message?.message) ? message.message : []
     const ids = segments
@@ -5712,7 +3830,7 @@ export async function apply(ctx, config) {
     return lines.filter((line) => line.trim().length > 0)
   }
 
-  /** 官方撤回接口失败时，用 OneBot 兜底撤回：按「同群 + 同一 QQ 号 + 时间 ±20 秒 + 文本对得上」找到那条消息再删。 */
+  /** 官方撤回接口失败时，用 NapCat 兜底撤回：按「同群 + 同一 QQ 号 + 时间 ±20 秒 + 文本对得上」找到那条消息再删。 */
   async function recallViaNapCat(groupOpenid, memberOpenid, memberName, timestamp, contentText) {
     // 群没有开启「违禁词/自动撤回」能力时，绝不动别人的消息
     if (!featureEnabled(groupOpenid, 'moderation')
@@ -5811,7 +3929,7 @@ export async function apply(ctx, config) {
 
     let plain = stripMarkup(rawContent)
     let textOnly = cleanText(plain)
-    // 只有「确实是合并转发/聊天记录」的消息才去 OneBot 展开内容：普通表情/图片不探，
+    // 只有「确实是合并转发/聊天记录」的消息才去 NapCat 展开内容：普通表情/图片不探，
     // 免得把这个人上一条转发里的文字套到这条消息上。
     const anyAutoRecall = ['linkFilter', 'abuseFilter', 'contentFilter']
       .some((feature) => isGroupFeatureBlocked(groupOpenid, feature) === false)
@@ -5976,9 +4094,8 @@ export async function apply(ctx, config) {
     })
   }
 
-  // 群功能开关：新进群默认全部关闭；「获取信息 / 群管理」是常开能力，不在这个列表里（后台也不显示）。
-  // 群管理 = 群信息、禁言、解禁、踢人、代管、引用撤回消息等，机器人进任何群都默认可用。
-  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'checkin', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
+  // 群功能开关：新进群默认全部关闭；「获取信息」是常开功能，不在这个列表里。
+  const GROUP_FEATURES = ['chat', 'auto', 'welcome', 'joinNotice', 'joinRequest', 'joinVerify', 'fortune', 'checkin', 'commands', 'moderation', 'linkFilter', 'abuseFilter', 'contentFilter', 'recall']
 
   function getGroupBlock(groupOpenid) {
     return state.groupBlocks.find((item) => item.groupOpenid === groupOpenid) ?? null
@@ -5994,25 +4111,21 @@ export async function apply(ctx, config) {
    *   2. 全局 flag 只作为「功能总开关」，reconcile 会按群开关自动置为 true
    *   3. 全局名单不再参与判断，只由 reconcile 派生维护，供界面展示
    */
-  // 全局 flag 键（功能总开关）：群管理卡片上有全局开关的功能
+  // 全局 flag 键（功能总开关）：只包含「群功能开关」里有的功能
   const FEATURE_FLAG_KEYS = {
     welcome: 'welcomeEnabled',
-    joinNotice: 'joinNoticeEnabled',
     joinVerify: 'joinVerifyEnabled',
     fortune: 'fortuneEnabled',
     moderation: 'moderationEnabled',
   }
-  // 全局名单键（派生数据，只用于界面展示；null = 这个功能没有按群名单）
+  // 全局名单键（派生数据，只用于界面展示）
   const FEATURE_GROUP_KEYS = {
     welcome: 'welcomeGroups',
-    joinNotice: null,
     joinVerify: 'joinVerifyGroups',
     fortune: 'fortuneGroups',
     moderation: 'moderationGroups',
   }
-  // 常开能力：不在「群功能开关」里显示，也不受任何群开关/全部屏蔽影响。
-  // info = 获取信息；commands = 群管理（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回）。
-  const ALWAYS_ON_FEATURES = new Set(['info', 'commands'])
+  const ALWAYS_ON_FEATURES = new Set(['info'])
   /**
    * 功能是否对某个群生效——**唯一判定入口**。
    *
@@ -6033,37 +4146,27 @@ export async function apply(ctx, config) {
 
 
   /**
-   * 把「群功能开关」（唯一真相）→ 全局 flag / 全局名单 对齐。
-   * 启动时跑一次、每次保存群开关后跑一次，杜绝「群功能开了、群管理里看不到」的两边不一致。
+   * 把「群功能开关」和「全局 flag / 全局名单」对齐：群开关是唯一真相。
+   * 启动时跑一次、每次保存群开关或全局设置后跑一次，杜绝两边不一致。
    */
   function reconcileFeatureConfig({ persist = true } = {}) {
-    // 机器人已不在的群（notMember）后台不显示，也不参与全局开关/名单推导
-    const groups = state.targets
-      .filter((item) => item.scope === 'group' && item.notMember !== true)
-      .map((item) => item.openid)
-    // 还没有任何群时不做推导：否则会把默认打开的全局开关（入群欢迎/申请通知/运势/违禁词）清零，
-    // 后面新群进来时「按默认值初始化」的那一步就会拿到错误的基线。
-    if (groups.length === 0) return { changed: false, patch: {} }
+    const groups = state.targets.filter((item) => item.scope === 'group').map((item) => item.openid)
     const patch = {}
     let changed = false
     for (const [feature, flagKey] of Object.entries(FEATURE_FLAG_KEYS)) {
       const listKey = FEATURE_GROUP_KEYS[feature]
       const enabledInGroups = groups.filter((openid) => featureEnabled(openid, feature))
-      if (typeof listKey === 'string') {
-        const current = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
-        // 名单 = 实际开启的群（保持已有顺序，去掉不该有的，补上缺的）
-        const next = current.filter((openid) => enabledInGroups.includes(openid))
-        for (const openid of enabledInGroups) if (!next.includes(openid)) next.push(openid)
-        if (next.length !== current.length || next.some((openid, index) => openid !== current[index])) {
-          patch[listKey] = next
-          changed = true
-        }
+      const current = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
+      // 名单 = 实际开启的群（保持已有顺序，去掉不该有的，补上缺的）
+      const next = current.filter((openid) => enabledInGroups.includes(openid))
+      for (const openid of enabledInGroups) if (!next.includes(openid)) next.push(openid)
+      if (next.length !== current.length || next.some((openid, index) => openid !== current[index])) {
+        patch[listKey] = next
+        changed = true
       }
-      // flag 按绝对状态写：有群开启就 true，一个群都没开就 false
-      // （以前只「点亮」不「熄灭」，群全关后全局仍显示开，群管理那边就对不上了）
-      const hasAny = enabledInGroups.length > 0
-      if (Boolean(liveConfig[flagKey]) !== hasAny) {
-        patch[flagKey] = hasAny
+      // flag：有群开启就为 true（关闭时保持关闭，不主动打开用户没开的）
+      if (enabledInGroups.length > 0 && liveConfig[flagKey] !== true) {
+        patch[flagKey] = true
         changed = true
       }
     }
@@ -6086,8 +4189,8 @@ export async function apply(ctx, config) {
   }
 
   function isGroupFeatureBlocked(groupOpenid, feature) {
-    // 「获取信息」「群管理」是常开能力：新群也默认开启，任何配置都不能关闭，后台也不显示。
-    if (ALWAYS_ON_FEATURES.has(feature)) return false
+    // 「获取信息」单独开关：新群也默认开启，任何配置都不能关闭。
+    if (feature === 'info') return false
     const block = getGroupBlock(groupOpenid)
     if (block !== null) {
       if (block.all === true) return true
@@ -6118,24 +4221,6 @@ export async function apply(ctx, config) {
     return { list: state.featureBlocks, features: GROUP_FEATURES }
   }
 
-  /** 某个群的「已开启功能」白名单（优先 enabled；没有就按旧屏蔽列表推）。 */
-  function blockEnabledList(block) {
-    if (block === null) return []
-    if (block.all === true) return []
-    if (Array.isArray(block.enabled)) return GROUP_FEATURES.filter((item) => block.enabled.includes(item))
-    const blocked = new Set(Array.isArray(block.features) ? block.features : [])
-    return GROUP_FEATURES.filter((item) => !blocked.has(item))
-  }
-
-  /** 把「已开启功能」写进 block：enabled 是唯一真相，features 只是旧字段镜像。 */
-  function writeBlockEnabled(block, enabled) {
-    const list = GROUP_FEATURES.filter((item) => enabled.includes(item))
-    block.all = false
-    block.enabled = list
-    block.features = GROUP_FEATURES.filter((item) => !list.includes(item))
-    block.updatedAt = new Date().toISOString()
-  }
-
   function groupFeatureSummary(groupOpenid) {
     // 界面显示必须和 featureEnabled 完全一致，否则「面板显示开着、实际没生效」
     const enabled = GROUP_FEATURES.filter((feature) => featureEnabled(groupOpenid, feature))
@@ -6147,6 +4232,7 @@ export async function apply(ctx, config) {
       defaultBlocked: block === null || block?.defaultBlocked === true,
     }
   }
+
   /** 某个群当前「已开启」的功能列表（groupBlocks 里存的是被屏蔽的功能）。 */
   function enabledFeaturesOfGroup(groupOpenid) {
     const block = getGroupBlock(groupOpenid)
@@ -6168,29 +4254,55 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 保存「群功能开关」后的联动副作用。全局 flag / 名单由 reconcileFeatureConfig 统一派生，
-   * 这里只做「关了要清数据 / 开了要补默认值」这类动作，避免两套逻辑各写一遍再打架。
+   * 群功能开关和下面单独的功能板块（入群人机验证 / 今日运势 / 入群欢迎）是两份配置。
+   * 保存「群功能开关」时把它们同步一致，避免「开关里开了、下面单独板块没开，实际不生效」。
    */
   function syncFeatureSideConfig(groupOpenid, enabled) {
     const list = Array.isArray(enabled) ? enabled : []
     const has = (feature) => list.includes(feature)
 
-    // 人机验证关掉：清掉这个群的待验证成员
+    // 入群人机验证：功能开关 ↔ 全局验证名单（真正生效只看 joinVerifyGroups）
+    const verifyGroups = Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : []
+    const inVerify = verifyGroups.includes(groupOpenid)
+    if (has('joinVerify') && !inVerify) {
+      saveConfigPatch({ joinVerifyEnabled: true, joinVerifyGroups: [...verifyGroups, groupOpenid] })
+    } else if (!has('joinVerify') && inVerify) {
+      const next = verifyGroups.filter((item) => item !== groupOpenid)
+      saveConfigPatch({ joinVerifyEnabled: next.length > 0, joinVerifyGroups: next })
+    }
     if (!has('joinVerify')) {
       for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
         clearVerification(entry)
       }
     }
 
-    // 入群欢迎打开：清掉该群遗留的「单独关闭」设置，并确保欢迎文案不为空
+    // 今日运势：功能开关 ↔ fortuneGroups
+    const fortuneGroups = Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []
+    const inFortune = fortuneGroups.includes(groupOpenid)
+    if (has('fortune') && !inFortune) {
+      saveConfigPatch({ fortuneEnabled: true, fortuneGroups: [...fortuneGroups, groupOpenid] })
+    } else if (!has('fortune') && inFortune) {
+      saveConfigPatch({ fortuneGroups: fortuneGroups.filter((item) => item !== groupOpenid) })
+    }
+
+    // 入群欢迎：功能开关打开时，清掉该群遗留的“单独关闭”设置，并确保全局欢迎设置覆盖本群，
+    // 否则会出现「功能开关开了但发不出欢迎」的问题。
     if (has('welcome')) {
       const welcome = getGroupWelcome(groupOpenid)
-      if (welcome.enabled !== true && state.groupWelcomes[groupOpenid] !== undefined) {
-        delete state.groupWelcomes[groupOpenid]
-      }
-      if (String(liveConfig.welcomeText ?? '').trim().length === 0) {
-        // 欢迎文案为空时用默认文案，避免「开了功能但什么都不发」
-        saveConfigPatch({ welcomeText: DEFAULT_CONFIG.welcomeText })
+      if (welcome.enabled !== true) {
+        if (state.groupWelcomes[groupOpenid] !== undefined) {
+          delete state.groupWelcomes[groupOpenid]
+          persistState()
+        }
+        const configured = Array.isArray(liveConfig.welcomeGroups) ? liveConfig.welcomeGroups : []
+        if (liveConfig.welcomeEnabled !== true) saveConfigPatch({ welcomeEnabled: true })
+        if (String(liveConfig.welcomeText ?? '').trim().length === 0) {
+          // 欢迎文案为空时用默认文案，避免「开了功能但什么都不发」
+          saveConfigPatch({ welcomeText: DEFAULT_CONFIG.welcomeText })
+        }
+        else if (configured.length > 0 && !configured.includes(groupOpenid)) {
+          saveConfigPatch({ welcomeGroups: [...configured, groupOpenid] })
+        }
       }
     }
 
@@ -6198,81 +4310,45 @@ export async function apply(ctx, config) {
     if (!has('joinRequest')) {
       state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
     }
-    persistState()
   }
 
   /**
-   * 群管理里的「全局设置」（入群欢迎 / 人机验证 / 今日运势 / 违禁词）改动后，
-   * 把**这次改到的功能**按绝对状态写进每个群的「群功能开关」。
+   * 面板/主网页里的「全局功能设置」（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，
+   * 直接把这些设置写进各群的「功能开关」。
    *
-   * 两个关键点：
-   *   1. 写的是 enabled 白名单（唯一真相），不是旧的 features 镜像——老代码只改 features，
-   *      而 featureEnabled() 优先读 enabled，于是「群管理里改了，群功能没变、实际也不生效」。
-   *   2. 只处理本次真正改动的功能：保存别的设置时不会把用户手动配好的群开关冲掉。
+   * 关键：这里**按绝对状态写**，不做 before/after 差集推断——
+   * 差集推断在「名单为空=全部群」这种语义下很容易算错，导致改了却没生效。
    */
-  function syncFeatureBlocksFromGlobalConfig(touched = []) {
-    const features = (Array.isArray(touched) ? touched : [])
-      .filter((item) => Object.prototype.hasOwnProperty.call(FEATURE_FLAG_KEYS, item))
-    if (features.length === 0) return { changed: false }
+  function syncFeatureBlocksFromGlobalConfig() {
     const groups = state.targets.filter((target) => target.scope === 'group').map((target) => target.openid)
-    const globalShouldOn = (feature, openid) => {
-      const flag = liveConfig[FEATURE_FLAG_KEYS[feature]] === true
-      const listKey = FEATURE_GROUP_KEYS[feature]
-      if (typeof listKey !== 'string') return flag
+    const applyList = (feature, flagKey, listKey) => {
+      const flag = liveConfig[flagKey] === true
       const list = Array.isArray(liveConfig[listKey]) ? liveConfig[listKey] : []
       // 名单为空 = 全部群（统一语义）
-      return flag && (list.length === 0 || list.includes(openid))
-    }
-    let changed = false
-    for (const openid of groups) {
-      const block = getGroupBlock(openid)
-      if (block === null) {
-        // 没有 block 记录的群：按老行为初始化——四个全局功能按「群管理」里的设置来，
-        // 其它功能默认开启（和 isGroupFeatureBlocked 对无记录返回 false 一致）。
-        // 初始化结果和「全部开启」一样就不建记录，避免悄悄改变它的行为。
-        const init = GROUP_FEATURES.filter((feature) => (
-          Object.prototype.hasOwnProperty.call(FEATURE_FLAG_KEYS, feature)
-            ? globalShouldOn(feature, openid)
-            : true
-        ))
-        if (init.length === GROUP_FEATURES.length) continue
-        state.groupBlocks.push({
-          groupOpenid: openid,
-          all: false,
-          enabled: init,
-          features: GROUP_FEATURES.filter((item) => !init.includes(item)),
-          updatedAt: new Date().toISOString(),
-        })
-        changed = true
-        continue
-      }
-      const current = blockEnabledList(block)
-      const next = new Set(current)
-      for (const feature of features) {
-        if (globalShouldOn(feature, openid)) next.add(feature)
-        else next.delete(feature)
-      }
-      const nextList = GROUP_FEATURES.filter((item) => next.has(item))
-      const same = block.all !== true && Array.isArray(block.enabled)
-        && block.enabled.length === nextList.length && nextList.every((item) => block.enabled.includes(item))
-      if (same) continue
-      // 全部屏蔽的群也按「最后操作生效」：这边明确打开了功能就解除全部屏蔽
-      writeBlockEnabled(block, nextList)
-      changed = true
-    }
-    if (features.includes('joinVerify')) {
+      const targets = list.length === 0 ? groups : list
       for (const openid of groups) {
-        if (featureEnabled(openid, 'joinVerify')) continue
-        for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === openid)) {
-          clearVerification(entry)
+        const shouldOn = flag && targets.includes(openid)
+        const block = getGroupBlock(openid)
+        if (block === null) {
+          // 没有记录：只在需要关闭时创建记录
+          if (!shouldOn) setGroupBlockFeatureEnabled(openid, feature, false)
+          continue
         }
+        if (block.all === true) continue
+        const blocked = new Set(Array.isArray(block.features) ? block.features : [])
+        const isOn = !blocked.has(feature)
+        if (isOn === shouldOn) continue
+        if (shouldOn) blocked.delete(feature)
+        else blocked.add(feature)
+        block.features = GROUP_FEATURES.filter((item) => blocked.has(item))
+        block.updatedAt = new Date().toISOString()
       }
     }
-    if (changed) {
-      persistState()
-      logger.info(`qq-free: 群管理全局设置已写进各群功能开关（${features.join('、')}）`)
-    }
-    return { changed }
+    applyList('joinVerify', 'joinVerifyEnabled', 'joinVerifyGroups')
+    applyList('fortune', 'fortuneEnabled', 'fortuneGroups')
+    applyList('welcome', 'welcomeEnabled', 'welcomeGroups')
+    applyList('moderation', 'moderationEnabled', 'moderationGroups')
+    persistState()
   }
 
   function handleGroupBlocks(body) {
@@ -6311,11 +4387,10 @@ export async function apply(ctx, config) {
         state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
       }
       persistState()
-      // 群功能开关是唯一真相：保存后统一把「全局 flag / 全局名单」按各群实际开关重算，
-      // 这样群管理那边（入群欢迎 / 人机验证 / 今日运势 / 违禁词的生效群）立刻同步。
+      // 群功能开关是唯一真相。这里只把「全局总开关」按需要点亮，
+      // 不再反向推算出「全局名单」去覆盖其它群，也不再遍历所有群重算（那会把用户刚点开的开关又关掉）。
       const finalEnabled = all ? [] : GROUP_FEATURES.filter((item) => !features.includes(item))
       syncFeatureSideConfig(groupOpenid, finalEnabled)
-      reconcileFeatureConfig()
       return { saved: true, groupOpenid, all, features, enabled: finalEnabled }
     }
     if (action === 'remove') {
@@ -6331,13 +4406,7 @@ export async function apply(ctx, config) {
 
   async function handleMemberInfo(data) {
     const groupOpenid = String(data.group_openid ?? data.group_id ?? '')
-    const text = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[/／]\s*/, '')
+    const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
     if (!/^获取信息$/.test(text)) return null
     const role = String(data.author?.member_role ?? '')
     const askerOpenid = String(data.author?.member_openid ?? '')
@@ -6359,14 +4428,14 @@ export async function apply(ctx, config) {
       // 群成员详情接口目前是内邀能力，拿不到就用本地记录
     }
     if (joinedAt.length === 0) joinedAt = String(state.memberJoins[`${groupOpenid}:${memberOpenid}`] ?? '')
-    // QQ号 / QQ群等级：官方接口拿不到，用 OneBot 只读同步结果补
+    // QQ号 / QQ群等级：官方接口拿不到，用 NapCat 只读同步结果补
     const meta = await napcatMemberMeta(groupOpenid, memberOpenid, username).catch(() => null)
     let metaQq = String(meta?.qq ?? record?.qq ?? '').trim()
     let metaLevel = meta?.level ?? record?.level
     let metaQqLevel = meta?.qqLevel ?? record?.qqLevel
     const qq = metaQq
     // 入群时间 / QQ 资料卡等级：官方接口不开放，用 OneBot 的群成员资料补（资料卡上就有）
-    if (qq.length > 0 && (joinedAt.length === 0 || !qqLevelKnown(metaQqLevel))) {
+    if (qq.length > 0 && (joinedAt.length === 0 || !(Number(metaQqLevel) > 0))) {
       try {
         const groups = await napcatGroups()
         const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
@@ -6378,14 +4447,15 @@ export async function apply(ctx, config) {
             joinedAt = new Date(joinTime * 1000).toISOString()
           }
           const levelValue2 = Number(detail?.qq_level)
-          if (Number.isFinite(levelValue2) && levelValue2 >= 0) metaQqLevel = levelValue2
+          if (Number.isFinite(levelValue2) && levelValue2 > 0) metaQqLevel = levelValue2
         }
       } catch {
         // 取不到就保持未知
       }
     }
     const levelValue = Number(metaLevel)
-    const qqLevel = formatQqLevel(metaQqLevel)
+    const qqLevelValue = Number(metaQqLevel)
+    const qqLevel = Number.isFinite(qqLevelValue) && qqLevelValue > 0 ? `Lv ${qqLevelValue}` : '未知'
     const groupLevel = Number.isFinite(levelValue) ? `Lv ${levelValue}` : '未知'
     const lines = [
       `📋 ${memberDisplayName(username, memberOpenid)} 的信息`,
@@ -6397,7 +4467,7 @@ export async function apply(ctx, config) {
     ]
     const note = operatorNote(data, memberOpenid)
     if (note.length > 0) lines.push(note)
-    // 头像：优先用 OneBot 同步到的 QQ 号（OneBot 没有头像接口，用 QQ 头像直链）；
+    // 头像：优先用 NapCat 同步到的 QQ 号（NapCat 没有头像接口，用 QQ 头像直链）；
     // 没有 QQ 号时退回官方用户信息接口；都拿不到就只发文字。
     const avatar = avatarFromQq(qq) || await fetchUserAvatar(memberOpenid)
     return { text: lines.join('\n'), avatar }
@@ -6463,7 +4533,11 @@ export async function apply(ctx, config) {
         entry.lastAt = now.toISOString()
         persistState()
         for (const groupOpenid of Array.isArray(entry.groupOpenids) ? entry.groupOpenids : []) {
-          // 群管理是常开能力：定时公告不再需要「群管理命令」开关，只看该群是否被全部屏蔽
+          // 定时公告属于「群管理命令」能力：该群没开启就不发
+          if (!featureEnabled(groupOpenid, 'commands')) {
+            results.push({ groupOpenid, ok: false, error: '该群未开启群管理命令（定时公告）' })
+            continue
+          }
           if (isGroupAllBlocked(groupOpenid)) {
             results.push({ groupOpenid, ok: false, error: '该群屏蔽了所有功能' })
             continue
@@ -6756,8 +4830,7 @@ export async function apply(ctx, config) {
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
     uploadMedia: (openid, url) => uploadImageFile({ scope: 'group', openid, name: '' }, url),
-    // 问答库触发方式在这里统一判定（关键词严格匹配 / 仅 @机器人 / 两者）
-    searchQa: (question, options) => matchQaForMessage(question, options ?? {}),
+    searchQa: (question) => findQaMatch(question),
     recordQaHit: (entry) => {
       entry.hits = (Number(entry.hits) || 0) + 1
       saveQa()
@@ -6791,19 +4864,10 @@ export async function apply(ctx, config) {
     onReply: (entry) => recordChatReply(entry),
     onMemberAdd: (data) => { if (joinDetectSource() === 'official') return handleMemberAdd(data) },
     onMemberRemove: (data) => { if (joinDetectSource() === 'official') handleMemberRemove(data) },
-    onBotRemoved: (data) => {
-      // 机器人被移出群：清掉「已发过提示」的记录，下次再进群会重发；
-      // 同时标记 notMember，后台不再显示这个群（分群链接保留）
-      const openid = String(data?.groupOpenid ?? '').trim()
-      if (openid.length > 0) markGroupNotMember(openid, '收到被移出群事件')
-    },
-    onBotStateEvent: (event) => handleBotStateEvent(event),
     onJoinRequest: (data) => recordJoinRequest(data),
     onGroupCommand: (data) => handleGroupCommand(data),
     onMemberSeen: (data) => {
       rememberMember(data)
-      // 成员发言时顺手把 openid 绑到 OneBot 的 QQ 号（不拉群成员列表，只用消息内容+时间对）
-      safeBackground(bindMemberFromMessage(data), '绑定成员 QQ号')
     },
     onGroupModeration: (data) => handleGroupModeration(data),
     onMemberBlocked: (data) => isMemberBlocked(data.groupOpenid, data.memberOpenid),
@@ -6811,8 +4875,6 @@ export async function apply(ctx, config) {
     onGroupSeen: (data) => rememberGroupTarget(data),
     onGroupAllBlocked: (groupOpenid) => isGroupAllBlocked(groupOpenid),
     onGroupFeatureBlocked: (groupOpenid, feature) => isGroupFeatureBlocked(groupOpenid, feature),
-    // 私聊默认只开启「闲聊」：默认 true，可在面板/主网页关闭
-    onPrivateChatEnabled: () => liveConfig.privateChatEnabled !== false,
     onFeatureNotice: (info) => {
       const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === info.groupOpenid)?.name || '未知群'
       const block = getGroupBlock(info.groupOpenid)
@@ -6828,7 +4890,6 @@ export async function apply(ctx, config) {
     onInfoCommand: (data) => handleMemberInfo(data),
     onFortune: (data) => handleFortune(data),
     onCheckIn: (data) => handleCheckIn(data),
-    onSponsor: (data) => handleSponsor(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
     getGatewaySession: () => readGatewaySession(),
@@ -6847,15 +4908,12 @@ export async function apply(ctx, config) {
     return () => chatChannel.stop()
   }, 'qq-free.chat-channel')
 
-  // ── OneBot / OneBot 只读成员同步 + 撤回消息复述 ─────────────────────────
+  // ── NapCat / OneBot 只读成员同步 + 撤回消息复述 ─────────────────────────
   // 群消息事件：用于补全「openid → QQ号」，同时缓存原文供「撤回复述」使用；
-  // 入群申请事件：只用来补 QQ号，不回复。OneBot 必须用电脑版 QQ / OneBot 登录。
+  // 入群申请事件：只用来补 QQ号，不回复。NapCat 必须用电脑版 QQ / OneBot 登录。
   const napcatEventCache = { messages: [], requests: [] }
   // 撤回事件去重：同一个 message_id 只复述一次（保留 10 分钟）
   const recallHandled = new Map()
-  // 引用撤回已用过的「被引用消息 id」：防止连续两条「撤回」重复删同一条消息
-  // （OneBot 缓存里那条引用还在，不去重就会第二次也命中它）
-  const quoteRecallUsed = new Map()
   // 复述前的违规词检测：明显违反法律法规 / QQ 平台规定的词（和用户自己配的违禁词一起用）
   const RECALL_PROHIBITED_WORDS = [
     '代开', '外挂', '辅助脚本', '刷钻', '刷点券', '代充', '私服', '赌博', '博彩', '时时彩',
@@ -6974,54 +5032,6 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 只提示「有消息被撤回」，不复述内容。
-   * 用在三种情况：别人/管理员撤回的、内容疑似违规或广告的、链接卡片消息。
-   */
-  async function sendRecallNotice(target, displayName, reason) {
-    const name = String(displayName ?? '').trim()
-    let notice
-    if (reason === 'other') {
-      notice = name.length > 0
-        ? `〔有消息被撤回〕${name} 的这条消息已被撤回，内容不复述`
-        : '〔有消息被撤回〕内容不复述'
-    } else if (reason === 'violation') {
-      notice = name.length > 0
-        ? `〔有消息被撤回〕${name} 撤回的内容疑似违规/广告，已跳过复述`
-        : '〔有消息被撤回〕内容疑似违规/广告，已跳过复述'
-    } else if (reason === 'link') {
-      notice = name.length > 0
-        ? `〔有消息被撤回〕${name} 撤回的是链接/卡片消息，就不复述了`
-        : '〔有消息被撤回〕链接/卡片消息不复述'
-    } else {
-      notice = '〔有消息被撤回〕'
-    }
-    try {
-      await sendText(target, notice, { ignoreDailyLimit: true, kind: 'recall-echo' })
-      appendLog({
-        at: new Date().toISOString(),
-        scope: 'group',
-        openid: target.openid,
-        name: '撤回复述',
-        text: notice,
-        ok: true,
-        kind: 'recall-echo',
-      })
-    } catch (error) {
-      appendLog({
-        at: new Date().toISOString(),
-        scope: 'group',
-        openid: target.openid,
-        name: '撤回复述',
-        text: '撤回提示发送失败',
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-        kind: 'recall-echo',
-      })
-      logger.warn(`qq-free: 撤回提示发送失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  /**
    * 撤回消息复述：只有「本人撤回自己发的消息」才复述（被管理员/群主/别人撤回的不复述），
    * 复述前先做违规词检测，命中就不复述；复述时 @ 原发送人。
    */
@@ -7031,20 +5041,21 @@ export async function apply(ctx, config) {
     const senderId = String(event?.user_id ?? '')
     const operatorId = String(event?.operator_id ?? event?.user_id ?? '')
     if (groupId.length === 0 || senderId.length === 0) return
+    if (operatorId.length > 0 && operatorId !== senderId) {
+      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是被 ${operatorId} 撤回的，不复述`)
+      return
+    }
     const selfId = String(napcatClient.status().loginUser ?? '')
     if (selfId.length > 0 && senderId === selfId) return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'recall')) return
-    // 别人 / 管理员撤回的：只提示「有消息被撤回」，绝不复述内容
-    const recalledByOther = operatorId.length > 0 && operatorId !== senderId
     const cached = findCachedNapcatMessage(groupId, messageId) ?? findLatestCachedMessageFrom(groupId, senderId)
     let senderName = String(cached?.nickname ?? '').trim()
     let text = String(cached?.text ?? '').trim()
     let link = cached?.link === true
-    let senderRole = String(cached?.role ?? '').trim()
     if (messageId.length === 0 && cached !== null) messageId = String(cached.messageId ?? '')
-    // 同一个 message_id 只处理一次（保留 10 分钟；没有 message_id 时按分钟去重）
+    // 同一个 message_id 只复述一次（保留 10 分钟；没有 message_id 时按分钟去重）
     const dedupeKey = `${groupId}:${messageId || `${senderId}:${Math.floor(Date.now() / 60_000)}`}`
     const seen = recallHandled.get(dedupeKey)
     if (typeof seen === 'number' && Date.now() - seen < 10 * 60_000) return
@@ -7052,8 +5063,8 @@ export async function apply(ctx, config) {
     for (const [key, at] of recallHandled) {
       if (Date.now() - at > 10 * 60_000) recallHandled.delete(key)
     }
-    // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次（顺便补出发送者身份）
-    if (text.length === 0 || senderName.length === 0 || senderRole.length === 0) {
+    // 缓存里没有（例如插件刚启动）：用 OneBot 的只读接口 get_msg 再补一次
+    if (text.length === 0 || senderName.length === 0) {
       try {
         const data = await napcatClient.getMessage(messageId)
         if (data !== null && typeof data === 'object') {
@@ -7062,42 +5073,26 @@ export async function apply(ctx, config) {
           if (senderName.length === 0) {
             senderName = String(data.sender?.card ?? '').trim() || String(data.sender?.nickname ?? '').trim() || String(data.sender?.nick ?? '').trim()
           }
-          if (senderRole.length === 0) senderRole = String(data.sender?.role ?? '').trim()
         }
       } catch {
         // 取不到就放弃复述
       }
-    }
-    // 以下三种情况一律「完全不管」：不复述、也不发任何提示
-    //   1. 撤回的消息是群主 / 管理员 / 主人发的
-    //   2. 不是本人撤回的（群主、管理员或任何人撤回了别人的消息）
-    //   3. 撤回操作者本身是群主 / 管理员 / 主人
-    const earlyRecord = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === senderId) ?? null
-    const senderIsOwner = earlyRecord !== null && isOwnerMember(earlyRecord.openid)
-    if (senderRole === 'owner' || senderRole === 'admin' || senderIsOwner) {
-      logger.info(`qq-free: 撤回的消息来自群主/管理员/主人（role=${senderRole || '主人'}），直接忽略`)
-      return
-    }
-    if (recalledByOther) {
-      logger.info(`qq-free: 群消息 ${messageId || '(未知)'} 是 ${operatorId} 撤回别人消息，直接忽略`)
-      return
-    }
-    const operatorRecord = operatorId.length > 0
-      ? state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === operatorId) ?? null
-      : null
-    const operatorPrivileged = operatorRecord !== null
-      && (operatorRecord.role === 'owner' || operatorRecord.role === 'admin' || isOwnerMember(operatorRecord.openid))
-    if (operatorPrivileged) {
-      logger.info(`qq-free: ${operatorId} 是群主/管理员/主人，其撤回操作直接忽略`)
-      return
     }
     text = String(text ?? '').trim()
     const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === senderId) ?? null
     const displayName = senderName || record?.name || senderId
     // 链接 / 卡片类消息不复述
     if (link || isLinkOrCardMessage(null, '', text)) {
+      appendLog({
+        at: new Date().toISOString(),
+        scope: 'group',
+        openid: target.openid,
+        name: '撤回复述',
+        text: `${displayName} 撤回的是链接/卡片消息，已跳过复述`,
+        ok: true,
+        kind: 'recall-echo',
+      })
       logger.info('qq-free: 撤回的是链接/卡片消息，未复述')
-      await sendRecallNotice(target, displayName, 'link')
       return
     }
     if (text.length === 0) {
@@ -7113,23 +5108,17 @@ export async function apply(ctx, config) {
       return
     }
     if (text.length > 300) text = `${text.slice(0, 300)}…`
-    // 违规 / 广告检测：用户违禁词 + 内置违规词 + 色情/引流/广告/外挂/社工词库 + 违规链接
-    const compactText = text.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
-    const violation = findContentViolation(compactText, (value) => String(value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ''))
-    const suspiciousLink = findSuspiciousLink(text)
-    if (containsRecallProhibitedWord(text) || violation !== null || suspiciousLink.length > 0) {
-      const why = violation?.reason ?? (suspiciousLink.length > 0 ? 'ad' : '')
+    if (containsRecallProhibitedWord(text)) {
       appendLog({
         at: new Date().toISOString(),
         scope: 'group',
         openid: target.openid,
         name: '撤回复述',
-        text: `${displayName} 撤回的消息疑似${why === 'sex' ? '色情' : why === 'drain' ? '引流' : '违规/广告'}（${violation?.word ?? suspiciousLink ?? '违禁词'}），已跳过复述`,
+        text: `${displayName} 撤回的消息里检测到违规词，已跳过复述`,
         ok: true,
         kind: 'recall-echo',
       })
-      logger.info(`qq-free: 撤回消息疑似违规/广告，未复述：${violation?.reason ?? 'link'}`)
-      await sendRecallNotice(target, displayName, 'violation')
+      logger.info('qq-free: 撤回消息里检测到违规词，未复述')
       return
     }
     const mentionOpenid = record !== null ? String(record.openid ?? '') : ''
@@ -7201,7 +5190,7 @@ export async function apply(ctx, config) {
       }
       const members = state.members
       const withQq = members.filter((item) => /^\d{5,}$/.test(String(item.qq ?? '').trim())).length
-      const withQqLevel = members.filter((item) => qqLevelKnown(item.qqLevel)).length
+      const withQqLevel = members.filter((item) => Number(item.qqLevel) > 0).length
       const featureState = (openid, feature) => {
         const block = state.groupBlocks.find((item) => item.groupOpenid === openid)
         return !(block && (block.all === true || (Array.isArray(block.features) && block.features.includes(feature))))
@@ -7241,22 +5230,11 @@ export async function apply(ctx, config) {
   /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
   async function handleOneBotMemberIncrease(event) {
     rememberOneBotIncrease(event)
-    // 群成员变动可能意味着 OneBot 登录的 QQ 刚被拉进新群：清掉 60 秒群列表缓存，让「群信息」能立刻匹配到新群号
-    napcatGroupsCache = { at: 0, groups: [] }
     const groupId = String(event?.group_id ?? '')
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
     const selfId = String(napcatClient.status().loginUser ?? '')
-    // 机器人自己被拉进群：OneBot 侧同样要发「请联系主人开启功能」
-    // （官方事件偶尔不下发 GROUP_ADD_ROBOT，靠这条兜底）
-    if (selfId.length > 0 && userId === selfId) {
-      const added = await targetForOneBotGroup(groupId).catch(() => null)
-      if (added !== null) {
-        logger.info(`qq-free: OneBot 检测到机器人被拉进群 ${added.name}`)
-        await sendJoinBanner(added.openid, added.name).catch(() => {})
-      }
-      return
-    }
+    if (selfId.length > 0 && userId === selfId) return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     // 手动来源切到 OneBot 时一定处理；来源是官方时，只有官方 12 秒内没推入群事件才兜底触发
@@ -7291,7 +5269,7 @@ export async function apply(ctx, config) {
         fromOneBot: true,
         username: name || '',
         qq: userId,
-        qqLevel: qqLevelKnown(info?.qq_level) ? Number(info.qq_level) : NaN,
+        qqLevel: Number(info?.qq_level) || 0,
         level: Number(info?.level),
         timestamp: new Date().toISOString(),
       }).catch(() => {})
@@ -7309,21 +5287,10 @@ export async function apply(ctx, config) {
 
   /** OneBot 退群通知：只有来源选 onebot 时才处理（只处理能对上官方 openid 的成员）。 */
   async function handleOneBotMemberDecrease(event) {
+    if (joinDetectSource() !== 'onebot') return
     const groupId = String(event?.group_id ?? '')
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
-    const selfId = String(napcatClient.status().loginUser ?? '')
-    // 机器人自己被移出群：清掉「已发过提示」的记录，标记不在群
-    if (selfId.length > 0 && userId === selfId) {
-      const target = await targetForOneBotGroup(groupId).catch(() => null)
-      if (target !== null) markGroupNotMember(target.openid, 'OneBot 检测到被移出群')
-      else {
-        const mapped = Object.entries(state.napcatGroupMap ?? {}).find(([, gid]) => String(gid) === groupId)?.[0]
-        if (mapped) markGroupNotMember(mapped, 'OneBot 检测到被移出群')
-      }
-      return
-    }
-    if (joinDetectSource() !== 'onebot') return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
     const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
@@ -7332,31 +5299,9 @@ export async function apply(ctx, config) {
     logger.info(`qq-free: OneBot 退群检测：${record.name || userId}`)
   }
 
-  /** 从 OneBot 消息段里取出「被引用的那条消息」id（reply 段；数组和 CQ 字符串两种都给）。 */
-  function oneBotQuoteId(message, rawMessage = '') {
-    const segments = Array.isArray(message) ? message : []
-    for (const segment of segments) {
-      if (String(segment?.type ?? '') !== 'reply') continue
-      const id = String(segment?.data?.id ?? segment?.data?.message_id ?? '').trim()
-      if (id.length > 0) return id
-    }
-    const text = typeof message === 'string' && message.length > 0 ? message : String(rawMessage ?? '')
-    const match = /\[CQ:reply[^\]]*\bid=([^,\]]+)/i.exec(text)
-    return match !== null ? String(match[1]).trim() : ''
-  }
-
   function handleNapCatEvent(event) {
     try {
       if (event?.post_type === 'message' && event.message_type === 'group') {
-        // 能收到这个群的消息 = 机器人确实在群里：曾被隐藏的群自动恢复显示
-        const seenGroupId = String(event.group_id ?? '')
-        if (seenGroupId.length > 0) {
-          const mappedOpenid = Object.entries(state.napcatGroupMap ?? {})
-            .find(([, gid]) => String(gid) === seenGroupId)?.[0]
-          if (mappedOpenid && state.targets.some((item) => item.scope === 'group' && item.openid === mappedOpenid && item.notMember === true)) {
-            markGroupMember(mappedOpenid)
-          }
-        }
         napcatEventCache.messages.push({
           groupId: String(event.group_id ?? ''),
           messageId: String(event.message_id ?? ''),
@@ -7365,8 +5310,6 @@ export async function apply(ctx, config) {
           nickname: String(event.sender?.card ?? '').trim() || String(event.sender?.nickname ?? event.sender?.nick ?? '').trim(),
           text: oneBotMessageText(event.message, event.raw_message),
           link: isLinkOrCardMessage(event.message, event.raw_message, ''),
-          // 这条消息「引用（回复）了谁」：管理员引用 + @机器人 撤回时，官方事件给不出 id 就靠它
-          replyId: oneBotQuoteId(event.message, event.raw_message),
           time: Number(event.time ?? 0),
           at: Date.now(),
         })
@@ -7431,7 +5374,7 @@ export async function apply(ctx, config) {
     logger,
     onEvent: handleNapCatEvent,
     // 连接/重新登录后不再自动同步成员和等级：只在收到消息时补发消息人的 QQ号/等级，
-    // 或者用户手动点「同步群成员」。避免 OneBot 被后台请求刷爆。
+    // 或者用户手动点「同步群成员」。避免 NapCat 被后台请求刷爆。
     onLogin: () => {
       napcatGroupsCache = { at: 0, groups: [] }
       napcatRosterCache.clear()
@@ -7465,7 +5408,7 @@ export async function apply(ctx, config) {
       .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
   }
 
-  /** 官方入群事件时间 / ISO 时间 → Unix 秒（OneBot join_time 也是秒）。 */
+  /** 官方入群事件时间 / ISO 时间 → Unix 秒（NapCat join_time 也是秒）。 */
   function joinTimeSeconds(value) {
     const text = String(value ?? '').trim()
     if (text.length === 0) return 0
@@ -7479,155 +5422,7 @@ export async function apply(ctx, config) {
     return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0
   }
 
-  /**
-   * QQ 等级值是否已知。0 也是有效等级：QQ 等级按活跃天数算，新号/活跃天数不足时接口就是返回 0
-   * （之前一律当成「没取到」，导致这类账号在入群申请/欢迎/获取信息里永远显示「未知」）。
-   * 只有 undefined / null / 空串 / NaN 才算未知。
-   */
-  function qqLevelKnown(value) {
-    if (value === undefined || value === null || value === '') return false
-    const n = Number(value)
-    return Number.isFinite(n) && n >= 0
-  }
-
-  function formatQqLevel(value) {
-    return qqLevelKnown(value) ? `Lv ${Math.round(Number(value))}` : '未知'
-  }
-
-  /** 官方 bot_state / 权限事件里的 admin_permissions 统一成 [{ permission, group_authorized }]。 */
-  function normalizeAdminPermissions(list) {
-    if (!Array.isArray(list)) return undefined
-    return list
-      .filter((item) => item && typeof item === 'object' && String(item.permission ?? '').length > 0)
-      .map((item) => ({
-        permission: String(item.permission),
-        group_authorized: item.group_authorized === true || item.enabled === true,
-      }))
-  }
-
-  function botRoleLabel(role) {
-    return { owner: '群主', admin: '管理员', member: '普通成员' }[String(role ?? '')] || (String(role ?? '') || '未知')
-  }
-
-  function botPermissionLabel(permission) {
-    return {
-      remove_member: '移除成员',
-      recall_others_message: '撤回他人消息',
-      at_all_members: '@全体成员',
-    }[String(permission ?? '')] || String(permission ?? '')
-  }
-
-  function recvScopeLabel(scope) {
-    return {
-      all: '接收全部消息',
-      only_mention: '仅 @机器人 消息',
-      mention_and_context: '@机器人 及上下文',
-    }[String(scope ?? '')] || (String(scope ?? '') || '未知')
-  }
-
-  /** 官方 bot_state 响应 → 一句话摘要（权限自检 / 群信息共用）。 */
-  function botStateText(st) {
-    if (!st || typeof st !== 'object') return '未返回状态'
-    const role = botRoleLabel(st.member_role)
-    const proactive = typeof st.allow_proactive_msg === 'boolean'
-      ? (st.allow_proactive_msg ? '允许' : '未开启')
-      : '未知'
-    const parts = [`身份：${role}`, `主动消息：${proactive}`, `接收范围：${recvScopeLabel(st.recv_msg_setting)}`]
-    const perms = Array.isArray(st.admin_permissions) ? st.admin_permissions : []
-    if (perms.length > 0) {
-      const yes = perms.filter((p) => p && p.group_authorized === true).map((p) => botPermissionLabel(p.permission))
-      const no = perms.filter((p) => p && p.group_authorized !== true).map((p) => botPermissionLabel(p.permission))
-      parts.push(`已授权：${yes.length > 0 ? yes.join('、') : '无'}`)
-      if (no.length > 0) parts.push(`未授权：${no.join('、')}`)
-    }
-    return parts.join('；')
-  }
-
-  /** 把官方 bot_state 响应写进 state.botStates（跨重启保留，/状态、群信息、权限自检共用）。 */
-  function rememberBotState(groupOpenid, patch = {}) {
-    const openid = String(groupOpenid ?? '').trim()
-    if (openid.length === 0) return null
-    const prev = state.botStates[openid] && typeof state.botStates[openid] === 'object' ? state.botStates[openid] : {}
-    const next = { ...prev }
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined) continue
-      next[key] = value
-    }
-    next.at = new Date().toISOString()
-    state.botStates[openid] = next
-    persistState()
-    return next
-  }
-
-  /**
-   * 处理官方 2026-12-11 新增的 4 类机器人状态事件：
-   * GROUP_MEMBER_ROLE_CHANGE / GROUP_BOT_PERMISSION_CHANGE /
-   * GROUP_BOT_PROACTIVE_MSG_CHANGE / GROUP_BOT_RECV_SCOPE_CHANGE。
-   * 只更新缓存 + 写运行日志，不主动发消息。
-   */
-  function handleBotStateEvent(event) {
-    const type = String(event?.type ?? '')
-    const data = event?.data ?? {}
-    const groupOpenid = String(data?.group_openid ?? '').trim()
-    if (groupOpenid.length === 0) return
-    const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || groupOpenid
-    const log = (text) => {
-      appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: groupName, text, ok: true, kind: 'bot-state' })
-      logger.info(`qq-free: ${groupName} ${text}`)
-    }
-    if (type === 'GROUP_MEMBER_ROLE_CHANGE') {
-      const role = String(data?.member_role ?? '')
-      const previous = String(data?.previous_member_role ?? '')
-      rememberBotState(groupOpenid, {
-        role,
-        adminPermissions: normalizeAdminPermissions(data?.admin_permissions),
-      })
-      const memberOpenid = String(data?.member_openid ?? '')
-      if (memberOpenid.length > 0 && role.length > 0) {
-        const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
-        if (record) {
-          record.role = role
-          persistState()
-        }
-      }
-      log(`机器人群角色变更：${botRoleLabel(previous)} → ${botRoleLabel(role)}`)
-      return
-    }
-    if (type === 'GROUP_BOT_PERMISSION_CHANGE') {
-      const prev = state.botStates?.[groupOpenid]?.adminPermissions
-      const merged = new Map()
-      for (const item of Array.isArray(prev) ? prev : []) merged.set(String(item.permission ?? ''), item.group_authorized === true)
-      const changes = Array.isArray(data?.changes) ? data.changes : []
-      for (const change of changes) {
-        const permission = String(change?.permission ?? '').trim()
-        if (permission.length === 0) continue
-        merged.set(permission, change?.enabled === true)
-      }
-      const adminPermissions = [...merged.entries()]
-        .filter(([permission]) => permission.length > 0)
-        .map(([permission, groupAuthorized]) => ({ permission, group_authorized: groupAuthorized }))
-      rememberBotState(groupOpenid, { adminPermissions })
-      const text = changes
-        .map((change) => `${botPermissionLabel(change?.permission)}${change?.enabled === true ? '开启' : '关闭'}`)
-        .join('、')
-      log(`机器人管理员权限变更：${text || '已更新'}`)
-      return
-    }
-    if (type === 'GROUP_BOT_PROACTIVE_MSG_CHANGE') {
-      const allow = data?.allow_proactive_msg === true
-      rememberBotState(groupOpenid, { allowProactiveMsg: allow })
-      log(`机器人主动消息：${allow ? '群主已允许' : '已关闭'}${data?.previous_allow_proactive_msg === true && !allow ? '（之前允许）' : ''}`)
-      return
-    }
-    if (type === 'GROUP_BOT_RECV_SCOPE_CHANGE') {
-      const scope = String(data?.recv_msg_setting ?? '')
-      rememberBotState(groupOpenid, { recvScope: scope })
-      log(`机器人接收消息范围：${recvScopeLabel(scope)}${scope === 'all' ? '' : '（非全量消息时读不到所有群消息，违禁词/撤回复述会受影响）'}`)
-      return
-    }
-  }
-
-  /** 官方群 openid → OneBot/QQ 群号：先用手动映射，再按群名精确/包含匹配。 */
+  /** 官方群 openid → NapCat/QQ 群号：先用手动映射，再按群名精确/包含匹配。 */
   function napcatGroupIdFor(target, groups, manualMap = {}) {
     const manual = String(manualMap[target.openid] ?? '').trim()
     if (manual.length > 0) return manual
@@ -7707,15 +5502,14 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 用 OneBot 的成员列表补全本地成员昵称：
-   * 官方事件不带昵称，靠「入群时间」（GROUP_MEMBER_ADD timestamp == OneBot join_time）
+   * 用 NapCat 的成员列表补全本地成员昵称：
+   * 官方事件不带昵称，靠「入群时间」（GROUP_MEMBER_ADD timestamp == NapCat join_time）
    * 把 openid 记录和 QQ 成员对上，再写入 nickname/card。只读、绝不发消息。
    */
   async function syncMemberNamesFromNapCat() {
-    // 只读、按需调用（手动「同步群成员/同步成员昵称/重新检查恢复」）：不自动整表拉取。
     const napcatStatus = napcatClient.status()
     if (napcatStatus.connected !== true) {
-      throw new Error('OneBot 未连接：请先在电脑上用 QQ 扫码登录 OneBot，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
+      throw new Error('NapCat 未连接：请先在电脑上用 QQ 扫码登录 NapCat，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
     }
     const groups = await napcatGroups()
     const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
@@ -7872,26 +5666,20 @@ export async function apply(ctx, config) {
       for (const record of localRecords) {
         const qq = String(record.qq ?? '').trim()
         if (!/^\d{5,}$/.test(qq)) continue
-        if (qqLevelKnown(record.qqLevel) && Number.isFinite(Number(record.level))) continue
+        if (Number(record.qqLevel) > 0 && Number.isFinite(Number(record.level))) continue
         if (detailFetches >= 400) break
         detailFetches += 1
         try {
           const info = await napcatClient.getMemberInfo(groupId, qq)
-          if (info) {
-            const qqLevelValue = Number(info.qq_level)
-            // 0 也是有效等级（新号/活跃天数不足），详情返回 0 就按 Lv 0 记
-            if (Number.isFinite(qqLevelValue) && qqLevelValue >= 0) {
-              if (record.qqLevel !== qqLevelValue) {
-                record.qqLevel = qqLevelValue
-                enriched += 1
-              }
-              state.napcatLevels[qq] = qqLevelValue
-            }
-            const levelValue = Number(info.level)
-            if (Number.isFinite(levelValue) && record.level !== levelValue) {
-              record.level = levelValue
-              enriched += 1
-            }
+          const qqLevelValue = Number(info?.qq_level)
+          if (Number.isFinite(qqLevelValue) && qqLevelValue > 0 && record.qqLevel !== qqLevelValue) {
+            record.qqLevel = qqLevelValue
+            enriched += 1
+          }
+          const levelValue = Number(info?.level)
+          if (Number.isFinite(levelValue) && record.level !== levelValue) {
+            record.level = levelValue
+            enriched += 1
           }
         } catch {
           // 单条失败不影响整体同步
@@ -7912,71 +5700,19 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * OneBot 群成员完整名单（只读，用于成员管理展示；只在内存缓存 5 分钟）。
-   * 注意：OneBot 只有 QQ 号，没有官方 openid，所以这份名单不能用于 @ 或踢人。
+   * NapCat 群成员完整名单（只读，用于成员管理展示；只在内存缓存 5 分钟）。
+   * 注意：NapCat 只有 QQ 号，没有官方 openid，所以这份名单不能用于 @ 或踢人。
    */
   const napcatRosterCache = new Map()
   const applyKnownLevels = (members) => {
     for (const member of members) {
       if (member.qqLevel === null && member.qq) {
-        const known = state.napcatLevels[member.qq]
-        if (qqLevelKnown(known)) member.qqLevel = Number(known)
+        const known = Number(state.napcatLevels[member.qq])
+        if (Number.isFinite(known) && known > 0) member.qqLevel = known
       }
     }
     return members
   }
-  /**
-   * OneBot 状态文本（群里 @机器人 /状态 和主网页共用同一份数据）。
-   * 常开能力：不需要权限、不受群功能开关影响。
-   * 同时展示「连接状态」和 OneBot 自身的状态（get_status：online/good/收发统计）。
-   */
-  function oneBotStatusText() {
-    const st = napcatClient.status()
-    const connected = st.connected === true
-    const running = st.running === true
-    const state = connected ? '已连接' : (running ? '连接中 / 未连接' : '未启用')
-    const lines = ['🤖 OneBot 状态', `连接：${state}`]
-    if (connected) {
-      const online = st.online === true
-      lines.push(`OneBot 在线：${online ? '是' : '否'}${st.good === false ? '（good=false）' : ''}`)
-      const stat = st.oneBotStat ?? null
-      if (stat !== null) {
-        lines.push(`已收消息：${Number(stat.messageReceived) || 0} 条 · 已发消息：${Number(stat.messageSent) || 0} 条`)
-        if (Number(stat.lastMessageTime) > 0) {
-          lines.push(`最后消息：${new Date(Number(stat.lastMessageTime) * 1000).toLocaleString('zh-CN', { hour12: false })}`)
-        }
-      }
-      const version = st.oneBotVersion ?? null
-      if (version !== null && (String(version.appName ?? '').length > 0 || String(version.appVersion ?? '').length > 0)) {
-        lines.push(`实现：${[version.appName, version.appVersion].filter(Boolean).join(' ')}${String(version.protocolVersion ?? '').length > 0 ? `（${version.protocolVersion}）` : ''}`)
-      }
-    }
-    if (String(st.loginUser ?? '').length > 0) {
-      lines.push(`登录：${String(st.loginNickname ?? '').trim() || '未知'}（${st.loginUser}）`)
-    }
-    lines.push(`地址：${String(st.wsUrl ?? st.url ?? '').trim() || '未配置'}`)
-    // 「已收消息事件」是插件收到的群消息事件缓存数，不是 OneBot 的 get_status 统计
-    const events = { messages: Array.isArray(napcatEventCache?.messages) ? napcatEventCache.messages.length : 0 }
-    lines.push(`已收消息事件：${Number(events.messages) || 0} 条`)
-    if (Number(st.calls) > 0) lines.push(`接口调用：${Number(st.calls)} 次`)
-    if (String(st.lastConnectedAt ?? '').length > 0) {
-      const at = new Date(st.lastConnectedAt)
-      if (!Number.isNaN(at.getTime())) lines.push(`上次连接：${at.toLocaleString('zh-CN', { hour12: false })}`)
-    }
-    if (String(st.lastError ?? '').length > 0) lines.push(`错误：${st.lastError}`)
-    const official = chatChannel.status?.()
-    if (official && typeof official.state === 'string') {
-      lines.push(`官方通道：${official.state === 'connected' ? '已连接' : official.state}`)
-    }
-    return lines.join('\n')
-  }
-
-  /**
-   * 群成员名单（只读）。
-   *
-   * 只在「手动同步群成员 / 加载群成员名单 / 入群欢迎补资料 / 获取信息 / 沉默清理」时按需拉取；
-   * 连接 OneBot、打开网页都不会自动整表拉取（用户要求：不主动加载群成员）。
-   */
   async function napcatRosterFor(groupOpenid, { force = false, levels = false } = {}) {
     if (napcatClient.status().connected !== true) return null
     const cached = napcatRosterCache.get(groupOpenid)
@@ -8005,31 +5741,23 @@ export async function apply(ctx, config) {
           cursor += 1
           try {
             const info = await napcatClient.getMemberInfo(groupId, member.qq)
-            let qqLevel = NaN
-            if (info) {
-              const value = Number(info.qq_level)
-              // 0 也是有效等级（新号/活跃天数不足）
-              if (Number.isFinite(value) && value >= 0) qqLevel = value
-              const level = Number(info.level)
-              if (Number.isFinite(level)) member.level = level
-            }
-            if (!qqLevelKnown(qqLevel)) {
-              // 成员详情没拿到时才用资料卡查一次
+            let qqLevel = Number(info?.qq_level)
+            if (!(qqLevel > 0)) {
+              // 成员详情偶尔返回 0，再用资料卡查一次
               try {
                 const stranger = await napcatClient.getStrangerInfo(member.qq)
-                const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
-                if (raw !== undefined && raw !== null && raw !== '') {
-                  const value = Number(raw)
-                  if (Number.isFinite(value) && value >= 0) qqLevel = value
-                }
+                const value = Number(stranger?.qqLevel ?? stranger?.level)
+                if (Number.isFinite(value) && value > 0) qqLevel = value
               } catch {
                 // 保持未知
               }
             }
-            if (qqLevelKnown(qqLevel)) {
-              member.qqLevel = Number(qqLevel)
-              state.napcatLevels[member.qq] = Number(qqLevel)
+            if (Number.isFinite(qqLevel) && qqLevel > 0) {
+              member.qqLevel = qqLevel
+              state.napcatLevels[member.qq] = qqLevel
             }
+            const level = Number(info?.level)
+            if (Number.isFinite(level)) member.level = level
           } catch {
             // 单个详情失败就保持未知
           }
@@ -8065,7 +5793,7 @@ export async function apply(ctx, config) {
           levelSync.groups += 1
           levelSync.total += slice.length
           const missing = slice.filter((member) => String(member.user_id ?? '').length > 0
-            && !qqLevelKnown(state.napcatLevels[String(member.user_id)]))
+            && !(Number(state.napcatLevels[String(member.user_id)]) > 0))
           let cursor = 0
           const worker = async () => {
             while (cursor < missing.length) {
@@ -8074,24 +5802,17 @@ export async function apply(ctx, config) {
               const qq = String(member.user_id)
               try {
                 const info = await napcatClient.getMemberInfo(groupId, qq)
-                let value = NaN
-                if (info) {
-                  const v = Number(info.qq_level)
-                  if (Number.isFinite(v) && v >= 0) value = v
-                }
-                if (!qqLevelKnown(value)) {
+                let value = Number(info?.qq_level)
+                if (!(value > 0)) {
                   try {
                     const stranger = await napcatClient.getStrangerInfo(qq)
-                    const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
-                    if (raw !== undefined && raw !== null && raw !== '') {
-                      const fallbackValue = Number(raw)
-                      if (Number.isFinite(fallbackValue) && fallbackValue >= 0) value = fallbackValue
-                    }
+                    const fallbackValue = Number(stranger?.qqLevel ?? stranger?.level)
+                    if (Number.isFinite(fallbackValue) && fallbackValue > 0) value = fallbackValue
                   } catch {
                     // 资料卡也失败就跳过
                   }
                 }
-                if (qqLevelKnown(value)) state.napcatLevels[qq] = Number(value)
+                if (Number.isFinite(value) && value > 0) state.napcatLevels[qq] = value
               } catch {
                 // 单个失败跳过
               }
@@ -8123,8 +5844,8 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 「同步群成员」统一入口：OneBot 已连接时用只读 OneBot（补昵称/QQ号/等级，不再打 11253 接口）；
-   * OneBot 未连接时才退回官方成员列表接口。
+   * 「同步群成员」统一入口：NapCat 已连接时用只读 NapCat（补昵称/QQ号/等级，不再打 11253 接口）；
+   * NapCat 未连接时才退回官方成员列表接口。
    */
   async function syncMembersSmart(groupOpenid) {
     if (napcatClient.status().connected === true) {
@@ -8150,10 +5871,10 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 查某个成员的 QQ号 / 群等级：优先用本地 OneBot 同步结果，缺失时按群名+入群时间/唯一昵称
+   * 查某个成员的 QQ号 / 群等级：优先用本地 NapCat 同步结果，缺失时按群名+入群时间/唯一昵称
    * 现查一次并写回成员记录。只读，不发消息。
    */
-  /** OneBot 群列表缓存 60 秒，避免每条消息都拉一次。 */
+  /** NapCat 群列表缓存 60 秒，避免每条消息都拉一次。 */
   let napcatGroupsCache = { at: 0, groups: [] }
   async function napcatGroups() {
     if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
@@ -8162,7 +5883,7 @@ export async function apply(ctx, config) {
     return groups
   }
 
-  /** 从 OneBot 群消息事件里按「同群 + 相同文本 + 时间接近」找发消息人的 QQ 号。 */
+  /** 从 NapCat 群消息事件里按「同群 + 相同文本 + 时间接近」找发消息人的 QQ 号。 */
   function stripMentionText(value) {
     return String(value ?? '')
       .replace(/<@!?[^>]+>/g, '')
@@ -8187,7 +5908,7 @@ export async function apply(ctx, config) {
     return String(candidates[candidates.length - 1].userId ?? '')
   }
 
-  /** 成员发言时自动把 openid 绑到 OneBot 的 QQ 号/等级（只在内存里补，不发消息）。 */
+  /** 成员发言时自动把 openid 绑到 NapCat 的 QQ 号/等级（只在内存里补，不发消息）。 */
   const memberLevelAttempts = new Map()
   async function bindMemberFromMessage(data) {
     if (napcatClient.status().connected !== true) return
@@ -8197,7 +5918,7 @@ export async function apply(ctx, config) {
     const qq = await napcatQqFromMessage(data.groupOpenid, data.content, data.timestamp).catch(() => '')
     if (!/^\d{5,}$/.test(qq)) return
     record.qq = qq
-    // 同一个人 5 分钟内只补一次等级（避免每条消息都去问 OneBot）
+    // 同一个人 5 分钟内只补一次等级（避免每条消息都去问 NapCat）
     const attemptKey = `${data.groupOpenid}:${data.memberOpenid}`
     const now = Date.now()
     if (now - (Number(memberLevelAttempts.get(attemptKey)) || 0) < 5 * 60_000) {
@@ -8212,34 +5933,27 @@ export async function apply(ctx, config) {
       const groupId = groupTarget ? await resolveNapcatGroupIdSmart(groupTarget, groups) : ''
       if (groupId.length > 0) {
         const info = await napcatClient.getMemberInfo(groupId, qq)
-        if (info) {
-          const level = Number(info.level)
-          const qqLevel = Number(info.qq_level)
-          if (Number.isFinite(level)) record.level = level
-          // 0 也是有效等级（新号/活跃天数不足）
-          if (Number.isFinite(qqLevel) && qqLevel >= 0) record.qqLevel = qqLevel
-          if (String(record.name ?? '').trim().length === 0) {
-            const name = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
-            if (name.length > 0) record.name = name.slice(0, 80)
-          }
+        const level = Number(info?.level)
+        const qqLevel = Number(info?.qq_level)
+        if (Number.isFinite(level)) record.level = level
+        if (Number.isFinite(qqLevel) && qqLevel > 0) record.qqLevel = qqLevel
+        if (String(record.name ?? '').trim().length === 0) {
+          const name = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
+          if (name.length > 0) record.name = name.slice(0, 80)
         }
       }
     } catch {
       // 群成员详情失败时继续尝试资料卡
     }
-    if (!qqLevelKnown(record.qqLevel)) {
+    if (!(Number(record.qqLevel) > 0)) {
       try {
         const stranger = await napcatClient.getStrangerInfo(qq)
-        const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
-        if (raw !== undefined && raw !== null && raw !== '') {
-          const value = Number(raw)
-          if (Number.isFinite(value) && value >= 0) record.qqLevel = value
-        }
+        const value = Number(stranger?.qqLevel ?? stranger?.level)
+        if (Number.isFinite(value) && value > 0) record.qqLevel = value
       } catch {
         // 忽略
       }
     }
-    if (qqLevelKnown(record.qqLevel)) state.napcatLevels[qq] = Number(record.qqLevel)
     persistState()
   }
 
@@ -8273,7 +5987,7 @@ export async function apply(ctx, config) {
         if (found.length === 1) match = found[0]
       }
     }
-    // 还没有入群时间/名字时：用最近发言时间、首次出现时间分别对 OneBot 的 last_sent_time / join_time（±5 秒唯一）
+    // 还没有入群时间/名字时：用最近发言时间、首次出现时间分别对 NapCat 的 last_sent_time / join_time（±5 秒唯一）
     if (match === null) {
       const activity = state.memberActivity[`${groupOpenid}:${memberOpenid}`]
       const seconds = [joinTimeSeconds(activity?.lastAt), joinTimeSeconds(record?.at)].filter((value) => value > 0)
@@ -8294,23 +6008,15 @@ export async function apply(ctx, config) {
       let qqLevel = record.qqLevel
       try {
         const stranger = await napcatClient.getStrangerInfo(qq)
-        const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
-        if (raw !== undefined && raw !== null && raw !== '') {
-          const value = Number(raw)
-          if (Number.isFinite(value) && value >= 0) {
-            qqLevel = value
-            record.qqLevel = value
-            state.napcatLevels[qq] = value
-            persistState()
-          }
-        }
+        const value = Number(stranger?.qqLevel ?? stranger?.level)
+        if (Number.isFinite(value) && value > 0) { qqLevel = value; record.qqLevel = value; persistState() }
       } catch {
         // 保持原值
       }
       return { qq, level: record.level, qqLevel, name: record.name }
     }
     const qq = String(match.user_id ?? '')
-    // 成员列表里的 qq_level 恒为 0（不可信），只有成员详情 / 资料卡才带真实 QQ 等级。
+    // 成员列表里的 qq_level 常是 0，单独取成员详情才能拿到真实 QQ 等级
     let detail = null
     try {
       detail = await napcatClient.getMemberInfo(groupId, match.user_id)
@@ -8319,32 +6025,21 @@ export async function apply(ctx, config) {
     }
     const info = detail || match
     const level = Number(info.level)
-    let qqLevel = NaN
-    if (detail) {
-      const qqLevelValue = Number(detail.qq_level)
-      // 0 也是有效等级（新号/活跃天数不足）：详情接口返回 0 就按 Lv 0 记，不再当未知
-      if (Number.isFinite(qqLevelValue) && qqLevelValue >= 0) qqLevel = qqLevelValue
-    }
-    if (!qqLevelKnown(qqLevel)) {
-      // 成员详情没拿到 / 不带 qq_level，再从资料卡拿一次
+    let qqLevel = Number(info.qq_level)
+    if (!Number.isFinite(qqLevel) || qqLevel <= 0) {
+      // 成员详情偶尔不带 qq_level，再从资料卡拿一次
       try {
         const stranger = await napcatClient.getStrangerInfo(qq)
-        const raw = stranger?.qqLevel ?? stranger?.qq_level ?? stranger?.level
-        if (raw !== undefined && raw !== null && raw !== '') {
-          const value = Number(raw)
-          if (Number.isFinite(value) && value >= 0) qqLevel = value
-        }
+        const value = Number(stranger?.qqLevel ?? stranger?.level)
+        if (Number.isFinite(value)) qqLevel = value
       } catch {
-        // 保持未知
+        // 保持 0
       }
     }
     if (record) {
       if (qq.length > 0) record.qq = qq
       if (Number.isFinite(level)) record.level = level
-      if (qqLevelKnown(qqLevel)) {
-        record.qqLevel = Number(qqLevel)
-        if (qq.length > 0) state.napcatLevels[qq] = Number(qqLevel)
-      }
+      if (Number.isFinite(qqLevel) && qqLevel > 0) record.qqLevel = qqLevel
       if (String(record.name ?? '').trim().length === 0) {
         const name = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
         if (name.length > 0) record.name = name.slice(0, 80)
@@ -8354,14 +6049,14 @@ export async function apply(ctx, config) {
     return {
       qq,
       level: Number.isFinite(level) ? level : undefined,
-      qqLevel: qqLevelKnown(qqLevel) ? Number(qqLevel) : undefined,
+      qqLevel: Number.isFinite(qqLevel) && qqLevel > 0 ? qqLevel : undefined,
       name: record?.name,
     }
   }
 
   /**
-   * 沉默清理用：一次拉回 OneBot 的群成员列表（只读），批量识别真实本群等级。
-   * OneBot 没连、群对不上都返回 null，调用方退回本地估算。
+   * 沉默清理用：一次拉回 NapCat 的群成员列表（只读），批量识别真实本群等级。
+   * NapCat 没连、群对不上都返回 null，调用方退回本地估算。
    */
   async function napcatRosterForLevels(groupOpenid) {
     if (napcatClient.status().connected !== true) return null
@@ -8375,7 +6070,7 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * 用 OneBot 成员列表匹配出「本群等级」：先按本地记录里的 QQ 号，再按入群时间（±2 秒唯一），
+   * 用 NapCat 成员列表匹配出「本群等级」：先按本地记录里的 QQ 号，再按入群时间（±2 秒唯一），
    * 最后按群名片/昵称唯一命中；都对不上返回 NaN。
    */
   function napcatLevelForMember(napcatMembers, groupOpenid, memberOpenid, memberName) {
@@ -8463,20 +6158,6 @@ export async function apply(ctx, config) {
       return handlePageAnnouncements(body)
     },
     async qa(body) {      const action = String(body.action ?? 'list')
-      if (action === 'trigger-mode') {
-        const mode = String(body.mode ?? '')
-        if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
-        saveConfigPatch({ qaTriggerMode: mode })
-        appendLog({
-          at: new Date().toISOString(),
-          scope: 'system',
-          name: '问答库',
-          text: `触发方式已改为：${mode === 'keyword' ? '只认关键词' : mode === 'at' ? '只认 @机器人' : '两者都认'}`,
-          ok: true,
-          kind: 'qa-trigger',
-        })
-        return { mode }
-      }
       if (action === 'add') {
         const saved = addQaEntry({
           question: body.question,
@@ -8496,17 +6177,6 @@ export async function apply(ctx, config) {
         return { removed: true }
       }
       if (action === 'lookup') return { match: findQaMatch(String(body.question ?? '')) }
-      if (action === 'update') {
-        const entry = updateQaEntry(String(body.id ?? ''), {
-          question: body.question,
-          answer: body.answer,
-          keywords: Array.isArray(body.keywords)
-            ? body.keywords
-            : String(body.keywords ?? '').split(/[,，、\s]+/).filter(Boolean),
-          enabled: body.enabled,
-        })
-        return { entry }
-      }
       return { list: qa }
     },
     channel(body) {
@@ -8552,34 +6222,6 @@ export async function apply(ctx, config) {
         kind: 'config',
       })
       return { source: requested }
-    },
-    // ── OneBot 扫码登录 ────────────────────────────────────────────────
-    async onebotLoginStatus() {
-      const status = oneBotLogin.status()
-      if (status.ok !== true) return { status }
-      let state = null
-      let info = null
-      let accounts = null
-      try { state = await oneBotLogin.loginState() } catch (error) { state = { error: error instanceof Error ? error.message : String(error) } }
-      try { info = await oneBotLogin.loginInfo() } catch { info = null }
-      try { accounts = await oneBotLogin.quickLoginList() } catch { accounts = null }
-      return { status, state, info, accounts }
-    },
-    async onebotQrcode(body) {
-      const code = await oneBotLogin.qrcode(body?.refresh === true)
-      return { qrcode: code }
-    },
-    async onebotQuickLogin(body) {
-      const uin = String(body?.uin ?? '').trim()
-      if (!/^\d{5,12}$/.test(uin)) throw new Error('QQ 号格式不正确')
-      return oneBotLogin.quickLogin(uin)
-    },
-    async onebotCancelLogin() {
-      return oneBotLogin.cancelLogin()
-    },
-    async permissionCheck(body) {
-      const groupOpenid = assertGroupOpenid(body.groupOpenid)
-      return { result: await checkGroupPermissions(groupOpenid) }
     },
     async joinResolve(body) {
       const info = await resolveOneBotJoinInfo(String(body.groupOpenid ?? ''), String(body.timestamp ?? ''), String(body.name ?? ''))
@@ -8651,66 +6293,6 @@ export async function apply(ctx, config) {
     },
     joinLevel(body) {
       return handleJoinLevel(body)
-    },
-    async joinStar(body) {
-      const action = String(body.action ?? 'save')
-      if (action === 'test') {
-        const username = extractUsername(String(body.username ?? ''))
-        if (username.length === 0) throw new Error('先填一个 GitHub username 来核对')
-        const result = await githubStar.verify(username, body.repoUrl)
-        return { result }
-      }
-      return handleJoinStar(body)
-    },
-    joinStarTexts(body) {
-      saveConfigPatch({
-        joinStarTextNeedUsername: String(body.needUsername ?? liveConfig.joinStarTextNeedUsername).slice(0, 500),
-        joinStarTextUserMissing: String(body.userMissing ?? liveConfig.joinStarTextUserMissing).slice(0, 500),
-        joinStarTextNeedStar: String(body.needStar ?? liveConfig.joinStarTextNeedStar).slice(0, 500),
-      })
-      return { saved: true }
-    },
-    // 名单链接自动同意入群：save / refresh / test（每群一份，主网页/面板/分群网页都能用）
-    async joinWhitelist(body) {
-      const action = String(body.action ?? 'save')
-      if (action === 'save-interval') {
-        saveConfigPatch({ joinWhitelistIntervalMinutes: body.intervalMinutes })
-        return { saved: true, intervalMinutes: Math.max(1, Math.min(1440, Number(liveConfig.joinWhitelistIntervalMinutes) || 5)) }
-      }
-      if (action === 'save') {
-        const groupOpenid = assertGroupOpenid(body.groupOpenid)
-        const rule = saveJoinWhitelistRule({
-          groupOpenid,
-          enabled: body.enabled === true,
-          url: body.url,
-          outside: body.outside,
-        })
-        if (body.intervalMinutes !== undefined) {
-          saveConfigPatch({ joinWhitelistIntervalMinutes: body.intervalMinutes })
-        }
-        // 保存后立刻拉一次，界面上马上能看到「名单里有多少个 QQ 号」
-        let pulled = null
-        if (rule.enabled === true && rule.url.length > 0) {
-          try {
-            pulled = await joinWhitelist.refresh(rule.url)
-          } catch (error) {
-            pulled = { ok: false, error: error instanceof Error ? error.message : String(error) }
-          }
-        }
-        return { saved: true, joinWhitelist: joinWhitelist.statusFor(groupOpenid), pulled }
-      }
-      if (action === 'refresh') {
-        const groupOpenid = assertGroupOpenid(body.groupOpenid)
-        return { joinWhitelist: await joinWhitelist.refreshGroup(groupOpenid) }
-      }
-      if (action === 'test') {
-        const groupOpenid = assertGroupOpenid(body.groupOpenid)
-        const qq = String(body.qq ?? '').trim()
-        if (!/^\d{5,12}$/.test(qq)) throw new Error('填一个 QQ 号来核对')
-        const verdict = await joinWhitelist.match(groupOpenid, qq)
-        return { result: { qq, ...verdict } }
-      }
-      return { joinWhitelist: joinWhitelist.status() }
     },
     joinVerifySkip(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
@@ -8794,127 +6376,6 @@ export async function apply(ctx, config) {
       if (action === 'push') return githubSync.pushAll()
       return { status: githubSync.status() }
     },
-    // ── 主网页补齐面板剩下的全部功能 ────────────────────────────────────
-    // 面板有的东西主网页都要有，所以这一组方法的入参/出参直接照抄面板路由。
-    config(body) {
-      return applyPanelConfig(body)
-    },
-    remoteSettings(body) {
-      return saveRemoteSettings(body)
-    },
-    owner(body) {
-      const ownerOpenid = String(body.ownerOpenid ?? '').trim()
-      if (ownerOpenid.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(ownerOpenid)) throw new Error('主人 openid 不合法')
-      saveConfigPatch({ ownerOpenid })
-      return { saved: true }
-    },
-    groupManagers(body) {
-      const action = String(body.action ?? 'list')
-      if (action === 'save') {
-        const groupOpenid = assertGroupOpenid(body.groupOpenid)
-        const memberOpenid = assertMemberOpenid(body.memberOpenid)
-        const name = String(body.name ?? '').trim().slice(0, 60)
-        if (!isGroupDelegate(groupOpenid, memberOpenid)) {
-          state.groupManagers.push({ groupOpenid, memberOpenid, name, addedBy: 'panel', addedAt: new Date().toISOString() })
-          persistState()
-        }
-        return { saved: true }
-      }
-      if (action === 'remove') {
-        state.groupManagers = state.groupManagers.filter((item) => !(item.groupOpenid === String(body.groupOpenid ?? '')
-          && item.memberOpenid === String(body.memberOpenid ?? '')))
-        persistState()
-        return { removed: true }
-      }
-      return { list: state.groupManagers }
-    },
-    announcements(body) {
-      return handleAnnouncements(body)
-    },
-    featureBlocks(body) {
-      return handleFeatureBlocks(body)
-    },
-    async groupInfo(body) {
-      const groupOpenid = assertGroupOpenid(body.groupOpenid)
-      return { text: await groupInfoReply(groupOpenid) }
-    },
-    async joinVerifyCancel() {
-      return { cancelled: cancelPendingVerifications() }
-    },
-    async cleanupRun() {
-      return runInactiveCleanup(true)
-    },
-    async chat(body) {
-      const messages = Array.isArray(body.messages) ? body.messages : []
-      if (messages.length === 0) throw new Error('messages 不能为空')
-      const transcript = messages
-        .slice(-20)
-        .map((message) => `${message.role === 'assistant' ? '助手' : '用户'}：${String(message.text ?? '')}`)
-        .join('\n')
-      const prompt = `下面是网页试聊记录，请以助手身份回复最后一条用户消息（只输出回复本身）：\n${transcript}`
-      const text = await generateText({ system: personaText(), prompt, maxTokens: 600 })
-      return { text }
-    },
-    async desktopReply(body) {
-      const question = String(body.question ?? '').trim()
-      if (question.length === 0) throw new Error('question 不能为空')
-      return { text: await desktopAgentReply(question) }
-    },
-    async importTargets() {
-      const profileDir = process.env.DSH_PROFILE_DIR
-      const candidates = [
-        join(homedir(), '.dsh-qqbot', 'model-prefs.json'),
-        ...(profileDir ? [join(profileDir, '.dsh-qqbot', 'model-prefs.json')] : []),
-      ]
-      let imported = 0
-      let scanned = false
-      let firstImported = null
-      for (const file of candidates) {
-        if (!existsSync(file)) continue
-        scanned = true
-        const prefs = readJson(file, {})
-        const sessionIds = prefs && typeof prefs === 'object' && prefs.sessionIds && typeof prefs.sessionIds === 'object' ? prefs.sessionIds : {}
-        for (const key of Object.keys(sessionIds)) {
-          const match = /^qqbot:[^:]+:(group|c2c):([A-Za-z0-9_-]{8,})$/.exec(key)
-          if (match === null) continue
-          const scope = match[1]
-          const openid = match[2]
-          if (state.targets.some((target) => target.scope === scope && target.openid === openid)) continue
-          const saved = upsertTarget({
-            scope,
-            openid,
-            name: `${scope === 'group' ? 'QQ 群' : 'QQ 私聊'} ${openid.slice(-6)}`,
-          })
-          if (firstImported === null) firstImported = saved
-          imported += 1
-        }
-      }
-      if (!scanned) throw new Error('没有找到官方 QQ 插件的数据文件（~/.dsh-qqbot/model-prefs.json），请手动添加 openid')
-      if (firstImported !== null) {
-        const current = pickConfig(readJson(CONFIG_FILE, {}))
-        if (!current.defaultTarget) writeJson(CONFIG_FILE, { ...current, defaultTarget: firstImported.id })
-        reloadConfig()
-      }
-      persistState()
-      return { imported }
-    },
-    async update(body) {
-      const action = String(body.action ?? 'check')
-      if (action === 'download') return { result: await downloadUpdate() }
-      return { result: await checkUpdate() }
-    },
-    async resetAccount(body) {
-      if (body.confirm !== true) {
-        const error = new Error('清理旧账号数据会删除本地的群列表、成员、签到、入群申请、处罚记录（不影响 QQ 群本身），确认请再点一次。')
-        error.statusCode = 409
-        error.requiresConfirm = true
-        throw error
-      }
-      const cleared = resetAccountBoundData('手动清理旧账号数据')
-      try { chatChannel.stop() } catch { /* ignore */ }
-      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
-      return { cleared }
-    },
   }
 
   function findGroupPage(token) {
@@ -8996,12 +6457,6 @@ export async function apply(ctx, config) {
       error.statusCode = 403
       throw error
     }
-    // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
-    if (!featureEnabled(resolved.page.group.openid, 'auto')) {
-      const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
-      error.statusCode = 403
-      throw error
-    }
     const target = String(mention ?? '').trim()
     if (target.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(target)) throw new Error('@成员 openid 不合法')
     const results = await sendTargets(`group:${resolved.page.group.openid}`, text, target.length > 0
@@ -9043,10 +6498,9 @@ export async function apply(ctx, config) {
         .map((item) => ({ ...item, name: memberDisplayName(item.name, item.openid) })),
       memberSync: memberSyncInfo(groupOpenid),
       napcatConnected: napcatClient.status().connected === true,
-      // OneBot 完整群成员（只读展示；没有 openid，不能用于 @ / 踢人）。
-      // 只读缓存，不在打开分群网页时自动整表拉取（要刷新请在后台点「加载群成员名单」）。
+      // NapCat 完整群成员（只读展示；没有 openid，不能用于 @ / 踢人）
       napcatMembers: napcatClient.status().connected === true
-        ? (napcatRosterCache.get(groupOpenid)?.members ?? [])
+        ? (await napcatRosterFor(groupOpenid).catch(() => null) ?? [])
         : [],
       napcatLevelSync: { ...levelSync },
       // 还没有昵称的成员数（官方入群事件不带昵称，等发言/被 @ 或拿到成员列表权限后补全）
@@ -9069,28 +6523,9 @@ export async function apply(ctx, config) {
         enabled: state.joinLevelRules[groupOpenid]?.enabled === true,
         minLevel: Math.max(1, Math.min(300, Number(state.joinLevelRules[groupOpenid]?.minLevel) || 30)),
       },
-      // 本群的 GitHub star 审核（项目只对本群生效）
-      joinStar: {
-        enabled: state.joinStarRules[groupOpenid]?.enabled === true,
-        repoUrl: String(state.joinStarRules[groupOpenid]?.repoUrl ?? ''),
-        repoSlug: parseRepo(state.joinStarRules[groupOpenid]?.repoUrl)?.slug ?? '',
-        texts: {
-          needUsername: liveConfig.joinStarTextNeedUsername,
-          userMissing: liveConfig.joinStarTextUserMissing,
-          needStar: liveConfig.joinStarTextNeedStar,
-        },
-      },
       welcome: {
         ...getGroupWelcome(groupOpenid),
         joinNotice: liveConfig.joinNoticeEnabled !== false,
-      },
-      // 本群的名单链接自动同意（链接里的 QQ 号会随时更新）
-      joinWhitelist: {
-        enabled: state.joinWhitelistRules[groupOpenid]?.enabled === true,
-        url: String(state.joinWhitelistRules[groupOpenid]?.url ?? ''),
-        // 名单外怎么处理：ignore=不管 / reject=自动拒绝
-        outside: state.joinWhitelistRules[groupOpenid]?.outside === 'reject' ? 'reject' : 'ignore',
-        ...joinWhitelist.statusFor(groupOpenid),
       },
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true && verifyGroups.includes(groupOpenid)
@@ -9108,10 +6543,6 @@ export async function apply(ctx, config) {
         everyDays: Number(liveConfig.inactiveCleanupEveryDays) || 7,
         monthDay: Number(liveConfig.inactiveCleanupMonthDay) || 1,
       },
-      // 问答库触发方式（分群网页也能看/改）
-      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
-        ? String(liveConfig.qaTriggerMode)
-        : 'both',
       fortune: {
         enabled: liveConfig.fortuneEnabled === true
           && ((Array.isArray(liveConfig.fortuneGroups) ? liveConfig.fortuneGroups : []).length === 0
@@ -9119,7 +6550,7 @@ export async function apply(ctx, config) {
         records: Object.values(state.fortunes)
           .filter((item) => item && item.groupOpenid === groupOpenid)
           .sort((left, right) => String(right.date ?? '').localeCompare(String(left.date ?? '')))
-          .slice(0, 10),
+          .slice(0, 50),
       },
     }
   }
@@ -9143,12 +6574,6 @@ export async function apply(ctx, config) {
       throw error
     }
     if (action === 'say' || action === 'generate') {
-      // 群功能开关是硬门槛：后台关掉「自主发言」后，分群网页也不能再控制机器人发言
-      if (!featureEnabled(groupOpenid, 'auto')) {
-        const error = new Error('该群未开启「自主发言」，分群网页不能发消息（请在后台开启该群自主发言）')
-        error.statusCode = 403
-        throw error
-      }
       const text = action === 'say' ? String(body.text ?? '') : await composeLine(String(body.topic ?? ''))
       if (text.trim().length === 0) throw new Error('消息不能为空')
       // 分群网页可以 @ 本群成员；openid 只做格式校验，名字由发送逻辑自己查
@@ -9160,12 +6585,6 @@ export async function apply(ctx, config) {
       return { results }
     }
     if (action === 'media') {
-      // 发图片/文件也属于「自主发言」，同样受群功能开关限制
-      if (!featureEnabled(groupOpenid, 'auto')) {
-        const error = new Error('该群未开启「自主发言」，分群网页不能发图片/文件（请在后台开启该群自主发言）')
-        error.statusCode = 403
-        throw error
-      }
       const caption = typeof body.caption === 'string' ? body.caption : ''
       const mention = String(body.mention ?? '').trim()
       if (mention.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(mention)) throw new Error('@成员 openid 不合法')
@@ -9187,7 +6606,6 @@ export async function apply(ctx, config) {
       })
     }
     if (action === 'mute' || action === 'unmute' || action === 'kick') {
-      // 禁言 / 踢人属于常开的「群管理」：机器人进任何群都能用，功能开关和「全部屏蔽」都不拦
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
       const groupPath = `/v2/groups/${encodeURIComponent(groupOpenid)}`
       if (action === 'kick') {
@@ -9290,61 +6708,6 @@ export async function apply(ctx, config) {
             minLevel: Math.max(1, Math.min(300, Math.round(Number(body.minLevel) || 30))),
           },
         }),
-      }
-    }
-    if (action === 'join-star-save') {
-      // 分群网页配「本群要查的 GitHub 项目」：只对本群生效，同样要申请
-      const repoUrl = String(body.repoUrl ?? '').trim().slice(0, 200)
-      const wantsEnable = body.enabled === true
-      if (wantsEnable && parseRepo(repoUrl) === null) {
-        throw new Error('要开启 star 审核，请填一个合法的 GitHub 项目链接，例如 https://github.com/owner/repo')
-      }
-      assertFeaturesNotAllBlocked(groupOpenid)
-      return {
-        request: createGroupRequest({
-          groupOpenid,
-          kind: 'joinStar',
-          payload: { enabled: wantsEnable, repoUrl },
-        }),
-      }
-    }
-    if (action === 'join-whitelist-save') {
-      // 分群网页配「本群要查的名单链接」：只对本群生效，开启同样要申请
-      const url = String(body.url ?? '').trim().slice(0, 500)
-      const wantsEnable = body.enabled === true
-      if (wantsEnable && !/^https?:\/\//i.test(url)) {
-        throw new Error('要开启名单自动同意，请先填一个 http(s) 开头的名单链接')
-      }
-      assertFeaturesNotAllBlocked(groupOpenid)
-      return {
-        request: createGroupRequest({
-          groupOpenid,
-          kind: 'joinWhitelist',
-          payload: {
-            enabled: wantsEnable,
-            url,
-            // 名单外怎么处理：ignore=不管 / reject=自动拒绝
-            outside: body.outside === 'reject' ? 'reject' : 'ignore',
-          },
-        }),
-      }
-    }
-    if (action === 'join-whitelist-refresh') {
-      // 分群网页「立即刷新名单」：拉一次最新名单，返回识别到多少个 QQ 号
-      return { joinWhitelist: await joinWhitelist.refreshGroup(groupOpenid) }
-    }
-    if (action === 'join-whitelist-check') {
-      // 分群网页「核对某个 QQ 号」：确认名单识别对不对（不触发任何审批动作）
-      const qq = String(body.qq ?? '').trim()
-      if (!/^\d{5,11}$/.test(qq)) throw new Error('请输入 5–11 位数字的 QQ 号')
-      const verdict = await joinWhitelist.match(groupOpenid, qq)
-      return {
-        joinWhitelist: {
-          qq,
-          matched: verdict.matched === true,
-          reason: verdict.reason,
-          count: verdict.count,
-        },
       }
     }
     if (action === 'join-verify-cancel') {
@@ -9450,13 +6813,6 @@ export async function apply(ctx, config) {
     if (action === 'fortune-save') {
       return requestOrApplyToggle(groupOpenid, 'fortune', body.enabled === true)
     }
-    if (action === 'qa-trigger-mode') {
-      // 分群网页也能改问答库触发方式：这是设置项，直接生效
-      const mode = String(body.mode ?? '')
-      if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
-      saveConfigPatch({ qaTriggerMode: mode })
-      return { ok: true, mode }
-    }
     if (action === 'cleanup-save') {
       const payload = {
         enabled: body.enabled === true,
@@ -9489,8 +6845,6 @@ export async function apply(ctx, config) {
     manager: '添加代管',
     joinAnswer: '打开入群问答自动通过',
     joinLevel: '按 QQ 等级自动同意入群',
-    joinStar: 'GitHub star 入群审核',
-    joinWhitelist: '名单链接自动同意入群',
     joinVerifyFail: '修改入群验证失败处理',
   }
 
@@ -9501,9 +6855,9 @@ export async function apply(ctx, config) {
   const GROUP_FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势', checkin: '签到',
-    moderation: '违禁词', linkFilter: '自动撤回链接',
+    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
     abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述',
-    info: '获取信息', commands: '群管理',
+    info: '获取信息',
   }
 
   /** 申请内容摘要：具体申请开了什么、带什么参数，写进申请记录里方便回查。 */
@@ -9517,13 +6871,6 @@ export async function apply(ctx, config) {
     if (request.kind === 'manager') return `代管：${String(payload.name ?? '').trim() || String(payload.memberOpenid ?? '').slice(-6)}`
     if (request.kind === 'joinAnswer') return `问题：${payload.question || '（未填写）'} · 答案：${payload.answer || ''}`
     if (request.kind === 'joinLevel') return `按 QQ 等级自动同意 · Lv ${Number(payload.minLevel) || 30}${payload.enabled === true ? '' : '（关闭）'}`
-    if (request.kind === 'joinStar') {
-      const slug = parseRepo(payload.repoUrl)?.slug ?? '（未填项目）'
-      return `GitHub star 审核 · ${slug}${payload.enabled === true ? '' : '（关闭）'}`
-    }
-    if (request.kind === 'joinWhitelist') {
-      return `名单链接自动同意 · ${String(payload.url ?? '').slice(0, 200) || '（未填链接）'}${payload.enabled === true ? '' : '（关闭）'}`
-    }
     if (request.kind === 'cleanup') return `开启清理 · ${payload.time || '03:00'} · 未发言 ${payload.days || 30} 天`
     return '开启'
   }
@@ -9625,23 +6972,6 @@ export async function apply(ctx, config) {
       })
       return
     }
-    if (request.kind === 'joinStar') {
-      saveJoinStarRule({
-        groupOpenid,
-        enabled: payload.enabled === true,
-        repoUrl: payload.repoUrl,
-      })
-      return
-    }
-    if (request.kind === 'joinWhitelist') {
-      saveJoinWhitelistRule({
-        groupOpenid,
-        enabled: payload.enabled === true,
-        url: payload.url,
-        outside: payload.outside,
-      })
-      return
-    }
     if (request.kind === 'joinVerifyFail') {
       saveConfigPatch({
         joinVerifyFailAction: payload.failAction === 'mute' ? 'mute' : 'kick',
@@ -9723,15 +7053,7 @@ export async function apply(ctx, config) {
     composeLine: (topic) => composeLine(topic),
     sendMediaTargets: (input, options, caption, mention) => sendMediaTargets(input, options, caption, mention),
     snapshot: () => snapshot(),
-    // 主网页问答库条目列表：remote.js 要同步拿到，不能用 async 的 remoteApi.qa
-    qaEntries: () => [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt))),
     api: remoteApi,
-    checkinImage: {
-      resolve: (name) => resolveCheckinImageFile(name),
-    },
-    assets: {
-      resolve: (name) => resolveAssetFile(name),
-    },
     groupPage: {
       resolve: (token) => resolveGroupPage(token),
       say: (token, text, mention) => sayGroupPage(token, text, mention),
@@ -9922,49 +7244,11 @@ export async function apply(ctx, config) {
     }
   }, 'qq-free.public-url')
 
-  // 定时核对「机器人在不在群里」：不在的群从后台隐藏（分群链接保留），重新进群自动恢复显示。
-  ctx.effect(() => {
-    if (process.env.QQF_DISABLE_MEMBERSHIP_SWEEP === '1') return () => {}
-    const sweepDelay = Math.max(500, Number(process.env.QQF_MEMBERSHIP_SWEEP_DELAY_MS) || 8_000)
-    const sweepEvery = Math.max(1000, Number(process.env.QQF_MEMBERSHIP_SWEEP_MS) || GROUP_MEMBERSHIP_TTL_MS)
-    const first = setTimeout(() => {
-      safeBackground(sweepGroupMembership(), '核对机器人群成员状态')
-    }, sweepDelay)
-    const timer = setInterval(() => {
-      safeBackground(sweepGroupMembership(), '核对机器人群成员状态')
-    }, sweepEvery)
-    first.unref?.()
-    timer.unref?.()
-    return () => {
-      clearTimeout(first)
-      clearInterval(timer)
-    }
-  }, 'qq-free.group-membership')
-
   const githubSync = createGitHubSync({
     pluginDir: PLUGIN_DIR,
     getConfig: () => liveConfig,
     logger,
   })
-
-  const githubStar = createGitHubStar({
-    getConfig: () => liveConfig,
-    logger,
-  })
-
-  // 名单链接（QQ 号会随时更新）：每个群一份，定时预热 + 入群申请到来时按需刷新
-  const joinWhitelist = createJoinWhitelist({
-    getConfig: () => liveConfig,
-    getRules: () => state.joinWhitelistRules,
-    logger,
-  })
-
-  ctx.effect(() => {
-    // 定时器常驻：主网页/分群网页里随时开关都能立刻生效，不用重启 DSH
-    return joinWhitelist.startTimer()
-  }, 'qq-free.join-whitelist')
-
-  const oneBotLogin = createOneBotLogin({ logger })
 
   const cloud = createCloudSync({
     pluginDir: PLUGIN_DIR,
@@ -10097,9 +7381,7 @@ export async function apply(ctx, config) {
     }
     const text = String(input ?? '').trim()
     if (text.length === 0) {
-      const fallback = findTarget(liveConfig.defaultTarget)
-        ?? state.targets.find((target) => target.notMember !== true)
-        ?? null
+      const fallback = findTarget(liveConfig.defaultTarget) ?? state.targets[0] ?? null
       if (fallback === null) throw new Error('还没有可用的会话目标，请先在「会话目标」里添加一个群或私聊')
       return { scope: fallback.scope, openid: fallback.openid, name: fallback.name }
     }
@@ -10140,9 +7422,7 @@ export async function apply(ctx, config) {
       if (saved === null) throw new Error('自动发言的目标已经不存在了，请在「自动发言」里重新选择')
       return [{ scope: saved.scope, openid: saved.openid, name: saved.name }]
     }
-    const fallback = findTarget(liveConfig.defaultTarget)
-      ?? state.targets.find((target) => target.notMember !== true)
-      ?? null
+    const fallback = findTarget(liveConfig.defaultTarget) ?? state.targets[0] ?? null
     if (fallback === null) throw new Error('还没有可用的会话目标，请先在「会话目标」里添加一个群或私聊')
     return [{ scope: fallback.scope, openid: fallback.openid, name: fallback.name }]
   }
@@ -10199,20 +7479,11 @@ export async function apply(ctx, config) {
     autoBusy = true
     try {
       const text = await composeLine(liveConfig.autoTopics)
-      // 配图：填了就把图和文字合成一条发（自主发言不引用任何消息）
-      const autoImage = String(liveConfig.autoImageUrl ?? '').trim()
       const sent = []
       let lastFailure = ''
       for (const target of available) {
         try {
-          let result
-          if (autoImage.length > 0 && target.scope === 'group') {
-            // 图文合并成一条（不引用任何消息）
-            await sendTextWithAvatar(target, text, autoImage, { kind: 'auto' })
-            result = { messageId: '' }
-          } else {
-            result = await sendText(target, text, { kind: 'auto' })
-          }
+          const result = await sendText(target, text, { kind: 'auto' })
           sent.push({ target, messageId: result.messageId })
         } catch (error) {
           lastFailure = error instanceof Error ? error.message : String(error)
@@ -10283,16 +7554,13 @@ export async function apply(ctx, config) {
       },
       persona: cfg.persona || '',
       defaultTarget: cfg.defaultTarget || '',
-      // 后台只显示机器人仍在的群：官方 bot_state / 移出群事件确认不在的群标 notMember 并隐藏
-      // （state.targets 本身保留，分群链接与配置不受影响）
-      targets: state.targets.filter((target) => target.scope !== 'group' || target.notMember !== true),
+      targets: state.targets,
       auto: {
         enabled: Boolean(cfg.autoEnabled),
         targetId: autoTarget ? autoTarget.id : '',
         targetLabel: autoTarget ? `${autoTarget.name}（${autoTarget.scope === 'c2c' ? '私聊' : '群聊'}）` : '',
         intervalMinutes: Number(cfg.autoIntervalMinutes) || 0,
         topics: cfg.autoTopics || '',
-        imageUrl: cfg.autoImageUrl || '',
         lastAt: state.lastAutoAt ? new Date(Number(state.lastAutoAt)).toISOString() : null,
         nextAt,
         quiet: inQuietHours(cfg),
@@ -10306,10 +7574,6 @@ export async function apply(ctx, config) {
       },
       usage,
       qa: qaStats(),
-      // 问答库触发方式（关键词 / 仅 @机器人 / 两者）
-      qaTriggerMode: ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
-        ? String(liveConfig.qaTriggerMode)
-        : 'both',
       chat: {
         enabled: Boolean(liveConfig.chatEnabled),
         persona: liveConfig.chatPersona || '',
@@ -10317,11 +7581,10 @@ export async function apply(ctx, config) {
         useQa: liveConfig.chatUseQa === true,
         ...chatChannel.status(),
       },
-      // OneBot 只读同步状态（只读成员，不回复任何消息）
+      // NapCat 只读同步状态（只读成员，不回复任何消息）
       napcat: {
         enabled: liveConfig.napcatSyncEnabled === true,
         wsUrl: String(liveConfig.napcatWsUrl || 'ws://127.0.0.1:3001'),
-        statusRefreshSeconds: Math.max(60, Math.min(3600, Number(liveConfig.napcatStatusRefreshSeconds) || 300)),
         ...napcatClient.status(),
         levelSync: { ...levelSync },
         levelsCached: Object.keys(state.napcatLevels).length,
@@ -10329,12 +7592,6 @@ export async function apply(ctx, config) {
       },
       // 入群检测来源（手动切换）：official=官方机器人 / onebot=OneBot
       joinDetect: { source: joinDetectSource() },
-      // 机器人被拉进新群时先发的提示（新群默认全关，靠这句话让群主知道要来找主人开功能）
-      joinBanner: {
-        enabled: liveConfig.joinBannerEnabled !== false,
-        text: String(liveConfig.joinBannerText ?? '') || '请加主人3645411938开启功能',
-        sentGroups: Object.keys(state.joinBanners).length,
-      },
       // 每个群最近一次「同步群成员」的时间/失败原因：界面据此提示 11253 无权限。
       memberSync: Object.fromEntries([...memberSyncMeta.keys()].map((key) => [key, memberSyncInfo(key)])),
       welcome: {
@@ -10352,34 +7609,11 @@ export async function apply(ctx, config) {
       pendingJoins: state.pendingJoins.slice(-30).reverse(),
       blockedMembers: state.blockedMembers.slice(-100),
       blockedMentions: state.blockedMentions.slice(-100),
-      // OneBot 状态（主网页展示 + 群里 @机器人 /状态 用同一份数据）
-      oneBotStatus: (() => {
-        const st = napcatClient.status()
-        return {
-          connected: st.connected === true,
-          running: st.running === true,
-          online: st.online === true,
-          good: st.good === true,
-          oneBotStat: st.oneBotStat ?? null,
-          oneBotVersion: st.oneBotVersion ?? null,
-          statusAt: String(st.statusAt ?? ''),
-          loginUser: String(st.loginUser ?? ''),
-          loginNickname: String(st.loginNickname ?? ''),
-          wsUrl: String(st.wsUrl ?? st.url ?? ''),
-          calls: Number(st.calls) || 0,
-          messages: napcatEventCache.messages.length,
-          lastConnectedAt: String(st.lastConnectedAt ?? ''),
-          lastError: String(st.lastError ?? ''),
-          text: oneBotStatusText(),
-        }
-      })(),
-      // 官方 bot_state 缓存（管理员权限 / 主动消息开关 / 接收消息范围）
-      botStates: state.botStates,
       groupBlocks: state.groupBlocks.slice(-200),
       featureBlocks: state.featureBlocks.slice(-500),
       // 每个群开了哪些功能（新群默认全部关闭；获取信息恒开不在列表里），面板/主网页据此显示和创建分群网页链接
       groupFeatureStates: state.targets
-        .filter((target) => target.scope === 'group' && target.notMember !== true)
+        .filter((target) => target.scope === 'group')
         .map((target) => {
           const page = state.groupPages.find((item) => item.groupOpenid === target.openid)
           return {
@@ -10415,52 +7649,11 @@ export async function apply(ctx, config) {
           .filter((item) => item && typeof item.memberOpenid === 'string')
           .sort((left, right) => (Number(right.points) || 0) - (Number(left.points) || 0))
           .slice(0, 10)
-          .map((item) => ({
-            name: item.name || '',
-            memberOpenid: item.memberOpenid,
-            points: Number(item.points) || 0,
-            days: Number(item.days) || 0,
-            lastDate: item.lastDate || '',
-            imageUrl: String(item.imageUrl ?? ''),
-            character: String(item.character ?? ''),
-            work: String(item.work ?? ''),
-          })),
+          .map((item) => ({ name: item.name || '', memberOpenid: item.memberOpenid, points: Number(item.points) || 0, days: Number(item.days) || 0, lastDate: item.lastDate || '' })),
       },
       joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true })),
       joinAnswers: state.joinAnswers,
       joinLevelRules: state.joinLevelRules,
-      // 每个群的 GitHub star 审核配置（项目链接各自独立）
-      joinStarRules: Object.fromEntries(Object.entries(state.joinStarRules).map(([openid, rule]) => [openid, {
-        enabled: rule.enabled === true,
-        repoUrl: String(rule.repoUrl ?? ''),
-        repoSlug: parseRepo(rule.repoUrl)?.slug ?? '',
-        updatedAt: rule.updatedAt || '',
-      }])),
-      joinStar: {
-        texts: {
-          needUsername: liveConfig.joinStarTextNeedUsername,
-          userMissing: liveConfig.joinStarTextUserMissing,
-          needStar: liveConfig.joinStarTextNeedStar,
-        },
-        stats: state.statsGitHub ?? { checked: 0, approved: 0, warned: 0 },
-        last: state.lastStarAudit ?? null,
-        github: githubStar.status(),
-      },
-      // 名单链接自动同意入群（每群一份；主网页/面板/分群网页都能配，分群网页走申请）
-      joinWhitelistRules: Object.fromEntries(Object.entries(state.joinWhitelistRules).map(([openid, rule]) => [openid, {
-        enabled: rule.enabled === true,
-        url: String(rule.url ?? ''),
-        // 名单外怎么处理：ignore=不管（默认）/ reject=自动拒绝
-        outside: rule.outside === 'reject' ? 'reject' : 'ignore',
-        updatedAt: rule.updatedAt || '',
-      }])),
-      joinWhitelist: {
-        intervalMinutes: Math.max(1, Math.min(1440, Number(liveConfig.joinWhitelistIntervalMinutes) || 5)),
-        perGroup: Object.fromEntries(state.targets
-          .filter((target) => target.scope === 'group')
-          .map((target) => [target.openid, joinWhitelist.statusFor(target.openid)])),
-        last: state.lastWhitelistAudit ?? null,
-      },
       joinVerify: {
         enabled: liveConfig.joinVerifyEnabled === true,
         groups: Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [],
@@ -10523,9 +7716,7 @@ export async function apply(ctx, config) {
       },
       cloud: cloud.status(),
       github: githubSync.status(),
-      // 注意：这里只下发「最近的成员」给界面查名字用。成员完整名单走 /qq-free/group-members 按群单独拉，
-      // 全量下发会让每次刷新多传几百 KB（历史上有 2500+ 成员 = 400KB+，手机端明显卡）。
-      members: state.members.slice(-300).map((item) => ({
+      members: state.members.slice(-5000).map((item) => ({
         groupOpenid: item.groupOpenid,
         openid: item.openid,
         name: memberDisplayName(item.name, item.openid),
@@ -10652,7 +7843,7 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // OneBot 只读成员同步：只补全昵称，不发送任何消息
+    // NapCat 只读成员同步：只补全昵称，不发送任何消息
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/napcat-sync',
@@ -10663,7 +7854,7 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // 手动触发一次 OneBot 登录后的检查/恢复（自动恢复失败时用）
+    // 手动触发一次 NapCat 登录后的检查/恢复（自动恢复失败时用）
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/napcat-recover',
@@ -10674,7 +7865,7 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // OneBot 群成员完整名单（只读展示，最多 500 人）
+    // NapCat 群成员完整名单（只读展示，最多 500 人）
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/napcat-roster',
@@ -10694,7 +7885,38 @@ export async function apply(ctx, config) {
       handler: route(async (req, res) => {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
-        applyPanelConfig(body)
+        const submitted = body && typeof body === 'object' && body.config && typeof body.config === 'object' ? body.config : body
+        const known = pickConfig(submitted)
+        const unknown = Object.keys(submitted ?? {}).filter((key) => !EDITABLE_KEYS.has(key))
+        if (unknown.length > 0) {
+          sendJson(res, 400, { ok: false, error: `不支持的字段：${unknown.join(', ')}` })
+          return
+        }
+        const current = pickConfig(readJson(CONFIG_FILE, {}))
+        const next = { ...current, ...known }
+        if (Object.prototype.hasOwnProperty.call(known, 'moderationMuteAfter')
+          || Object.prototype.hasOwnProperty.call(known, 'moderationKickAfter')) {
+          assertModerationThresholds(next.moderationMuteAfter, next.moderationKickAfter)
+        }
+        if (!writeJson(CONFIG_FILE, next)) {
+          sendJson(res, 500, { ok: false, error: `无法写入配置文件：${CONFIG_FILE}` })
+          return
+        }
+        const previousAppId = String(liveConfig.appId ?? '')
+        reloadConfig()
+        const nextAppId = String(liveConfig.appId ?? '')
+        const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
+        // 换了 appId：清掉旧账号的群/成员数据、旧网关 session，并用新账号重新连接
+        const resetBySwitch = maybeResetForAccountSwitch()
+        if (accountChanged || resetBySwitch) {
+          state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
+          persistState()
+          try { chatChannel.stop() } catch { /* ignore */ }
+          try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+        }
+        applyNapCatState()
+        // 全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，按绝对状态写进各群功能开关
+        syncFeatureBlocksFromGlobalConfig()
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
@@ -11021,28 +8243,6 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // 权限完整性自检：逐项探测本群需要用到的能力，返回「哪项没开」
-    disposers.push(webServer.register({
-      kind: 'exact',
-      path: '/qq-free/permission-check',
-      handler: route(async (req, res) => {
-        if (!requirePost(req, res)) return
-        const body = await readJsonBody(req)
-        const groupOpenid = assertGroupOpenid(body.groupOpenid)
-        const result = await checkGroupPermissions(groupOpenid)
-        appendLog({
-          at: new Date().toISOString(),
-          scope: 'group',
-          openid: groupOpenid,
-          name: '权限自检',
-          text: result.ok ? '权限自检通过' : `权限自检发现问题：${result.missing.join('；')}`,
-          ok: result.ok,
-          kind: 'permission-check',
-        })
-        sendJson(res, 200, { ok: true, result })
-      }),
-    }))
-
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/announcements',
@@ -11230,57 +8430,6 @@ export async function apply(ctx, config) {
       }),
     }))
 
-    // GitHub star 入群审核：每群一个项目链接
-    disposers.push(webServer.register({
-      kind: 'exact',
-      path: '/qq-free/join-star',
-      handler: route(async (req, res) => {
-        if (!requirePost(req, res)) return
-        const body = await readJsonBody(req)
-        const action = String(body.action ?? 'list')
-        if (action === 'save') {
-          sendJson(res, 200, { ok: true, ...handleJoinStar(body), state: snapshot() })
-          return
-        }
-        if (action === 'test') {
-          const username = extractUsername(String(body.username ?? ''))
-          if (username.length === 0) throw new Error('先填一个 GitHub username 来核对')
-          const result = await githubStar.verify(username, body.repoUrl)
-          sendJson(res, 200, { ok: true, result })
-          return
-        }
-        sendJson(res, 200, { ok: true, list: state.joinStarRules, status: githubStar.status(), state: snapshot() })
-      }),
-    }))
-
-    // GitHub star 审核的三段提示文案（全局共用，占位符 {user} / {repo} / {group}）
-    disposers.push(webServer.register({
-      kind: 'exact',
-      path: '/qq-free/join-star-texts',
-      handler: route(async (req, res) => {
-        if (!requirePost(req, res)) return
-        const body = await readJsonBody(req)
-        saveConfigPatch({
-          joinStarTextNeedUsername: String(body.needUsername ?? liveConfig.joinStarTextNeedUsername).slice(0, 500),
-          joinStarTextUserMissing: String(body.userMissing ?? liveConfig.joinStarTextUserMissing).slice(0, 500),
-          joinStarTextNeedStar: String(body.needStar ?? liveConfig.joinStarTextNeedStar).slice(0, 500),
-        })
-        sendJson(res, 200, { ok: true, state: snapshot() })
-      }),
-    }))
-
-    // 名单链接自动同意入群（QQ 号名单随时更新；只在主网页/面板里开）
-    disposers.push(webServer.register({
-      kind: 'exact',
-      path: '/qq-free/join-whitelist',
-      handler: route(async (req, res) => {
-        if (!requirePost(req, res)) return
-        const body = await readJsonBody(req)
-        const result = await remoteApi.joinWhitelist(body)
-        sendJson(res, 200, { ok: true, ...result, state: snapshot() })
-      }),
-    }))
-
     disposers.push(webServer.register({
       kind: 'exact',
       path: '/qq-free/qa',
@@ -11296,13 +8445,6 @@ export async function apply(ctx, config) {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
         const action = String(body.action ?? 'add')
-        if (action === 'trigger-mode') {
-          const mode = String(body.mode ?? '')
-          if (!['keyword', 'at', 'both'].includes(mode)) throw new Error('触发方式只能是 keyword / at / both')
-          saveConfigPatch({ qaTriggerMode: mode })
-          sendJson(res, 200, { ok: true, mode, qaTriggerMode: mode })
-          return
-        }
         if (action === 'add') {
           const saved = addQaEntry({
             question: body.question,
@@ -11444,7 +8586,45 @@ export async function apply(ctx, config) {
       handler: route(async (req, res) => {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
-        saveRemoteSettings(body)
+        const current = pickConfig(readJson(CONFIG_FILE, {}))
+        const next = { ...current }
+        if ('enabled' in body) next.webEnabled = body.enabled === true
+        if ('port' in body) {
+          const port = Number(body.port)
+          if (!Number.isFinite(port)) throw new Error('端口不合法')
+          next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
+        }
+        if ('tunnelEnabled' in body) next.tunnelEnabled = false
+        if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
+        if ('publicBaseUrl' in body) {
+          const raw = String(body.publicBaseUrl ?? '').trim()
+          const normalized = normalizeBaseUrl(raw)
+          if (raw.length > 0 && normalized.length === 0) {
+            throw new Error('固定公网地址必须以 http:// 或 https:// 开头')
+          }
+          next.publicBaseUrl = normalized
+        }
+        if (body.regenerate === true) {
+          next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
+        } else if (typeof body.token === 'string' && body.token.trim().length > 0) {
+          const requested = body.token.trim()
+          if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
+          if (state.groupPages.some((item) => String(item.token || '') === requested)) {
+            throw new Error('网页密码已被分群网页使用，请换一个')
+          }
+          next.webToken = requested
+        }
+        if (!isWebPassword(next.webToken)) {
+          next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
+        }
+        if (!writeJson(CONFIG_FILE, next)) throw new Error('保存远程发言设置失败')
+        reloadConfig()
+        if (next.webEnabled) remoteServer.start()
+        else remoteServer.stop()
+        // 外网只走 Tailscale Funnel：收掉可能残留的 cloudflared 隧道
+        tunnel.stop(true)
+        // 清空固定地址后自动重新识别；顺便修复 Funnel，保证地址固定
+        safeBackground(ensureStablePublicUrl(), '恢复固定公网地址')
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
@@ -11476,7 +8656,6 @@ export async function apply(ctx, config) {
         if ('targetId' in body) patch.autoTarget = String(body.targetId ?? '')
         if ('intervalMinutes' in body) patch.autoIntervalMinutes = body.intervalMinutes
         if ('topics' in body) patch.autoTopics = String(body.topics ?? '')
-        if ('imageUrl' in body) patch.autoImageUrl = String(body.imageUrl ?? '').trim().slice(0, 500)
         if (Object.keys(patch).length === 0) throw new Error('没有要更新的自动发言设置')
         const wasEnabled = Boolean(liveConfig.autoEnabled)
         const current = pickConfig(readJson(CONFIG_FILE, {}))
