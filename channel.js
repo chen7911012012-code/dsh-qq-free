@@ -109,8 +109,6 @@ export function createChatChannel(deps) {
   // 赞助回应：群聊 @机器人「赞助」/ 私聊「赞助」，永远生效、没有开关
   const onSponsor = deps.onSponsor
   const onVerifyCode = deps.onVerifyCode
-  // 备用账号：同一群的非 @ 事件交给当前处理账号，避免两个机器人重复响应
-  const isStandby = typeof deps.isStandby === 'function' ? deps.isStandby : () => false
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
   /** 上传图片拿 file_info（由插件主模块提供：群/私聊共用同一套鉴权与地址）。 */
@@ -477,20 +475,6 @@ export function createChatChannel(deps) {
 
   async function handleDispatch(type, data) {
     if (data === null || typeof data !== 'object') return
-    // 备用机器人：非 @ 的群事件全部交给当前处理账号，只有直接 @ 本机器人的消息才处理
-    const standbyGroupId = String(data?.group_openid ?? data?.group_id ?? '')
-    if (standbyGroupId.length > 0) {
-      let standby = false
-      try {
-        standby = isStandby(standbyGroupId) === true
-      } catch {
-        standby = false
-      }
-      if (standby) {
-        if (type !== 'GROUP_AT_MESSAGE_CREATE' && type !== 'GROUP_MESSAGE_CREATE') return
-        if (type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)) return
-      }
-    }
     // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
     const refIdx = messageRefIndex(data)
     if (type === 'GROUP_ADD_ROBOT') {
