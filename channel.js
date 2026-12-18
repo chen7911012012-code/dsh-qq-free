@@ -487,11 +487,8 @@ export function createChatChannel(deps) {
         standby = false
       }
       if (standby) {
-        logger.info(`DEBUG standby check type=${type} mentions=${mentionsBot(data)}`)
         if (type !== 'GROUP_AT_MESSAGE_CREATE' && type !== 'GROUP_MESSAGE_CREATE') return
         if (type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)) return
-      } else {
-        logger.info(`DEBUG not standby type=${type}`)
       }
     }
     // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
@@ -564,15 +561,15 @@ export function createChatChannel(deps) {
       scope = 'c2c'
       openid = data.author?.user_openid ?? data.author?.id
     }
-    if (scope === null || typeof openid !== 'string' || openid.length === 0) { logger.info('DEBUG return scope'); return }
+    if (scope === null || typeof openid !== 'string' || openid.length === 0) return
     // 屏蔽其他机器人（Q群管家等）的消息
-    if (data.author?.bot === true || data.author?.is_bot === true) { logger.info('DEBUG return bot'); return }
+    if (data.author?.bot === true || data.author?.is_bot === true) return
     // 屏蔽所有群里的 @所有人 消息
     if (scope === 'group') {
       const mentions = Array.isArray(data.mentions) ? data.mentions : []
       const rawContent = String(data.content ?? '')
       if (mentions.some((mention) => mention && (mention.scope === 'all' || mention.is_everyone === true))
-        || /<@all>|<qqbot-at-everyone/i.test(rawContent)) { logger.info('DEBUG return atall'); return }
+        || /<@all>|<qqbot-at-everyone/i.test(rawContent)) return
     }
     if (scope === 'group' && typeof onGroupSeen === 'function') {
       try { onGroupSeen({ groupOpenid: openid, groupName: data.group_name }) } catch { /* ignore */ }
@@ -591,7 +588,6 @@ export function createChatChannel(deps) {
       //（禁言 / 解禁 / 踢人 / 代管 / 引用撤回）是常开能力，照常处理。
       // 但签到 / 今日运势这类没开启的功能，整群关闭时**完全静默**（不提示、不回复）
       if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
-        logger.info('DEBUG allBlocked true')
         const plain = stripMentions(data.content).trim()
         if (/^[/／]?(签到|打卡|今日运势|今日运程|抽运势)/.test(plain)) return
         const needMention = type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)
@@ -614,8 +610,7 @@ export function createChatChannel(deps) {
       }
     }
     const id = String(data.id ?? '')
-    if (id.length === 0 || !remember(id)) { logger.info(`DEBUG return remember id=${id}`); return }
-    logger.info(`DEBUG passed remember id=${id}`)
+    if (id.length === 0 || !remember(id)) return
 
     if (scope === 'group' && asker.length > 0 && typeof onMemberSeen === 'function') {
       try {
@@ -687,7 +682,6 @@ export function createChatChannel(deps) {
         logger.warn(`qq-free channel: 入群验证失败 ${error instanceof Error ? error.message : String(error)}`)
       }
       if (verifyResult !== null && verifyResult.handled === true) {
-        logger.info('DEBUG verify handled')
         if (typeof verifyResult.reply === 'string' && verifyResult.reply.length > 0) {
           await sendReply('group', openid, id, verifyResult.reply, { quote: true, reference: refIdx })
         }
@@ -704,7 +698,6 @@ export function createChatChannel(deps) {
 
     // 屏蔽成员：完全忽略该成员在此群的消息
     if (scope === 'group' && typeof onMemberBlocked === 'function' && onMemberBlocked({ groupOpenid: openid, memberOpenid: asker })) {
-      logger.info('DEBUG member blocked')
       return
     }
 
@@ -765,7 +758,6 @@ export function createChatChannel(deps) {
         : (infoReply !== null && typeof infoReply === 'object' ? infoReply : null)
       const infoText = String(info?.text ?? '')
       if (infoText.length > 0) {
-        logger.info('DEBUG info reply')
         await sendReply('group', openid, id, infoText, { avatar: info?.avatar, quote: true, reference: refIdx })
         return
       }
@@ -775,7 +767,7 @@ export function createChatChannel(deps) {
     if (scope === 'group') {
       const plain = stripMentions(data.content).trim()
       const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
-      if (/^[/／]?(签到|打卡)[!！。.，,~～]*$/.test(plain) && featureBlocked('checkin')) { logger.info(`DEBUG checkin blocked plain=${plain}`); return }
+      if (/^[/／]?(签到|打卡)[!！。.，,~～]*$/.test(plain) && featureBlocked('checkin')) return
       if (/^[/／]?(今日运势|今日运程|抽运势)$/.test(plain) && featureBlocked('fortune')) return
     }
 
@@ -787,7 +779,6 @@ export function createChatChannel(deps) {
       } catch (error) {
         logger.warn(`qq-free channel: 签到失败 ${error instanceof Error ? error.message : String(error)}`)
       }
-      logger.info(`DEBUG checkin reply=${JSON.stringify(checkinReply)?.slice(0, 120)}`)
       // 签到可以返回 { text, avatar }：文字和二次元配图合成同一条消息
       const checkinText = typeof checkinReply === 'string'
         ? checkinReply
