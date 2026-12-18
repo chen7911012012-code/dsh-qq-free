@@ -7241,6 +7241,8 @@ export async function apply(ctx, config) {
   /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
   async function handleOneBotMemberIncrease(event) {
     rememberOneBotIncrease(event)
+    // 群成员变动可能意味着 OneBot 登录的 QQ 刚被拉进新群：清掉 60 秒群列表缓存，让「群信息」能立刻匹配到新群号
+    napcatGroupsCache = { at: 0, groups: [] }
     const groupId = String(event?.group_id ?? '')
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
