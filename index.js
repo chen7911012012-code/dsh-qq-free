@@ -7786,6 +7786,8 @@ async function applyAccount(ctx, config, instance, hub) {
     if (selfId.length > 0 && senderId === selfId) return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
+    // 备用账号不重复复述撤回消息（同一群由当前处理账号负责）
+    if (isStandbyGroup(target.openid)) return
     if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'recall')) return
     // 别人 / 管理员撤回的：只提示「有消息被撤回」，绝不复述内容
     const recalledByOther = operatorId.length > 0 && operatorId !== senderId
@@ -8000,7 +8002,7 @@ async function applyAccount(ctx, config, instance, hub) {
     // （官方事件偶尔不下发 GROUP_ADD_ROBOT，靠这条兜底）
     if (selfId.length > 0 && userId === selfId) {
       const added = await targetForOneBotGroup(groupId).catch(() => null)
-      if (added !== null) {
+      if (added !== null && !isStandbyGroup(added.openid)) {
         logger.info(`qq-free: OneBot 检测到机器人被拉进群 ${added.name}`)
         await sendJoinBanner(added.openid, added.name).catch(() => {})
       }
@@ -8077,6 +8079,7 @@ async function applyAccount(ctx, config, instance, hub) {
     if (joinDetectSource() !== 'onebot') return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
+    if (isStandbyGroup(target.openid)) return
     const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
     if (record === null || String(record.openid ?? '').length === 0) return
     handleMemberRemove({ group_openid: target.openid, member_openid: record.openid, username: record.name })
