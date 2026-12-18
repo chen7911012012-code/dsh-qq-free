@@ -181,13 +181,13 @@ writeFileSync(join(primaryDir, 'state.json'), JSON.stringify({
   groupWelcomes: { P_GROUP_1: { enabled: true, text: '欢迎新成员', updatedAt: '2026-12-01T00:00:00.000Z' } },
   checkins: { 'P_GROUP_1:P_MEMBER_1': { points: 5, days: 1, lastDate: '2026-12-17', name: '张三', lastAt: '2026-12-17T10:00:00.000Z', groupOpenid: 'P_GROUP_1', memberOpenid: 'P_MEMBER_1' } },
   memberJoins: { 'P_GROUP_1:P_MEMBER_1': 1796000000 },
-  migrations: { autoRecallDefaultsOff: true, contentFilterDefaultsOff: true, recallEchoDefaultsOff: true, featureWhitelistMigrated: true, featureBlockCanonicalized: true },
+  migrations: { autoRecallDefaultsOff: true, contentFilterDefaultsOff: true, recallEchoDefaultsOff: true, checkinDefaultsOff: true, groupAdminAlwaysOn: true, welcomeFeatureSyncFixed: true, featureWhitelistMigrated: true, featureBlockCanonicalized: true },
 }, null, 2))
 writeFileSync(join(secondaryDir, 'state.json'), JSON.stringify({
   targets: [{ id: 'group-s1', scope: 'group', openid: 'S_GROUP_1', name: '测试群', addedAt: '2026-12-02T00:00:00.000Z' }],
   members: [{ groupOpenid: 'S_GROUP_1', openid: 'S_MEMBER_1', name: '张三', qq: '', role: 'member', at: '2026-12-02T00:00:00.000Z' }],
   groupBlocks: [{ groupOpenid: 'S_GROUP_1', all: true, features: [], defaultBlocked: true, updatedAt: '2026-12-02T00:00:00.000Z' }],
-  migrations: { autoRecallDefaultsOff: true, contentFilterDefaultsOff: true, recallEchoDefaultsOff: true, featureWhitelistMigrated: true, featureBlockCanonicalized: true },
+  migrations: { autoRecallDefaultsOff: true, contentFilterDefaultsOff: true, recallEchoDefaultsOff: true, checkinDefaultsOff: true, groupAdminAlwaysOn: true, welcomeFeatureSyncFixed: true, featureWhitelistMigrated: true, featureBlockCanonicalized: true },
 }, null, 2))
 
 const module = await import('../index.js')
