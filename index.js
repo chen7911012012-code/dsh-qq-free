@@ -2058,7 +2058,11 @@ async function applyAccount(ctx, config, instance, hub) {
       }
       persistState()
       // 机器人是被拉进「已知的群」也要发提示（例如曾退出过、这次又被拉回来）
-      if (botAdded === true) safeBackground(sendJoinBanner(openid, existing.name || groupName || ''), '新群开功能提示')
+      if (botAdded === true) {
+        invalidateNapcatGroupsCache()
+        safeBackground(refreshNapcatGroupMappings(), '重新匹配 OneBot 群')
+        safeBackground(sendJoinBanner(openid, existing.name || groupName || ''), '新群开功能提示')
+      }
       return
     }
     const target = {
@@ -2084,6 +2088,9 @@ async function applyAccount(ctx, config, instance, hub) {
       })
     }
     persistState()
+    // 新群出现：OneBot 群列表可能已经变了，清缓存并补一次映射
+    invalidateNapcatGroupsCache()
+    safeBackground(refreshNapcatGroupMappings(), '新群匹配 OneBot 群')
     logger.info(`qq-free: 自动发现新群 ${openid}${blockNewGroup ? '，默认屏蔽全部功能' : ''}`)
     if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: target.id })
     if (!target.nameResolved) safeBackground(fillGroupName(openid, target), '补全群名')
@@ -4364,8 +4371,9 @@ async function applyAccount(ctx, config, instance, hub) {
     let napcatInfo = null
     let napcatMembers = []
     let matchedGroupId = ''
+    const oneBotConnected = napcatClient.status().connected === true
     try {
-      if (napcatClient.status().connected === true) {
+      if (oneBotConnected) {
         const groups = await napcatGroups()
         const groupTarget = { scope: 'group', openid: groupOpenid, name: saved?.name ?? '' }
         matchedGroupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
@@ -4400,7 +4408,7 @@ async function applyAccount(ctx, config, instance, hub) {
     const lines = [
       '📋 群聊信息',
       `群名称：${name}`,
-      `QQ 群号：${matchedGroupId.length > 0 ? matchedGroupId : '未匹配（同名群未确认）'}`,
+      `QQ 群号：${matchedGroupId.length > 0 ? matchedGroupId : (oneBotConnected ? '未匹配（OneBot 登录的 QQ 不在该群，或群名不一致）' : '未匹配（OneBot 未连接）')}`,
       `建群时间：${createAt || '未知（群资料接口没返回建群时间）'}`,
       `群成员：${memberCount !== null ? `${memberCount} 人` : '未知'}`,
       `群 openid：${groupOpenid}`,
@@ -4429,6 +4437,9 @@ async function applyAccount(ctx, config, instance, hub) {
       }
     } catch {
       // 没有公告接口权限时省略
+    }
+    if (matchedGroupId.length === 0 && oneBotConnected) {
+      lines.push('提示：把 OneBot 登录的 QQ 拉进本群后，群号 / 建群时间 / 群成员会自动补全。')
     }
     return lines.join('\n')
   }
@@ -7944,7 +7955,7 @@ async function applyAccount(ctx, config, instance, hub) {
     try {
       const st = napcatClient.status()
       if (st.connected !== true) return
-      const groups = await napcatGroups().catch(() => [])
+      const groups = await napcatGroups(true).catch(() => [])
       const targets = state.targets.filter((item) => item.scope === 'group')
       const mapped = []
       const unmapped = []
@@ -8001,6 +8012,9 @@ async function applyAccount(ctx, config, instance, hub) {
     // 机器人自己被拉进群：OneBot 侧同样要发「请联系主人开启功能」
     // （官方事件偶尔不下发 GROUP_ADD_ROBOT，靠这条兜底）
     if (selfId.length > 0 && userId === selfId) {
+      // OneBot 登录的 QQ 自己进群了：立刻按新群列表补映射，不用等缓存过期
+      invalidateNapcatGroupsCache()
+      safeBackground(refreshNapcatGroupMappings(), '重新匹配 OneBot 群')
       const added = await targetForOneBotGroup(groupId).catch(() => null)
       if (added !== null && !isStandbyGroup(added.openid)) {
         logger.info(`qq-free: OneBot 检测到机器人被拉进群 ${added.name}`)
@@ -8134,8 +8148,11 @@ async function applyAccount(ctx, config, instance, hub) {
         && (event.notice_type === 'group_recall' || event.notice_type === 'group_msg_recall' || event.notice_type === 'group_message_recall')) {
         safeBackground(handleRecallEvent(event), '撤回消息复述')
       } else if (event?.post_type === 'notice' && event.notice_type === 'group_increase') {
+        // 群成员变动（尤其是 OneBot 登录的 QQ 自己进群）：群列表变了，作废缓存
+        invalidateNapcatGroupsCache()
         safeBackground(handleOneBotMemberIncrease(event), 'OneBot 入群检测')
       } else if (event?.post_type === 'notice' && event.notice_type === 'group_decrease') {
+        invalidateNapcatGroupsCache()
         safeBackground(handleOneBotMemberDecrease(event), 'OneBot 退群检测')
       } else if (event?.post_type === 'request' && event.request_type === 'group') {
         napcatEventCache.requests.push({
@@ -8407,7 +8424,7 @@ async function applyAccount(ctx, config, instance, hub) {
    * 群 openid → QQ 群号（消歧版）：同名群时用「成员 QQ号 / 昵称重合度」判断是哪个群。
    * 判断成功会记住映射（state.napcatGroupMap）；判断不出来就返回空，宁可不猜。
    */
-  async function resolveNapcatGroupIdSmart(target, groups) {
+  async function resolveNapcatGroupIdSmart(target, groups, refreshed = false) {
     if (!target) return ''
     const cached = String(state.napcatGroupMap?.[target.openid] ?? '').trim()
     if (cached.length > 0 && groups.some((group) => String(group?.group_id ?? '') === cached)) return cached
@@ -8426,7 +8443,16 @@ async function applyAccount(ctx, config, instance, hub) {
         return other.length > 0 && (other.includes(name) || name.includes(other))
       })
     }
-    if (candidates.length === 0) return ''
+    if (candidates.length === 0) {
+      // 缓存里的群列表可能是 60 秒前拉的（例如 OneBot 登录的 QQ 刚被拉进新群，群列表缓存还没过期）：
+      // 找不到就强制重拉一次再判断，避免「刚进群那几十秒里群信息永远未匹配」。
+      if (!refreshed) {
+        let fresh = []
+        try { fresh = await napcatGroups(true) } catch { fresh = [] }
+        if (fresh.length > 0) return resolveNapcatGroupIdSmart(target, fresh, true)
+      }
+      return ''
+    }
     if (candidates.length === 1) {
       const only = String(candidates[0].group_id ?? '')
       remember(only)
@@ -8475,7 +8501,7 @@ async function applyAccount(ctx, config, instance, hub) {
     if (napcatStatus.connected !== true) {
       throw new Error('OneBot 未连接：请先在电脑上用 QQ 扫码登录 OneBot，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
     }
-    const groups = await napcatGroups()
+    const groups = await napcatGroups(true)
     const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
     let updated = 0
     let enriched = 0
