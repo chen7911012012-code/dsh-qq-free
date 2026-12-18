@@ -6839,8 +6839,8 @@ async function applyAccount(ctx, config, instance, hub) {
     if (ALWAYS_ON_FEATURES.has(feature)) return false
     const block = getGroupBlock(groupOpenid)
     if (block !== null) {
-      if (block.all === true) return true
-      if (Array.isArray(block.features) && block.features.includes(feature)) return true
+      if (block.all === true) { logger.info(`DEBUG blocked ${feature} all=true block=${JSON.stringify(block)}`); return true }
+      if (Array.isArray(block.features) && block.features.includes(feature)) { logger.info(`DEBUG blocked ${feature} features block=${JSON.stringify(block)}`); return true }
     }
     return state.featureBlocks.some((item) => item.groupOpenid === groupOpenid && item.feature === feature)
   }
