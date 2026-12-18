@@ -564,15 +564,15 @@ export function createChatChannel(deps) {
       scope = 'c2c'
       openid = data.author?.user_openid ?? data.author?.id
     }
-    if (scope === null || typeof openid !== 'string' || openid.length === 0) return
+    if (scope === null || typeof openid !== 'string' || openid.length === 0) { logger.info('DEBUG return scope'); return }
     // 屏蔽其他机器人（Q群管家等）的消息
-    if (data.author?.bot === true || data.author?.is_bot === true) return
+    if (data.author?.bot === true || data.author?.is_bot === true) { logger.info('DEBUG return bot'); return }
     // 屏蔽所有群里的 @所有人 消息
     if (scope === 'group') {
       const mentions = Array.isArray(data.mentions) ? data.mentions : []
       const rawContent = String(data.content ?? '')
       if (mentions.some((mention) => mention && (mention.scope === 'all' || mention.is_everyone === true))
-        || /<@all>|<qqbot-at-everyone/i.test(rawContent)) return
+        || /<@all>|<qqbot-at-everyone/i.test(rawContent)) { logger.info('DEBUG return atall'); return }
     }
     if (scope === 'group' && typeof onGroupSeen === 'function') {
       try { onGroupSeen({ groupOpenid: openid, groupName: data.group_name }) } catch { /* ignore */ }
@@ -591,6 +591,7 @@ export function createChatChannel(deps) {
       //（禁言 / 解禁 / 踢人 / 代管 / 引用撤回）是常开能力，照常处理。
       // 但签到 / 今日运势这类没开启的功能，整群关闭时**完全静默**（不提示、不回复）
       if (typeof onGroupAllBlocked === 'function' && onGroupAllBlocked(openid)) {
+        logger.info('DEBUG allBlocked true')
         const plain = stripMentions(data.content).trim()
         if (/^[/／]?(签到|打卡|今日运势|今日运程|抽运势)/.test(plain)) return
         const needMention = type === 'GROUP_MESSAGE_CREATE' && !mentionsBot(data)
@@ -613,7 +614,8 @@ export function createChatChannel(deps) {
       }
     }
     const id = String(data.id ?? '')
-    if (id.length === 0 || !remember(id)) return
+    if (id.length === 0 || !remember(id)) { logger.info(`DEBUG return remember id=${id}`); return }
+    logger.info(`DEBUG passed remember id=${id}`)
 
     if (scope === 'group' && asker.length > 0 && typeof onMemberSeen === 'function') {
       try {
