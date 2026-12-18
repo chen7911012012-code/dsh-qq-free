@@ -687,6 +687,7 @@ export function createChatChannel(deps) {
         logger.warn(`qq-free channel: 入群验证失败 ${error instanceof Error ? error.message : String(error)}`)
       }
       if (verifyResult !== null && verifyResult.handled === true) {
+        logger.info('DEBUG verify handled')
         if (typeof verifyResult.reply === 'string' && verifyResult.reply.length > 0) {
           await sendReply('group', openid, id, verifyResult.reply, { quote: true, reference: refIdx })
         }
@@ -703,6 +704,7 @@ export function createChatChannel(deps) {
 
     // 屏蔽成员：完全忽略该成员在此群的消息
     if (scope === 'group' && typeof onMemberBlocked === 'function' && onMemberBlocked({ groupOpenid: openid, memberOpenid: asker })) {
+      logger.info('DEBUG member blocked')
       return
     }
 
@@ -763,6 +765,7 @@ export function createChatChannel(deps) {
         : (infoReply !== null && typeof infoReply === 'object' ? infoReply : null)
       const infoText = String(info?.text ?? '')
       if (infoText.length > 0) {
+        logger.info('DEBUG info reply')
         await sendReply('group', openid, id, infoText, { avatar: info?.avatar, quote: true, reference: refIdx })
         return
       }
@@ -772,7 +775,7 @@ export function createChatChannel(deps) {
     if (scope === 'group') {
       const plain = stripMentions(data.content).trim()
       const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
-      if (/^[/／]?(签到|打卡)[!！。.，,~～]*$/.test(plain) && featureBlocked('checkin')) return
+      if (/^[/／]?(签到|打卡)[!！。.，,~～]*$/.test(plain) && featureBlocked('checkin')) { logger.info(`DEBUG checkin blocked plain=${plain}`); return }
       if (/^[/／]?(今日运势|今日运程|抽运势)$/.test(plain) && featureBlocked('fortune')) return
     }
 
