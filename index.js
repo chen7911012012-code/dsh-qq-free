@@ -11301,6 +11301,8 @@ async function applyAccount(ctx, config, instance, hub) {
         lastResult: state.lastCleanup || null,
       },
       ownerOpenid: liveConfig.ownerOpenid || '',
+      ownerQq: liveConfig.ownerQq || '',
+      activeAccount: hub.activeAccountId(),
       boards: state.boards.map((board) => ({
         id: board.id,
         name: board.name,
