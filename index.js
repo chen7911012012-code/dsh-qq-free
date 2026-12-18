@@ -1240,6 +1240,29 @@ async function applyAccount(ctx, config, instance, hub) {
   reloadConfig()
   hub.registerReloader(reloadConfig)
 
+  /** 群内非 @ 事件（违禁词/签到/运势/自动发言/入群欢迎等）是否由本账号处理。 */
+  function isActiveResponder() {
+    return hub.activeAccountId() === ACCOUNT_ID
+  }
+
+  /**
+   * 本账号是否处于「备用」状态：当前处理账号也在同一个群里时，
+   * 非 @ 事件交给当前处理账号，避免两个机器人重复响应；只有 @ 本机器人的消息才由本账号处理。
+   */
+  function isStandbyGroup(groupOpenid) {
+    if (isActiveResponder()) return false
+    const activeId = hub.activeAccountId()
+    const active = hub.runtimes.get(activeId)
+    if (!active || activeId === ACCOUNT_ID) return false
+    const mine = state.targets.find((t) => t && t.openid === groupOpenid)
+    if (!mine) return false
+    const name = normalizeGroupName(mine.name)
+    if (!name) return false
+    const activeState = typeof active.getState === 'function' ? active.getState() : null
+    if (!activeState) return false
+    return (activeState.targets || []).some((t) => t && t.scope === 'group' && normalizeGroupName(t.name) === name)
+  }
+
   function saveConfigPatch(patch) {
     const picked = pickConfig(patch)
     const next = { ...readEffectiveConfig(), ...picked }
@@ -6482,6 +6505,8 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments, timestamp }) {
+    // 备用账号不处理违规（同一群的全量消息由当前处理账号统一审核，避免两个机器人重复撤回/禁言）
+    if (isStandbyGroup(groupOpenid)) return null
     if (memberRole === 'admin' || memberRole === 'owner') return null
     const rawContent = String(content ?? '')
     const preview = rawContent.slice(0, 120)
@@ -7477,6 +7502,8 @@ async function applyAccount(ctx, config, instance, hub) {
   const chatChannel = createChatChannel({
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
+    // 两个机器人在同一个群里时，非 @ 的群事件只让当前处理账号响应，避免重复回复
+    isStandby: (groupOpenid) => isStandbyGroup(groupOpenid),
     uploadMedia: (openid, url) => uploadImageFile({ scope: 'group', openid, name: '' }, url),
     // 问答库触发方式在这里统一判定（关键词严格匹配 / 仅 @机器人 / 两者）
     searchQa: (question, options) => matchQaForMessage(question, options ?? {}),
@@ -10726,6 +10753,7 @@ async function applyAccount(ctx, config, instance, hub) {
 
   ctx.effect(() => {
     const tick = () => {
+      if (!isActiveResponder()) return
       void runAnnouncements().catch((error) => {
         logger.warn(`qq-free: 定时公告失败 ${error instanceof Error ? error.message : String(error)}`)
       })
@@ -10818,7 +10846,18 @@ async function applyAccount(ctx, config, instance, hub) {
 
   function findTarget(idOrKey) {
     if (!idOrKey) return null
-    return state.targets.find((t) => t.id === idOrKey || targetKey(t) === idOrKey) ?? null
+    const local = state.targets.find((t) => t.id === idOrKey || targetKey(t) === idOrKey) ?? null
+    if (local !== null || IS_PRIMARY) return local
+    // 额外账号：共享配置里的目标/板块来自主账号，按群名映射成本账号自己的目标
+    const primaryRuntime = hub.runtimes.get('main')
+    if (!primaryRuntime || typeof primaryRuntime.getState !== 'function') return null
+    const pState = primaryRuntime.getState()
+    const pTarget = (pState.targets || []).find((t) => t.id === idOrKey || targetKey(t) === idOrKey) ?? null
+    if (!pTarget) return null
+    if (pTarget.scope !== 'group') return null
+    const name = normalizeGroupName(pTarget.name)
+    if (!name) return null
+    return state.targets.find((t) => t.scope === 'group' && normalizeGroupName(t.name) === name) ?? null
   }
 
   function resolveTarget(input) {
@@ -10967,6 +11006,7 @@ async function applyAccount(ctx, config, instance, hub) {
 
   ctx.effect(() => {
     const timer = setInterval(() => {
+      if (!isActiveResponder()) return
       if (!liveConfig.autoEnabled || autoBusy) return
       if (inQuietHours(liveConfig)) return
       // 还没有任何会话目标（例如刚加的第二个账号还没进群）：不刷失败日志
