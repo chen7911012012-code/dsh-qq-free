@@ -8008,6 +8008,8 @@ async function applyAccount(ctx, config, instance, hub) {
     }
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
+    // 备用账号不处理 OneBot 入群兜底（同一群由当前处理账号负责），避免两个机器人重复欢迎
+    if (isStandbyGroup(target.openid)) return
     // 手动来源切到 OneBot 时一定处理；来源是官方时，只有官方 12 秒内没推入群事件才兜底触发
     if (joinDetectSource() !== 'onebot') {
       const officialAt = Number(recentOfficialMemberAdds.get(target.openid) ?? 0)
@@ -8186,6 +8188,10 @@ async function applyAccount(ctx, config, instance, hub) {
       napcatRosterCache.clear()
       logger.info('qq-free: OneBot/NapCat 已连接（不自动同步；连接后自检一次）')
       safeBackground(runOneBotSelfCheck(), 'OneBot 连接后自检')
+      // 额外账号：连上 OneBot 后同步一次成员名单，补全成员昵称/QQ号，方便和主账号按人对应
+      if (!IS_PRIMARY) {
+        safeBackground(syncMemberNamesFromNapCat().catch(() => {}), '额外账号成员同步')
+      }
     },
   })
 
