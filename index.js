@@ -231,10 +231,6 @@ const DEFAULT_CONFIG = {
   githubAuto: true,
   creatorMode: false,
   ownerOpenid: '',
-  // 主人 QQ 号：openid 每个机器人各不相同，靠 QQ 号让所有账号都认同一个主人
-  ownerQq: '',
-  // 群内非 @ 事件（违禁词/签到/运势/自动发言/入群欢迎等）由哪个账号处理，避免两个机器人重复响应
-  activeAccount: 'main',
   joinVerifyEnabled: false,
   joinVerifyGroups: [],
   // 入群验证失败怎么处理：kick=踢出本群（默认），mute=禁言自定义时长
@@ -278,11 +274,6 @@ const DEFAULT_CONFIG = {
   joinBannerText: '请加主人3645411938开启功能',
   // 固定的公网基础地址（如 https://xxx.tail1234.ts.net），留空自动识别 Tailscale Funnel
   publicBaseUrl: '',
-  // Tailscale Funnel 使用的 HTTPS 端口（主账号 443；多账号各用独立端口，如 8443）
-  funnelHttpsPort: 443,
-  // 额外机器人账号：与主账号共用同一套功能/行为配置，各自独立数据目录、网关连接、网页与日志
-  // [{ id, name, appId, appSecret, enabled }]
-  accounts: [],
 }
 
 const EDITABLE_KEYS = new Set(Object.keys(DEFAULT_CONFIG))
@@ -460,600 +451,11 @@ function pickConfig(input) {
     } else if (key === 'publicBaseUrl') {
       // 只接受 http(s) 地址；填错时存空串，交给自动识别兜底
       out[key] = normalizeBaseUrl(value)
-    } else if (key === 'funnelHttpsPort') {
-      const port = Number(value)
-      if (!Number.isFinite(port)) continue
-      out[key] = Math.max(1, Math.min(65535, Math.round(port)))
-    } else if (key === 'accounts') {
-      out[key] = normalizeAccounts(value)
-    } else if (key === 'ownerQq') {
-      const qq = String(value ?? '').trim()
-      if (qq.length > 0 && !/^\d{5,12}$/.test(qq)) continue
-      out[key] = qq
-    } else if (key === 'activeAccount') {
-      const id = String(value ?? '').trim().slice(0, 32)
-      if (id.length > 0) out[key] = id
     } else {
       out[key] = String(value).slice(0, key === 'appSecret' ? 256 : 4000)
     }
   }
   return out
-}
-
-/**
- * 额外机器人账号（accounts）规范化：只留 id/name/appId/appSecret/enabled。
- * 主账号仍是顶层 appId/appSecret；accounts 里列的是第二、第三个账号。
- */
-function normalizeAccounts(value) {
-  const list = Array.isArray(value) ? value : []
-  const out = []
-  const seen = new Set()
-  for (const item of list) {
-    if (item === null || typeof item !== 'object') continue
-    const appId = String(item.appId ?? '').trim().slice(0, 32)
-    const appSecret = String(item.appSecret ?? '').trim().slice(0, 256)
-    let id = String(item.id ?? '').trim().slice(0, 32).replace(/[^A-Za-z0-9_-]/g, '')
-    if (id.length === 0) id = appId || `bot${out.length + 2}`
-    if (seen.has(id)) continue
-    seen.add(id)
-    out.push({
-      id,
-      name: String(item.name ?? '').trim().slice(0, 40) || id,
-      appId,
-      appSecret,
-      enabled: item.enabled !== false,
-    })
-    if (out.length >= 8) break
-  }
-  return out
-}
-
-/**
- * 按账号隔离的配置项：只有凭据、网页/公网入口、云端/GitHub 同步这些「账号自身资源」。
- * 其余全部配置（主人、目标、群名单、功能开关、人设、违禁词、日志路径、OneBot 等）
- * 所有账号共用主账号那一份，保证两个机器人「一模一样」。
- */
-const ACCOUNT_SCOPED_KEYS = new Set([
-  'appId', 'appSecret', 'accounts',
-  'webEnabled', 'webPort', 'webToken', 'publicBaseUrl', 'funnelHttpsPort',
-  'cloudEnabled', 'cloudUrl', 'cloudUser', 'cloudPass', 'cloudAuto',
-  'githubEnabled', 'githubOwner', 'githubRepo', 'githubToken', 'githubAuto',
-  'tunnelEnabled', 'tunnelBin',
-])
-
-const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
-
-/** 6 位网页密码：大小写字母 + 数字混排，避免 O/0、I/1 等易混字符。 */
-function newWebPassword(length = 6) {
-  let value = ''
-  for (let index = 0; index < length; index += 1) {
-    value += PASSWORD_ALPHABET[randomInt(0, PASSWORD_ALPHABET.length)]
-  }
-  return value
-}
-
-function normalizeQaEntries(raw) {
-  return Array.isArray(raw)
-    ? raw.filter((entry) => entry && typeof entry.id === 'string' && typeof entry.question === 'string' && typeof entry.answer === 'string')
-      .map((entry) => ({
-        id: entry.id,
-        question: String(entry.question).slice(0, 500),
-        answer: String(entry.answer).slice(0, 5000),
-        keywords: Array.isArray(entry.keywords) ? entry.keywords.map((k) => String(k).slice(0, 50)).filter(Boolean).slice(0, 10) : [],
-        enabled: entry.enabled !== false,
-        hits: Number(entry.hits) || 0,
-        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
-        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString(),
-      }))
-    : []
-}
-
-/** 多账号共享的小工具：配置重载广播 + 状态镜像 + 当前主处理账号。 */
-function createAccountHub({ primaryConfigFile, qaFile, logger }) {
-  const hub = {
-    primaryConfigFile,
-    qaFile,
-    logger,
-    instances: [],
-    runtimes: new Map(),
-    reloaders: new Set(),
-    mirroring: false,
-    mirrorTimer: null,
-    registerReloader(fn) {
-      this.reloaders.add(fn)
-      return () => this.reloaders.delete(fn)
-    },
-    reloadAll(except) {
-      for (const fn of this.reloaders) {
-        if (fn === except) continue
-        try {
-          fn()
-        } catch {
-          // 单个账号重载失败不影响其他账号
-        }
-      }
-    },
-    attach(id, runtime) {
-      this.runtimes.set(id, runtime)
-    },
-    primary() {
-      return this.runtimes.get('main') ?? null
-    },
-    /** 群内非 @ 事件由哪个账号处理（配置项 activeAccount，默认主账号）。 */
-    activeAccountId() {
-      const primary = this.primary()
-      const configured = String(primary?.getConfig?.()?.activeAccount ?? '').trim()
-      return configured.length > 0 && this.runtimes.has(configured) ? configured : 'main'
-    },
-    scheduleMirror() {
-      if (this.mirroring) return
-      if (this.mirrorTimer !== null) return
-      this.mirrorTimer = setTimeout(() => {
-        this.mirrorTimer = null
-        try {
-          mirrorAccounts(this)
-        } catch (error) {
-          logger?.warn?.(`qq-free: 账号数据同步失败 ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }, 800)
-      this.mirrorTimer.unref?.()
-    },
-  }
-  return hub
-}
-
-// ── 账号数据镜像：让所有机器人的配置/数据保持一模一样 ─────────────────────────
-
-function normGroupName(value) {
-  return String(value ?? '')
-    .toLowerCase()
-    .replace(/[\s\u200b-\u200f\u2060-\u206f\ufe0f\ufffd]/g, '')
-    .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
-}
-
-function normMemberName(value) {
-  return String(value ?? '')
-    .toLowerCase()
-    // eslint-disable-next-line no-misleading-character-class
-    .replace(/[\u{1f000}-\u{1faff}\u{2600}-\u{27bf}\u{2b00}-\u{2bff}\u{fe0f}\u{200d}\u{20e3}\u{1f3fb}-\u{1f3ff}]/gu, '')
-    .replace(/[\s\u200b-\u200f\u2060-\u206f\ufe0f\ufffd]/g, '')
-    .replace(/[.。,，!！?？:：;；'"“”‘’()（）[\]【】<>《》|｜/\\~～·、_-]/g, '')
-}
-
-function cloneJson(value) {
-  try {
-    return JSON.parse(JSON.stringify(value))
-  } catch {
-    return value
-  }
-}
-
-function sameJson(a, b) {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-
-function splitGroupMemberKey(key) {
-  const text = String(key ?? '')
-  const index = text.indexOf(':')
-  return index > 0 ? [text.slice(0, index), text.slice(index + 1)] : ['', '']
-}
-
-/** 找出主账号和额外账号里「同一个 QQ 群」的 openid 对应关系（先按 QQ 群号，再按群名唯一匹配）。 */
-function buildGroupLinks(p, s) {
-  const pGroups = (p.targets || []).filter((t) => t && t.scope === 'group')
-  const sGroups = (s.targets || []).filter((t) => t && t.scope === 'group')
-  const pNap = p.napcatGroupMap && typeof p.napcatGroupMap === 'object' ? p.napcatGroupMap : {}
-  const sNap = s.napcatGroupMap && typeof s.napcatGroupMap === 'object' ? s.napcatGroupMap : {}
-  const links = []
-  const usedP = new Set()
-  for (const sg of sGroups) {
-    const sQq = String(sNap[sg.openid] ?? '').trim()
-    if (!sQq) continue
-    const pg = pGroups.find((g) => !usedP.has(g.openid) && String(pNap[g.openid] ?? '').trim() === sQq)
-    if (pg) {
-      usedP.add(pg.openid)
-      links.push({ p: pg.openid, s: sg.openid })
-    }
-  }
-  for (const sg of sGroups) {
-    if (links.some((l) => l.s === sg.openid)) continue
-    const name = normGroupName(sg.name)
-    if (!name) continue
-    const candidates = pGroups.filter((g) => !usedP.has(g.openid) && normGroupName(g.name) === name)
-    if (candidates.length === 1) {
-      usedP.add(candidates[0].openid)
-      links.push({ p: candidates[0].openid, s: sg.openid })
-    }
-  }
-  return links
-}
-
-/** 群内成员映射：主账号 member openid ↔ 额外账号 member openid（按 QQ 号优先，其次唯一昵称）。 */
-function buildMemberMap(p, s, pg, sg) {
-  const pMembers = (p.members || []).filter((m) => m && m.groupOpenid === pg)
-  const sMembers = (s.members || []).filter((m) => m && m.groupOpenid === sg)
-  const map = new Map()
-  const reverse = new Map()
-  const pByQq = new Map()
-  for (const m of pMembers) {
-    const qq = String(m.qq ?? '').trim()
-    if (/^\d{5,}$/.test(qq) && !pByQq.has(qq)) pByQq.set(qq, m.openid)
-  }
-  for (const m of sMembers) {
-    const qq = String(m.qq ?? '').trim()
-    if (!/^\d{5,}$/.test(qq)) continue
-    const pOpenid = pByQq.get(qq)
-    if (pOpenid && !map.has(pOpenid)) {
-      map.set(pOpenid, m.openid)
-      reverse.set(m.openid, pOpenid)
-    }
-  }
-  const pByName = new Map()
-  for (const m of pMembers) {
-    const key = normMemberName(m.name)
-    if (!key) continue
-    pByName.set(key, pByName.has(key) ? null : m.openid)
-  }
-  const sByName = new Map()
-  for (const m of sMembers) {
-    const key = normMemberName(m.name)
-    if (!key) continue
-    sByName.set(key, sByName.has(key) ? null : m.openid)
-  }
-  for (const [name, pOpenid] of pByName) {
-    if (!pOpenid || map.has(pOpenid)) continue
-    const sOpenid = sByName.get(name)
-    if (sOpenid && !reverse.has(sOpenid)) {
-      map.set(pOpenid, sOpenid)
-      reverse.set(sOpenid, pOpenid)
-    }
-  }
-  // 用主账号补全额外账号成员资料（QQ号/昵称/等级），方便后续按 QQ 精确匹配与认主人
-  const pByOpenid = new Map(pMembers.map((m) => [m.openid, m]))
-  for (const m of sMembers) {
-    const pOpenid = reverse.get(m.openid)
-    const pm = pOpenid ? pByOpenid.get(pOpenid) : null
-    if (!pm) continue
-    if (!String(m.name ?? '').trim() && pm.name) m.name = pm.name
-    if (!String(m.qq ?? '').trim() && /^\d{5,}$/.test(String(pm.qq ?? ''))) m.qq = String(pm.qq)
-    if (m.qqLevel === undefined && Number.isFinite(Number(pm.qqLevel))) m.qqLevel = Number(pm.qqLevel)
-    if (m.level === undefined && Number.isFinite(Number(pm.level))) m.level = Number(pm.level)
-    if ((!m.role || m.role === 'member') && pm.role) m.role = pm.role
-  }
-  return { map, reverse, pMembers, sMembers }
-}
-
-function mergeRecordInto(target, key, record) {
-  if (!record) return false
-  if (sameJson(target[key], record)) return false
-  target[key] = record
-  return true
-}
-
-/** 把主账号某个群的设置（群功能开关/欢迎/入群规则/公告等）复制到额外账号的对应群。 */
-function mirrorGroupSettings(p, s, pg, sg) {
-  let changed = false
-  const pb = (p.groupBlocks || []).find((b) => b && b.groupOpenid === pg)
-  if (pb) {
-    const next = { ...cloneJson(pb), groupOpenid: sg }
-    const idx = s.groupBlocks.findIndex((b) => b && b.groupOpenid === sg)
-    if (idx >= 0) {
-      if (!sameJson(s.groupBlocks[idx], next)) {
-        s.groupBlocks[idx] = next
-        changed = true
-      }
-    } else {
-      s.groupBlocks.push(next)
-      changed = true
-    }
-  } else if ((s.groupBlocks || []).some((b) => b && b.groupOpenid === sg)) {
-    s.groupBlocks = s.groupBlocks.filter((b) => !(b && b.groupOpenid === sg))
-    changed = true
-  }
-  for (const key of ['groupWelcomes', 'joinAnswers', 'joinLevelRules', 'joinStarRules', 'joinWhitelistRules', 'joinVerifyRules']) {
-    if (!s[key] || typeof s[key] !== 'object') s[key] = {}
-    const source = p[key] && typeof p[key] === 'object' ? p[key] : {}
-    if (source[pg] !== undefined) {
-      const next = cloneJson(source[pg])
-      if (!sameJson(s[key][sg], next)) {
-        s[key][sg] = next
-        changed = true
-      }
-    } else if (s[key][sg] !== undefined) {
-      delete s[key][sg]
-      changed = true
-    }
-  }
-  const pFeatureBlocks = (p.featureBlocks || []).filter((x) => x && x.groupOpenid === pg)
-    .map((x) => ({ ...cloneJson(x), groupOpenid: sg }))
-  const sFeatureBlocks = (s.featureBlocks || []).filter((x) => !(x && x.groupOpenid === sg))
-  const nextFeatureBlocks = [...sFeatureBlocks, ...pFeatureBlocks]
-  if (!sameJson(s.featureBlocks || [], nextFeatureBlocks)) {
-    s.featureBlocks = nextFeatureBlocks
-    changed = true
-  }
-  if (!s.joinBanners || typeof s.joinBanners !== 'object') s.joinBanners = {}
-  if (p.joinBanners && p.joinBanners[pg] === true) {
-    if (s.joinBanners[sg] !== true) {
-      s.joinBanners[sg] = true
-      changed = true
-    }
-  } else if (s.joinBanners[sg] !== undefined) {
-    delete s.joinBanners[sg]
-    changed = true
-  }
-  if (!s.napcatGroupMap || typeof s.napcatGroupMap !== 'object') s.napcatGroupMap = {}
-  if (p.napcatGroupMap && p.napcatGroupMap[pg] !== undefined) {
-    if (s.napcatGroupMap[sg] !== p.napcatGroupMap[pg]) {
-      s.napcatGroupMap[sg] = p.napcatGroupMap[pg]
-      changed = true
-    }
-  }
-  // 群公告（groupOpenids 数组）
-  const pAnn = (p.announcements || []).filter((a) => a && Array.isArray(a.groupOpenids) && a.groupOpenids.includes(pg))
-    .map((a) => ({ ...cloneJson(a), groupOpenids: a.groupOpenids.map((g) => (g === pg ? sg : g)) }))
-  const sAnnKeep = (s.announcements || []).filter((a) => !(a && Array.isArray(a.groupOpenids) && a.groupOpenids.includes(sg)))
-  const annMap = new Map()
-  for (const a of [...sAnnKeep, ...pAnn]) annMap.set(a.id, a)
-  const nextAnn = [...annMap.values()]
-  if (!sameJson(s.announcements || [], nextAnn)) {
-    s.announcements = nextAnn
-    changed = true
-  }
-  // 分群网页公告（groups 数组）
-  const pPa = (p.pageAnnouncements || []).filter((a) => a && Array.isArray(a.groups) && a.groups.includes(pg))
-    .map((a) => ({ ...cloneJson(a), groups: a.groups.map((g) => (g === pg ? sg : g)) }))
-  const sPaKeep = (s.pageAnnouncements || []).filter((a) => !(a && Array.isArray(a.groups) && a.groups.includes(sg)))
-  const paMap = new Map()
-  for (const a of [...sPaKeep, ...pPa]) paMap.set(a.id, a)
-  const nextPa = [...paMap.values()]
-  if (!sameJson(s.pageAnnouncements || [], nextPa)) {
-    s.pageAnnouncements = nextPa
-    changed = true
-  }
-  for (const key of ['groupChangeRequests', 'groupRequestHistory']) {
-    const pItems = (p[key] || []).filter((x) => x && x.groupOpenid === pg).map((x) => ({ ...cloneJson(x), groupOpenid: sg }))
-    const next = [...(s[key] || []).filter((x) => !(x && x.groupOpenid === sg)), ...pItems]
-    if (!sameJson(s[key] || [], next)) {
-      s[key] = next
-      changed = true
-    }
-  }
-  const st = (s.targets || []).find((t) => t && t.openid === sg)
-  const pt = (p.targets || []).find((t) => t && t.openid === pg)
-  if (st && pt && pt.name && st.name !== pt.name) {
-    st.name = pt.name
-    changed = true
-  }
-  return changed
-}
-
-/** 群成员级数据：黑名单/代管/签到/运势/违规次数/活跃度/入群时间，按成员映射双向合并。 */
-function mirrorGroupMemberData(p, s, pg, sg, memberMap) {
-  let changedS = false
-  let changedP = false
-  const { map, reverse } = memberMap
-  // 主账号 → 额外账号（设置类：屏蔽名单、代管）
-  for (const key of ['blockedMembers', 'blockedMentions']) {
-    const pItems = (p[key] || []).filter((x) => x && x.groupOpenid === pg && map.has(x.memberOpenid))
-      .map((x) => ({ ...cloneJson(x), groupOpenid: sg, memberOpenid: map.get(x.memberOpenid) }))
-    const next = [...(s[key] || []).filter((x) => !(x && x.groupOpenid === sg)), ...pItems]
-    if (!sameJson(s[key] || [], next)) {
-      s[key] = next
-      changedS = true
-    }
-  }
-  {
-    const pItems = (p.groupManagers || []).filter((x) => x && x.groupOpenid === pg && map.has(x.memberOpenid))
-      .map((x) => ({ ...cloneJson(x), groupOpenid: sg, memberOpenid: map.get(x.memberOpenid) }))
-    const next = [...(s.groupManagers || []).filter((x) => !(x && x.groupOpenid === sg)), ...pItems]
-    if (!sameJson(s.groupManagers || [], next)) {
-      s.groupManagers = next
-      changedS = true
-    }
-  }
-  // 双向合并的数据类
-  const mergePair = (key, pick) => {
-    const source = p[key] && typeof p[key] === 'object' ? p[key] : {}
-    const target = s[key] && typeof s[key] === 'object' ? s[key] : {}
-    for (const [pOpenid, sOpenid] of map) {
-      const pKey = `${pg}:${pOpenid}`
-      const sKey = `${sg}:${sOpenid}`
-      const pv = source[pKey]
-      const sv = target[sKey]
-      const winner = pick(pv, sv)
-      if (winner === 'p' && pv !== undefined) {
-        const copy = cloneJson(pv)
-        if (copy && typeof copy === 'object') {
-          if ('groupOpenid' in copy) copy.groupOpenid = sg
-          if ('memberOpenid' in copy) copy.memberOpenid = sOpenid
-        }
-        if (!sameJson(target[sKey], copy)) {
-          target[sKey] = copy
-          changedS = true
-        }
-      } else if (winner === 's' && sv !== undefined) {
-        const copy = cloneJson(sv)
-        if (copy && typeof copy === 'object') {
-          if ('groupOpenid' in copy) copy.groupOpenid = pg
-          if ('memberOpenid' in copy) copy.memberOpenid = pOpenid
-        }
-        if (!sameJson(source[pKey], copy)) {
-          source[pKey] = copy
-          changedP = true
-        }
-      }
-    }
-  }
-  mergePair('checkins', (pv, sv) => {
-    if (!pv && !sv) return ''
-    if (!pv) return 's'
-    if (!sv) return 'p'
-    const pd = String(pv.lastDate ?? '')
-    const sd = String(sv.lastDate ?? '')
-    if (pd !== sd) return pd > sd ? 'p' : 's'
-    const pp = Number(pv.points) || 0
-    const sp = Number(sv.points) || 0
-    if (pp !== sp) return pp > sp ? 'p' : 's'
-    return String(pv.lastAt ?? '') >= String(sv.lastAt ?? '') ? 'p' : 's'
-  })
-  mergePair('fortunes', (pv, sv) => {
-    if (!pv && !sv) return ''
-    if (!pv) return 's'
-    if (!sv) return 'p'
-    return String(pv.date ?? '') >= String(sv.date ?? '') ? 'p' : 's'
-  })
-  mergePair('strikes', (pv, sv) => {
-    if (!pv && !sv) return ''
-    if (!pv) return 's'
-    if (!sv) return 'p'
-    const pc = Number(pv.count) || 0
-    const sc = Number(sv.count) || 0
-    if (pc !== sc) return pc > sc ? 'p' : 's'
-    return String(pv.lastAt ?? '') >= String(sv.lastAt ?? '') ? 'p' : 's'
-  })
-  mergePair('memberActivity', (pv, sv) => {
-    if (!pv && !sv) return ''
-    if (!pv) return 's'
-    if (!sv) return 'p'
-    const pt = String(pv.lastAt ?? '')
-    const st = String(sv.lastAt ?? '')
-    if (pt !== st) return pt > st ? 'p' : 's'
-    return (Number(pv.count) || 0) >= (Number(sv.count) || 0) ? 'p' : 's'
-  })
-  // 入群时间：哪边有就用哪边
-  if (!s.memberJoins || typeof s.memberJoins !== 'object') s.memberJoins = {}
-  if (!p.memberJoins || typeof p.memberJoins !== 'object') p.memberJoins = {}
-  for (const [pOpenid, sOpenid] of map) {
-    const pKey = `${pg}:${pOpenid}`
-    const sKey = `${sg}:${sOpenid}`
-    if (p.memberJoins[pKey] !== undefined && s.memberJoins[sKey] === undefined) {
-      s.memberJoins[sKey] = p.memberJoins[pKey]
-      changedS = true
-    } else if (s.memberJoins[sKey] !== undefined && p.memberJoins[pKey] === undefined) {
-      p.memberJoins[pKey] = s.memberJoins[sKey]
-      changedP = true
-    }
-  }
-  // 额外账号新发现的成员（主账号里没有对应人）：按 QQ/昵称补进主账号
-  for (const sm of memberMap.sMembers) {
-    if (reverse.has(sm.openid)) continue
-    const qq = String(sm.qq ?? '').trim()
-    const name = String(sm.name ?? '').trim()
-    if (!qq && !name) continue
-    const existing = (p.members || []).find((m) => m && m.groupOpenid === pg
-      && ((qq && String(m.qq ?? '') === qq) || (name && normMemberName(m.name) === normMemberName(name) && normMemberName(name).length > 0)))
-    if (existing) {
-      if (!String(existing.qq ?? '').trim() && qq) { existing.qq = qq; changedP = true }
-      if (!String(existing.name ?? '').trim() && name) { existing.name = name; changedP = true }
-    }
-  }
-  return { changedS, changedP }
-}
-
-/** 两个账号之间做一次完整镜像：设置以主账号为准，数据双向合并。 */
-function mirrorPair(p, s) {
-  let changedS = false
-  let changedP = false
-  if (!Array.isArray(s.groupBlocks)) s.groupBlocks = []
-  if (!s.groupWelcomes || typeof s.groupWelcomes !== 'object' || Array.isArray(s.groupWelcomes)) s.groupWelcomes = {}
-  if (!Array.isArray(s.announcements)) s.announcements = []
-  if (!Array.isArray(s.pageAnnouncements)) s.pageAnnouncements = []
-  if (!Array.isArray(s.blockedMembers)) s.blockedMembers = []
-  if (!Array.isArray(s.blockedMentions)) s.blockedMentions = []
-  if (!Array.isArray(s.groupManagers)) s.groupManagers = []
-  if (!s.checkins || typeof s.checkins !== 'object') s.checkins = {}
-  if (!s.fortunes || typeof s.fortunes !== 'object') s.fortunes = {}
-  if (!s.strikes || typeof s.strikes !== 'object') s.strikes = {}
-  if (!s.memberActivity || typeof s.memberActivity !== 'object') s.memberActivity = {}
-  if (!Array.isArray(p.blockedMembers)) p.blockedMembers = []
-  if (!Array.isArray(p.blockedMentions)) p.blockedMentions = []
-  if (!Array.isArray(p.groupManagers)) p.groupManagers = []
-  if (!p.checkins || typeof p.checkins !== 'object') p.checkins = {}
-  if (!p.fortunes || typeof p.fortunes !== 'object') p.fortunes = {}
-  if (!p.strikes || typeof p.strikes !== 'object') p.strikes = {}
-  if (!p.memberActivity || typeof p.memberActivity !== 'object') p.memberActivity = {}
-  for (const link of buildGroupLinks(p, s)) {
-    if (mirrorGroupSettings(p, s, link.p, link.s)) changedS = true
-    const memberMap = buildMemberMap(p, s, link.p, link.s)
-    const memberChanged = mirrorGroupMemberData(p, s, link.p, link.s, memberMap)
-    if (memberChanged.changedS) changedS = true
-    if (memberChanged.changedP) changedP = true
-  }
-  return { changedS, changedP }
-}
-
-function mirrorAccounts(hub) {
-  const primary = hub.primary()
-  if (!primary) return
-  const p = primary.getState()
-  if (!p) return
-  let changedP = false
-  hub.mirroring = true
-  try {
-    for (const [id, rt] of hub.runtimes) {
-      if (id === 'main') continue
-      const s = rt.getState()
-      if (!s) continue
-      const result = mirrorPair(p, s)
-      if (result.changedS) {
-        try { rt.persistRaw() } catch { /* ignore */ }
-      }
-      if (result.changedP) changedP = true
-    }
-    if (changedP) {
-      try { primary.persistRaw() } catch { /* ignore */ }
-    }
-  } finally {
-    hub.mirroring = false
-  }
-}
-
-/**
- * 额外账号的配置文件：只保留按账号隔离的项（凭据/网页/同步开关），
- * 其余配置一律实时读主账号那一份，保证所有机器人配置一模一样。
- * 额外账号不再单独开网页面板（统一在主账号主网页里切换）。
- */
-function ensureSecondaryAccountConfig({ dataDir, configFile, def, index, primaryEffective, primaryState }) {
-  if (existsSync(configFile)) {
-    const raw = pickConfig(readJson(configFile, {}))
-    const scoped = {}
-    for (const [key, value] of Object.entries(raw)) {
-      if (ACCOUNT_SCOPED_KEYS.has(key)) scoped[key] = value
-    }
-    if (!scoped.appId || !scoped.appSecret) {
-      scoped.appId = scoped.appId || def.appId
-      scoped.appSecret = scoped.appSecret || def.appSecret
-    }
-    // 统一主网页：额外账号不再跑自己的网页面板/公网入口
-    scoped.webEnabled = false
-    scoped.funnelHttpsPort = 1
-    delete scoped.publicBaseUrl
-    scoped.cloudEnabled = false
-    scoped.cloudAuto = false
-    scoped.githubEnabled = false
-    scoped.githubAuto = false
-    scoped.tunnelEnabled = false
-    const cleaned = pickConfig(scoped)
-    if (!existsSync(configFile) || JSON.stringify(cleaned) !== JSON.stringify(raw)) {
-      writeJson(configFile, cleaned)
-    }
-    return cleaned
-  }
-  const config = pickConfig({
-    appId: def.appId,
-    appSecret: def.appSecret,
-    webEnabled: false,
-    funnelHttpsPort: 1,
-    cloudEnabled: false,
-    cloudAuto: false,
-    githubEnabled: false,
-    githubAuto: false,
-    tunnelEnabled: false,
-  })
-  mkdirSync(dataDir, { recursive: true })
-  writeJson(configFile, config)
-  return config
 }
 
 function readJson(file, fallback) {
@@ -1068,7 +470,7 @@ function readJson(file, fallback) {
 
 function writeJson(file, value) {
   try {
-    mkdirSync(dirname(file), { recursive: true })
+    mkdirSync(DATA_DIR, { recursive: true })
     const tmp = `${file}.tmp`
     writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     renameSync(tmp, file)
@@ -1116,17 +518,8 @@ function formatTime(iso) {
   }
 }
 
-async function applyAccount(ctx, config, instance, hub) {
+export async function apply(ctx, config) {
   const logger = ctx.logger ?? console
-  const IS_PRIMARY = instance.isPrimary === true
-  const ACCOUNT_ID = String(instance.id || 'main')
-  const ACCOUNT_NAME = String(instance.name || ACCOUNT_ID)
-  // 每个账号一个独立数据目录：状态、签到/运势素材、分群网页、日志都互不干扰
-  const DATA_DIR = instance.dataDir
-  const CONFIG_FILE = instance.configFile
-  const STATE_FILE = instance.stateFile
-  const QA_FILE = instance.qaFile
-  const CHECKIN_POOL_DIR = join(DATA_DIR, 'checkin-pool')
   mkdirSync(DATA_DIR, { recursive: true })
 
   /** 6 位网页密码：大小写字母 + 数字混排，避免 O/0、I/1 等易混字符。 */
@@ -1154,67 +547,13 @@ async function applyAccount(ctx, config, instance, hub) {
   /** 行配置（patch）与网页写入的 config.json 合并后的生效配置。 */
   let liveConfig = {}
   let credentialSource = null
-  const primaryConfigFile = hub.primaryConfigFile
-
-  /**
-   * 读取本账号的生效配置：
-   * - 主账号：自己的 config.json 就是全部配置；
-   * - 额外账号：共享配置（人设、功能开关等）实时读主账号 config.json，按账号隔离的项读自己的 config.json。
-   */
-  function readEffectiveConfig() {
-    if (IS_PRIMARY) return pickConfig(readJson(CONFIG_FILE, {}))
-    const primary = pickConfig(readJson(primaryConfigFile, {}))
-    const shared = {}
-    for (const [key, value] of Object.entries(primary)) {
-      if (!ACCOUNT_SCOPED_KEYS.has(key)) shared[key] = value
-    }
-    const own = pickConfig(readJson(CONFIG_FILE, {}))
-    const ownScoped = {}
-    for (const [key, value] of Object.entries(own)) {
-      if (ACCOUNT_SCOPED_KEYS.has(key)) ownScoped[key] = value
-    }
-    return { ...shared, ...ownScoped }
-  }
-
-  /**
-   * 写回配置：只把本次真正改到的键落到对应文件。
-   * 额外账号改到共享项时写主账号 config.json（两个机器人一起变），按账号隔离的项写自己的 config.json。
-   */
-  function writeEffectiveConfig(nextFull, changedKeys) {
-    const keys = Array.isArray(changedKeys) ? changedKeys : Object.keys(nextFull)
-    const patch = {}
-    for (const key of keys) {
-      if (Object.prototype.hasOwnProperty.call(nextFull, key)) patch[key] = nextFull[key]
-    }
-    const picked = pickConfig(patch)
-    if (IS_PRIMARY) {
-      const current = pickConfig(readJson(CONFIG_FILE, {}))
-      if (!writeJson(CONFIG_FILE, pickConfig({ ...current, ...picked }))) throw new Error('保存设置失败')
-      return
-    }
-    const sharedPatch = {}
-    const ownPatch = {}
-    for (const [key, value] of Object.entries(picked)) {
-      if (ACCOUNT_SCOPED_KEYS.has(key)) ownPatch[key] = value
-      else sharedPatch[key] = value
-    }
-    if (Object.keys(sharedPatch).length > 0) {
-      const current = pickConfig(readJson(primaryConfigFile, {}))
-      if (!writeJson(primaryConfigFile, pickConfig({ ...current, ...sharedPatch }))) throw new Error('保存设置失败')
-    }
-    if (Object.keys(ownPatch).length > 0) {
-      const current = pickConfig(readJson(CONFIG_FILE, {}))
-      if (!writeJson(CONFIG_FILE, pickConfig({ ...current, ...ownPatch }))) throw new Error('保存设置失败')
-    }
-  }
-
   function reloadConfig() {
-    const rowConfig = IS_PRIMARY ? pickConfig(config ?? {}) : {}
+    const rowConfig = pickConfig(config ?? {})
     const rawFile = readJson(CONFIG_FILE, {})
-    const fileConfig = readEffectiveConfig()
+    const fileConfig = pickConfig(rawFile)
     liveConfig = { ...DEFAULT_CONFIG, ...rowConfig, ...fileConfig }
     // 历史配置里可能有 lz/LZ、带空格的重复违禁词：加载时顺手清理并写回配置文件
-    if (IS_PRIMARY && Array.isArray(rawFile.bannedWords)) {
+    if (Array.isArray(rawFile.bannedWords)) {
       const cleaned = normalizeBannedWords(rawFile.bannedWords)
       if (JSON.stringify(cleaned) !== JSON.stringify(rawFile.bannedWords)) {
         try {
@@ -1226,49 +565,19 @@ async function applyAccount(ctx, config, instance, hub) {
     }
     // 外网链接统一走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律不启用
     liveConfig.tunnelEnabled = false
-    if (IS_PRIMARY) {
-      credentialSource = rowConfig.appId && rowConfig.appSecret ? 'profile' : fileConfig.appId && fileConfig.appSecret ? 'panel' : null
-      // 环境变量作为凭据兜底（与官方 QQ 插件使用同一组变量名）
-      if (!liveConfig.appId && typeof process.env.QQBOT_APPID === 'string') liveConfig.appId = process.env.QQBOT_APPID.trim()
-      if (!liveConfig.appSecret && typeof process.env.QQBOT_SECRET === 'string') liveConfig.appSecret = process.env.QQBOT_SECRET.trim()
-      if (credentialSource === null && liveConfig.appId && liveConfig.appSecret) credentialSource = 'env'
-    } else {
-      credentialSource = liveConfig.appId && liveConfig.appSecret ? 'panel' : null
-    }
+    credentialSource = rowConfig.appId && rowConfig.appSecret ? 'profile' : fileConfig.appId && fileConfig.appSecret ? 'panel' : null
+    // 环境变量作为凭据兜底（与官方 QQ 插件使用同一组变量名）
+    if (!liveConfig.appId && typeof process.env.QQBOT_APPID === 'string') liveConfig.appId = process.env.QQBOT_APPID.trim()
+    if (!liveConfig.appSecret && typeof process.env.QQBOT_SECRET === 'string') liveConfig.appSecret = process.env.QQBOT_SECRET.trim()
+    if (credentialSource === null && liveConfig.appId && liveConfig.appSecret) credentialSource = 'env'
     return liveConfig
   }
   reloadConfig()
-  hub.registerReloader(reloadConfig)
-
-  /** 群内非 @ 事件（违禁词/签到/运势/自动发言/入群欢迎等）是否由本账号处理。 */
-  function isActiveResponder() {
-    return hub.activeAccountId() === ACCOUNT_ID
-  }
-
-  /**
-   * 本账号是否处于「备用」状态：当前处理账号也在同一个群里时，
-   * 非 @ 事件交给当前处理账号，避免两个机器人重复响应；只有 @ 本机器人的消息才由本账号处理。
-   */
-  function isStandbyGroup(groupOpenid) {
-    if (isActiveResponder()) return false
-    const activeId = hub.activeAccountId()
-    const active = hub.runtimes.get(activeId)
-    if (!active || activeId === ACCOUNT_ID) return false
-    const mine = state.targets.find((t) => t && t.openid === groupOpenid)
-    if (!mine) return false
-    const name = normalizeGroupName(mine.name)
-    if (!name) return false
-    const activeState = typeof active.getState === 'function' ? active.getState() : null
-    if (!activeState) return false
-    return (activeState.targets || []).some((t) => t && t.scope === 'group' && normalizeGroupName(t.name) === name)
-  }
 
   function saveConfigPatch(patch) {
-    const picked = pickConfig(patch)
-    const next = { ...readEffectiveConfig(), ...picked }
-    writeEffectiveConfig(next, Object.keys(picked))
+    const next = pickConfig({ ...pickConfig(readJson(CONFIG_FILE, {})), ...patch })
+    if (!writeJson(CONFIG_FILE, next)) throw new Error('保存设置失败')
     reloadConfig()
-    hub.reloadAll(reloadConfig)
     return next
   }
 
@@ -1286,16 +595,15 @@ async function applyAccount(ctx, config, instance, hub) {
     const known = pickConfig(input)
     const unknown = Object.keys(input).filter((key) => !EDITABLE_KEYS.has(key))
     if (unknown.length > 0) throw new Error(`不支持的字段：${unknown.join(', ')}`)
-    const current = readEffectiveConfig()
+    const current = pickConfig(readJson(CONFIG_FILE, {}))
     const next = { ...current, ...known }
     if (Object.prototype.hasOwnProperty.call(known, 'moderationMuteAfter')
       || Object.prototype.hasOwnProperty.call(known, 'moderationKickAfter')) {
       assertModerationThresholds(next.moderationMuteAfter, next.moderationKickAfter)
     }
-    writeEffectiveConfig(next, Object.keys(known))
+    if (!writeJson(CONFIG_FILE, next)) throw new Error(`无法写入配置文件：${CONFIG_FILE}`)
     const previousAppId = String(liveConfig.appId ?? '')
     reloadConfig()
-    hub.reloadAll(reloadConfig)
     const nextAppId = String(liveConfig.appId ?? '')
     const accountChanged = previousAppId.length > 0 && nextAppId.length > 0 && previousAppId !== nextAppId
     // 换了 appId：清掉旧账号的群/成员数据、旧网关 session，并用新账号重新连接
@@ -1330,19 +638,17 @@ async function applyAccount(ctx, config, instance, hub) {
    * 端口、口令、固定公网地址、启停都在这里落地，改完立刻重开监听。
    */
   function saveRemoteSettings(body) {
-    const current = readEffectiveConfig()
+    const current = pickConfig(readJson(CONFIG_FILE, {}))
     const next = { ...current }
-    const changed = []
-    if ('enabled' in body) { next.webEnabled = body.enabled === true; changed.push('webEnabled') }
+    if ('enabled' in body) next.webEnabled = body.enabled === true
     if ('port' in body) {
       const port = Number(body.port)
       if (!Number.isFinite(port)) throw new Error('端口不合法')
       next.webPort = Math.max(1024, Math.min(65535, Math.round(port)))
-      changed.push('webPort')
     }
     // 外网只走 Tailscale Funnel 固定域名，cloudflared 临时隧道一律停用
-    if ('tunnelEnabled' in body) { next.tunnelEnabled = false; changed.push('tunnelEnabled') }
-    if (typeof body.tunnelBin === 'string') { next.tunnelBin = ''; changed.push('tunnelBin') }
+    if ('tunnelEnabled' in body) next.tunnelEnabled = false
+    if (typeof body.tunnelBin === 'string') next.tunnelBin = ''
     if ('publicBaseUrl' in body) {
       const raw = String(body.publicBaseUrl ?? '').trim()
       const normalized = normalizeBaseUrl(raw)
@@ -1350,11 +656,9 @@ async function applyAccount(ctx, config, instance, hub) {
         throw new Error('固定公网地址必须以 http:// 或 https:// 开头')
       }
       next.publicBaseUrl = normalized
-      changed.push('publicBaseUrl')
     }
     if (body.regenerate === true) {
       next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
-      changed.push('webToken')
     } else if (typeof body.token === 'string' && body.token.trim().length > 0) {
       const requested = body.token.trim()
       if (!isWebPassword(requested)) throw new Error('网页密码必须是 6 位字母或数字')
@@ -1362,15 +666,12 @@ async function applyAccount(ctx, config, instance, hub) {
         throw new Error('网页密码已被分群网页使用，请换一个')
       }
       next.webToken = requested
-      changed.push('webToken')
     }
     if (!isWebPassword(next.webToken)) {
       next.webToken = uniqueWebPassword(new Set(state.groupPages.map((item) => String(item.token || ''))))
-      changed.push('webToken')
     }
-    writeEffectiveConfig(next, changed)
+    if (!writeJson(CONFIG_FILE, next)) throw new Error('保存远程发言设置失败')
     reloadConfig()
-    hub.reloadAll(reloadConfig)
     if (next.webEnabled) remoteServer.start()
     else remoteServer.stop()
     // 外网只走 Tailscale Funnel：收掉可能残留的 cloudflared 隧道
@@ -1846,7 +1147,6 @@ async function applyAccount(ctx, config, instance, hub) {
   function persistState() {
     state.log = state.log.slice(-MAX_LOG)
     writeJson(STATE_FILE, state)
-    if (!hub.mirroring) hub.scheduleMirror()
   }
 
   function rememberError(message) {
@@ -1897,7 +1197,7 @@ async function applyAccount(ctx, config, instance, hub) {
     const target = findTarget(groupOpenid)
     if (!target || !String(target.name || '').includes('机器人测试')) return
     if (liveConfig.ownerOpenid === memberOpenid) return
-    saveOwnerOpenid(memberOpenid)
+    saveConfigPatch({ ownerOpenid: memberOpenid })
     appendLog({
       at: new Date().toISOString(),
       scope: 'group',
@@ -1953,7 +1253,7 @@ async function applyAccount(ctx, config, instance, hub) {
     // 新事件没带昵称时保留已经知道的昵称，别把好名字覆盖成空
     const keepName = safeName.length > 0 ? safeName : String(existing?.name ?? '')
     state.members = state.members.filter((item) => !(item.groupOpenid === groupOpenid && item.openid === memberOpenid))
-    const record = {
+    state.members.push({
       groupOpenid,
       openid: memberOpenid,
       name: keepName,
@@ -1963,10 +1263,8 @@ async function applyAccount(ctx, config, instance, hub) {
       qq: String(existing?.qq ?? ''),
       level: existing?.level,
       qqLevel: existing?.qqLevel,
-    }
-    state.members.push(record)
+    })
     if (state.members.length > 5000) state.members = state.members.slice(-5000)
-    maybeLearnOwnerQq(record)
     if (membersPersistTimer === null) {
       membersPersistTimer = setTimeout(() => {
         membersPersistTimer = null
@@ -2058,11 +1356,7 @@ async function applyAccount(ctx, config, instance, hub) {
       }
       persistState()
       // 机器人是被拉进「已知的群」也要发提示（例如曾退出过、这次又被拉回来）
-      if (botAdded === true) {
-        invalidateNapcatGroupsCache()
-        safeBackground(refreshNapcatGroupMappings(), '重新匹配 OneBot 群')
-        safeBackground(sendJoinBanner(openid, existing.name || groupName || ''), '新群开功能提示')
-      }
+      if (botAdded === true) safeBackground(sendJoinBanner(openid, existing.name || groupName || ''), '新群开功能提示')
       return
     }
     const target = {
@@ -2088,9 +1382,6 @@ async function applyAccount(ctx, config, instance, hub) {
       })
     }
     persistState()
-    // 新群出现：OneBot 群列表可能已经变了，清缓存并补一次映射
-    invalidateNapcatGroupsCache()
-    safeBackground(refreshNapcatGroupMappings(), '新群匹配 OneBot 群')
     logger.info(`qq-free: 自动发现新群 ${openid}${blockNewGroup ? '，默认屏蔽全部功能' : ''}`)
     if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: target.id })
     if (!target.nameResolved) safeBackground(fillGroupName(openid, target), '补全群名')
@@ -2209,8 +1500,20 @@ async function applyAccount(ctx, config, instance, hub) {
 
   // ── 问答库 ───────────────────────────────────────────────────────────────
 
-  // 问答库是所有机器人账号共用的（内容一样），文件放在主账号数据目录
-  let qa = normalizeQaEntries(readJson(QA_FILE, []))
+  let qa = readJson(QA_FILE, [])
+  qa = Array.isArray(qa)
+    ? qa.filter((entry) => entry && typeof entry.id === 'string' && typeof entry.question === 'string' && typeof entry.answer === 'string')
+      .map((entry) => ({
+        id: entry.id,
+        question: String(entry.question).slice(0, 500),
+        answer: String(entry.answer).slice(0, 5000),
+        keywords: Array.isArray(entry.keywords) ? entry.keywords.map((k) => String(k).slice(0, 50)).filter(Boolean).slice(0, 10) : [],
+        enabled: entry.enabled !== false,
+        hits: Number(entry.hits) || 0,
+        createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString(),
+      }))
+    : []
 
   // 清理历史重复条目：同一个问题只保留最新的一条
   {
@@ -2226,31 +1529,8 @@ async function applyAccount(ctx, config, instance, hub) {
     }
   }
 
-  /** 额外账号：每次查问答前从共享文件刷新一次，保证主账号新加的问答立刻对它生效。 */
-  function refreshSharedQa() {
-    if (IS_PRIMARY) return
-    const fresh = normalizeQaEntries(readJson(QA_FILE, []))
-    qa.length = 0
-    for (const entry of fresh) qa.push(entry)
-  }
-
   function saveQa() {
-    if (IS_PRIMARY) {
-      writeJson(QA_FILE, qa)
-      return
-    }
-    // 额外账号只回写命中次数，不覆盖主账号的增删改
-    const disk = normalizeQaEntries(readJson(QA_FILE, []))
-    const localHits = new Map(qa.map((entry) => [entry.id, Number(entry.hits) || 0]))
-    let changed = false
-    for (const entry of disk) {
-      const local = localHits.get(entry.id)
-      if (local !== undefined && local > (Number(entry.hits) || 0)) {
-        entry.hits = local
-        changed = true
-      }
-    }
-    if (changed) writeJson(QA_FILE, disk)
+    writeJson(QA_FILE, qa)
   }
 
   /** 归一化：全角转半角、忽略大小写、去掉空白与标点。 */
@@ -2318,7 +1598,6 @@ async function applyAccount(ctx, config, instance, hub) {
    * @returns {{entry: object, score: number}|null}
    */
   function matchQaForMessage(question, { mentioned = false } = {}) {
-    refreshSharedQa()
     if (liveConfig.chatUseQa === false) return null
     const mode = ['keyword', 'at', 'both'].includes(String(liveConfig.qaTriggerMode))
       ? String(liveConfig.qaTriggerMode)
@@ -2355,7 +1634,6 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   function qaStats() {
-    refreshSharedQa()
     return {
       count: qa.length,
       enabled: qa.filter((entry) => entry.enabled).length,
@@ -2369,7 +1647,6 @@ async function applyAccount(ctx, config, instance, hub) {
    * 被 @ 提问时模型始终能看到库里的答案。
    */
   function renderQaLibrary() {
-    refreshSharedQa()
     const entries = qa.filter((entry) => entry.enabled).slice(0, 30)
     if (entries.length === 0) return ''
     const lines = entries.map((entry, index) => {
@@ -4154,37 +3431,8 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   function isOwnerMember(memberOpenid) {
-    const openid = String(memberOpenid ?? '')
-    if (openid.length === 0) return false
     const owner = String(liveConfig.ownerOpenid || '').trim()
-    if (owner.length > 0 && owner === openid) return true
-    // openid 每个机器人各不相同：靠 QQ 号认主人，保证所有账号认的是同一个人
-    const ownerQq = String(liveConfig.ownerQq || '').trim()
-    if (!/^\d{5,}$/.test(ownerQq)) return false
-    return state.members.some((item) => item.openid === openid && String(item.qq ?? '').trim() === ownerQq)
-  }
-
-  /** 设置主人：保存主账号的 openid，同时记住主人的 QQ 号（其他账号靠 QQ 号识别同一个人）。 */
-  function saveOwnerOpenid(ownerOpenid) {
-    const openid = String(ownerOpenid ?? '').trim()
-    const patch = { ownerOpenid: openid }
-    if (openid.length > 0) {
-      const record = state.members.find((item) => item.openid === openid && /^\d{5,}$/.test(String(item.qq ?? '').trim()))
-      if (record) patch.ownerQq = String(record.qq).trim()
-    } else {
-      patch.ownerQq = ''
-    }
-    saveConfigPatch(patch)
-  }
-
-  /** 成员资料里学到了主人的 QQ 号时顺手记进配置，让其他账号也能认主人。 */
-  function maybeLearnOwnerQq(record) {
-    if (!record) return
-    const ownerOpenid = String(liveConfig.ownerOpenid || '').trim()
-    if (ownerOpenid.length === 0 || record.openid !== ownerOpenid) return
-    const qq = String(record.qq ?? '').trim()
-    if (!/^\d{5,}$/.test(qq) || String(liveConfig.ownerQq || '').trim() === qq) return
-    saveConfigPatch({ ownerQq: qq })
+    return owner.length > 0 && owner === String(memberOpenid ?? '')
   }
 
   function isGroupDelegate(groupOpenid, memberOpenid) {
@@ -4371,9 +3619,8 @@ async function applyAccount(ctx, config, instance, hub) {
     let napcatInfo = null
     let napcatMembers = []
     let matchedGroupId = ''
-    const oneBotConnected = napcatClient.status().connected === true
     try {
-      if (oneBotConnected) {
+      if (napcatClient.status().connected === true) {
         const groups = await napcatGroups()
         const groupTarget = { scope: 'group', openid: groupOpenid, name: saved?.name ?? '' }
         matchedGroupId = await resolveNapcatGroupIdSmart(groupTarget, groups)
@@ -4408,7 +3655,7 @@ async function applyAccount(ctx, config, instance, hub) {
     const lines = [
       '📋 群聊信息',
       `群名称：${name}`,
-      `QQ 群号：${matchedGroupId.length > 0 ? matchedGroupId : (oneBotConnected ? '未匹配（OneBot 登录的 QQ 不在该群，或群名不一致）' : '未匹配（OneBot 未连接）')}`,
+      `QQ 群号：${matchedGroupId.length > 0 ? matchedGroupId : '未匹配（同名群未确认）'}`,
       `建群时间：${createAt || '未知（群资料接口没返回建群时间）'}`,
       `群成员：${memberCount !== null ? `${memberCount} 人` : '未知'}`,
       `群 openid：${groupOpenid}`,
@@ -4437,9 +3684,6 @@ async function applyAccount(ctx, config, instance, hub) {
       }
     } catch {
       // 没有公告接口权限时省略
-    }
-    if (matchedGroupId.length === 0 && oneBotConnected) {
-      lines.push('提示：把 OneBot 登录的 QQ 拉进本群后，群号 / 建群时间 / 群成员会自动补全。')
     }
     return lines.join('\n')
   }
@@ -6516,8 +5760,6 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   async function handleGroupModeration({ groupOpenid, messageId, memberOpenid, memberName, memberRole, content, attachments, timestamp }) {
-    // 备用账号不处理违规（同一群的全量消息由当前处理账号统一审核，避免两个机器人重复撤回/禁言）
-    if (isStandbyGroup(groupOpenid)) return null
     if (memberRole === 'admin' || memberRole === 'owner') return null
     const rawContent = String(content ?? '')
     const preview = rawContent.slice(0, 120)
@@ -6795,8 +6037,6 @@ async function applyAccount(ctx, config, instance, hub) {
    * 启动时跑一次、每次保存群开关后跑一次，杜绝「群功能开了、群管理里看不到」的两边不一致。
    */
   function reconcileFeatureConfig({ persist = true } = {}) {
-    // 全局功能开关以主账号为准：额外账号的群是主账号群的子集，不能反过来改共享配置
-    if (!IS_PRIMARY) return { changed: false, patch: {} }
     // 机器人已不在的群（notMember）后台不显示，也不参与全局开关/名单推导
     const groups = state.targets
       .filter((item) => item.scope === 'group' && item.notMember !== true)
@@ -7515,8 +6755,6 @@ async function applyAccount(ctx, config, instance, hub) {
   const chatChannel = createChatChannel({
     getConfig: () => liveConfig,
     getAccessToken: () => getAccessToken(liveConfig),
-    // 两个机器人在同一个群里时，非 @ 的群事件只让当前处理账号响应，避免重复回复
-    isStandby: (groupOpenid) => isStandbyGroup(groupOpenid),
     uploadMedia: (openid, url) => uploadImageFile({ scope: 'group', openid, name: '' }, url),
     // 问答库触发方式在这里统一判定（关键词严格匹配 / 仅 @机器人 / 两者）
     searchQa: (question, options) => matchQaForMessage(question, options ?? {}),
@@ -7797,8 +7035,6 @@ async function applyAccount(ctx, config, instance, hub) {
     if (selfId.length > 0 && senderId === selfId) return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
-    // 备用账号不重复复述撤回消息（同一群由当前处理账号负责）
-    if (isStandbyGroup(target.openid)) return
     if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'recall')) return
     // 别人 / 管理员撤回的：只提示「有消息被撤回」，绝不复述内容
     const recalledByOther = operatorId.length > 0 && operatorId !== senderId
@@ -7955,7 +7191,7 @@ async function applyAccount(ctx, config, instance, hub) {
     try {
       const st = napcatClient.status()
       if (st.connected !== true) return
-      const groups = await napcatGroups(true).catch(() => [])
+      const groups = await napcatGroups().catch(() => [])
       const targets = state.targets.filter((item) => item.scope === 'group')
       const mapped = []
       const unmapped = []
@@ -8012,11 +7248,8 @@ async function applyAccount(ctx, config, instance, hub) {
     // 机器人自己被拉进群：OneBot 侧同样要发「请联系主人开启功能」
     // （官方事件偶尔不下发 GROUP_ADD_ROBOT，靠这条兜底）
     if (selfId.length > 0 && userId === selfId) {
-      // OneBot 登录的 QQ 自己进群了：立刻按新群列表补映射，不用等缓存过期
-      invalidateNapcatGroupsCache()
-      safeBackground(refreshNapcatGroupMappings(), '重新匹配 OneBot 群')
       const added = await targetForOneBotGroup(groupId).catch(() => null)
-      if (added !== null && !isStandbyGroup(added.openid)) {
+      if (added !== null) {
         logger.info(`qq-free: OneBot 检测到机器人被拉进群 ${added.name}`)
         await sendJoinBanner(added.openid, added.name).catch(() => {})
       }
@@ -8024,8 +7257,6 @@ async function applyAccount(ctx, config, instance, hub) {
     }
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
-    // 备用账号不处理 OneBot 入群兜底（同一群由当前处理账号负责），避免两个机器人重复欢迎
-    if (isStandbyGroup(target.openid)) return
     // 手动来源切到 OneBot 时一定处理；来源是官方时，只有官方 12 秒内没推入群事件才兜底触发
     if (joinDetectSource() !== 'onebot') {
       const officialAt = Number(recentOfficialMemberAdds.get(target.openid) ?? 0)
@@ -8093,7 +7324,6 @@ async function applyAccount(ctx, config, instance, hub) {
     if (joinDetectSource() !== 'onebot') return
     const target = await targetForOneBotGroup(groupId)
     if (target === null) return
-    if (isStandbyGroup(target.openid)) return
     const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
     if (record === null || String(record.openid ?? '').length === 0) return
     handleMemberRemove({ group_openid: target.openid, member_openid: record.openid, username: record.name })
@@ -8148,11 +7378,8 @@ async function applyAccount(ctx, config, instance, hub) {
         && (event.notice_type === 'group_recall' || event.notice_type === 'group_msg_recall' || event.notice_type === 'group_message_recall')) {
         safeBackground(handleRecallEvent(event), '撤回消息复述')
       } else if (event?.post_type === 'notice' && event.notice_type === 'group_increase') {
-        // 群成员变动（尤其是 OneBot 登录的 QQ 自己进群）：群列表变了，作废缓存
-        invalidateNapcatGroupsCache()
         safeBackground(handleOneBotMemberIncrease(event), 'OneBot 入群检测')
       } else if (event?.post_type === 'notice' && event.notice_type === 'group_decrease') {
-        invalidateNapcatGroupsCache()
         safeBackground(handleOneBotMemberDecrease(event), 'OneBot 退群检测')
       } else if (event?.post_type === 'request' && event.request_type === 'group') {
         napcatEventCache.requests.push({
@@ -8208,10 +7435,6 @@ async function applyAccount(ctx, config, instance, hub) {
       napcatRosterCache.clear()
       logger.info('qq-free: OneBot/NapCat 已连接（不自动同步；连接后自检一次）')
       safeBackground(runOneBotSelfCheck(), 'OneBot 连接后自检')
-      // 额外账号：连上 OneBot 后同步一次成员名单，补全成员昵称/QQ号，方便和主账号按人对应
-      if (!IS_PRIMARY) {
-        safeBackground(syncMemberNamesFromNapCat().catch(() => {}), '额外账号成员同步')
-      }
     },
   })
 
@@ -8424,7 +7647,7 @@ async function applyAccount(ctx, config, instance, hub) {
    * 群 openid → QQ 群号（消歧版）：同名群时用「成员 QQ号 / 昵称重合度」判断是哪个群。
    * 判断成功会记住映射（state.napcatGroupMap）；判断不出来就返回空，宁可不猜。
    */
-  async function resolveNapcatGroupIdSmart(target, groups, refreshed = false) {
+  async function resolveNapcatGroupIdSmart(target, groups) {
     if (!target) return ''
     const cached = String(state.napcatGroupMap?.[target.openid] ?? '').trim()
     if (cached.length > 0 && groups.some((group) => String(group?.group_id ?? '') === cached)) return cached
@@ -8443,16 +7666,7 @@ async function applyAccount(ctx, config, instance, hub) {
         return other.length > 0 && (other.includes(name) || name.includes(other))
       })
     }
-    if (candidates.length === 0) {
-      // 缓存里的群列表可能是 60 秒前拉的（例如 OneBot 登录的 QQ 刚被拉进新群，群列表缓存还没过期）：
-      // 找不到就强制重拉一次再判断，避免「刚进群那几十秒里群信息永远未匹配」。
-      if (!refreshed) {
-        let fresh = []
-        try { fresh = await napcatGroups(true) } catch { fresh = [] }
-        if (fresh.length > 0) return resolveNapcatGroupIdSmart(target, fresh, true)
-      }
-      return ''
-    }
+    if (candidates.length === 0) return ''
     if (candidates.length === 1) {
       const only = String(candidates[0].group_id ?? '')
       remember(only)
@@ -8501,7 +7715,7 @@ async function applyAccount(ctx, config, instance, hub) {
     if (napcatStatus.connected !== true) {
       throw new Error('OneBot 未连接：请先在电脑上用 QQ 扫码登录 OneBot，并确认 OneBot WebSocket 地址（默认 ws://127.0.0.1:3001）')
     }
-    const groups = await napcatGroups(true)
+    const groups = await napcatGroups()
     const manualMap = state.napcatGroupMap && typeof state.napcatGroupMap === 'object' ? state.napcatGroupMap : {}
     let updated = 0
     let enriched = 0
@@ -8541,7 +7755,7 @@ async function applyAccount(ctx, config, instance, hub) {
           changed = true
         }
         const qq = String(member.user_id ?? '').trim()
-        if (qq.length > 0 && String(record.qq ?? '') !== qq) { record.qq = qq; changed = true; maybeLearnOwnerQq(record) }
+        if (qq.length > 0 && String(record.qq ?? '') !== qq) { record.qq = qq; changed = true }
         const level = Number(member.level)
         if (Number.isFinite(level) && record.level !== level) { record.level = level; changed = true }
         const qqLevel = Number(member.qq_level)
@@ -8937,35 +8151,13 @@ async function applyAccount(ctx, config, instance, hub) {
    * 查某个成员的 QQ号 / 群等级：优先用本地 OneBot 同步结果，缺失时按群名+入群时间/唯一昵称
    * 现查一次并写回成员记录。只读，不发消息。
    */
-  /** OneBot 群列表缓存 60 秒，避免每条消息都拉一次。force=true 时强制重拉（10 秒内最多一次）。 */
+  /** OneBot 群列表缓存 60 秒，避免每条消息都拉一次。 */
   let napcatGroupsCache = { at: 0, groups: [] }
-  let napcatGroupsForceAt = 0
-  async function napcatGroups(force = false) {
-    const now = Date.now()
-    if (!force && napcatGroupsCache.groups.length > 0 && now - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
-    if (force && napcatGroupsCache.groups.length > 0 && now - napcatGroupsForceAt < 10_000) return napcatGroupsCache.groups
+  async function napcatGroups() {
+    if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
     const groups = await napcatClient.listGroups()
     napcatGroupsCache = { at: Date.now(), groups }
-    if (force) napcatGroupsForceAt = Date.now()
     return groups
-  }
-  /** 群列表发生变动（机器人进/退群、新群出现）时立即作废缓存，下一次查询就是新数据。 */
-  function invalidateNapcatGroupsCache() {
-    napcatGroupsCache = { at: 0, groups: [] }
-    napcatGroupsForceAt = 0
-  }
-  /** 重新拉取 OneBot 群列表，并给还没有 QQ 群号映射的官方群补上映射。 */
-  async function refreshNapcatGroupMappings() {
-    try {
-      if (napcatClient.status().connected !== true) return
-      const groups = await napcatGroups(true)
-      for (const target of state.targets.filter((item) => item.scope === 'group')) {
-        if (String(state.napcatGroupMap?.[target.openid] ?? '').length > 0) continue
-        await resolveNapcatGroupIdSmart(target, groups, true)
-      }
-    } catch {
-      // 匹配失败不影响下次查询时自动再试
-    }
   }
 
   /** 从 OneBot 群消息事件里按「同群 + 相同文本 + 时间接近」找发消息人的 QQ 号。 */
@@ -9003,7 +8195,6 @@ async function applyAccount(ctx, config, instance, hub) {
     const qq = await napcatQqFromMessage(data.groupOpenid, data.content, data.timestamp).catch(() => '')
     if (!/^\d{5,}$/.test(qq)) return
     record.qq = qq
-    maybeLearnOwnerQq(record)
     // 同一个人 5 分钟内只补一次等级（避免每条消息都去问 OneBot）
     const attemptKey = `${data.groupOpenid}:${data.memberOpenid}`
     const now = Date.now()
@@ -9146,7 +8337,7 @@ async function applyAccount(ctx, config, instance, hub) {
       }
     }
     if (record) {
-      if (qq.length > 0) { record.qq = qq; maybeLearnOwnerQq(record) }
+      if (qq.length > 0) record.qq = qq
       if (Number.isFinite(level)) record.level = level
       if (qqLevelKnown(qqLevel)) {
         record.qqLevel = Number(qqLevel)
@@ -9612,7 +8803,7 @@ async function applyAccount(ctx, config, instance, hub) {
     owner(body) {
       const ownerOpenid = String(body.ownerOpenid ?? '').trim()
       if (ownerOpenid.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(ownerOpenid)) throw new Error('主人 openid 不合法')
-      saveOwnerOpenid(ownerOpenid)
+      saveConfigPatch({ ownerOpenid })
       return { saved: true }
     },
     groupManagers(body) {
@@ -9698,7 +8889,9 @@ async function applyAccount(ctx, config, instance, hub) {
       }
       if (!scanned) throw new Error('没有找到官方 QQ 插件的数据文件（~/.dsh-qqbot/model-prefs.json），请手动添加 openid')
       if (firstImported !== null) {
-        if (!readEffectiveConfig().defaultTarget) saveConfigPatch({ defaultTarget: firstImported.id })
+        const current = pickConfig(readJson(CONFIG_FILE, {}))
+        if (!current.defaultTarget) writeJson(CONFIG_FILE, { ...current, defaultTarget: firstImported.id })
+        reloadConfig()
       }
       persistState()
       return { imported }
@@ -10522,22 +9715,6 @@ async function applyAccount(ctx, config, instance, hub) {
     return count
   }
 
-  /** 分群网页 token 跨账号解析：主账号的 token 优先，其次额外账号自己的 token。 */
-  function resolveGroupPageOwner(token) {
-    const own = resolveGroupPage(token)
-    if (own && own.status === 'ok') return { resolved: own, runtime: hub.runtimes.get('main') ?? null }
-    for (const [id, rt] of hub.runtimes) {
-      if (id === 'main') continue
-      try {
-        const resolved = rt.groupPage.resolve(token)
-        if (resolved && resolved.status === 'ok') return { resolved, runtime: rt }
-      } catch {
-        // 继续找下一个账号
-      }
-    }
-    return { resolved: own ?? { status: 'missing' }, runtime: hub.runtimes.get('main') ?? null }
-  }
-
   const remoteServer = createRemoteServer({
     getConfig: () => liveConfig,
     sendTargets: (input, text, meta) => sendTargets(input, text, meta),
@@ -10545,21 +9722,8 @@ async function applyAccount(ctx, config, instance, hub) {
     sendMediaTargets: (input, options, caption, mention) => sendMediaTargets(input, options, caption, mention),
     snapshot: () => snapshot(),
     // 主网页问答库条目列表：remote.js 要同步拿到，不能用 async 的 remoteApi.qa
-    qaEntries: () => {
-      refreshSharedQa()
-      return [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
-    },
+    qaEntries: () => [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt))),
     api: remoteApi,
-    // 主网页统一控制台：按账号切换（默认主账号）
-    accounts: () => hub.instances.map((item) => ({
-      id: item.id,
-      name: item.name,
-      appId: item.appId || '',
-      primary: item.isPrimary === true,
-    })),
-    resolveAccount: (id) => hub.runtimes.get(String(id || 'main')) ?? hub.runtimes.get('main') ?? null,
-    activeAccount: () => hub.activeAccountId(),
-    resolveGroupPageOwner: (token) => resolveGroupPageOwner(token),
     checkinImage: {
       resolve: (name) => resolveCheckinImageFile(name),
     },
@@ -10576,8 +9740,7 @@ async function applyAccount(ctx, config, instance, hub) {
   })
 
   ctx.effect(() => {
-    // 只有主账号提供统一主网页；额外账号不再单独开网页端口
-    if (IS_PRIMARY && liveConfig.webEnabled) remoteServer.start()
+    if (liveConfig.webEnabled) remoteServer.start()
     return () => remoteServer.stop()
   }, 'qq-free.remote')
 
@@ -10596,25 +9759,18 @@ async function applyAccount(ctx, config, instance, hub) {
   // 固定公网地址：识别到 Tailscale Funnel 的固定域名后写进配置，之后重启不再变化
   const publicBaseDetect = { detected: '', lastError: '', checkedAt: 0, binary: '' }
   let publicBaseBusy = false
-  /** 本账号使用的 Funnel HTTPS 端口（主账号 443；额外账号如 8443；1 = 不管理公网）。 */
-  function funnelHttpsPort() {
-    const port = Number(liveConfig.funnelHttpsPort) || 443
-    return port >= 1 && port <= 65535 ? port : 443
-  }
 
   async function refreshPublicBaseUrl() {
     if (publicBaseBusy) return
     if (liveConfig.webEnabled !== true) return
-    if (funnelHttpsPort() <= 1) return
     publicBaseBusy = true
     try {
       const port = Number(liveConfig.webPort) || 8788
-      const httpsPort = funnelHttpsPort()
       publicBaseDetect.binary = findTailscaleBinary()
       publicBaseDetect.checkedAt = Date.now()
       // 关键：即使已经保存过 publicBaseUrl，也要检查 Funnel 是否还指向本插件端口。
       // 别的程序（例如 DSH 自带的隧道插件）会把根路径改到别的端口，导致公网网页打不开。
-      const funnel = await ensureTailscaleFunnel(port, publicBaseDetect.binary, httpsPort)
+      const funnel = await ensureTailscaleFunnel(port)
       if (funnel.applied && funnel.ok) {
         appendLog({
           at: new Date().toISOString(), scope: 'system', name: '公网地址',
@@ -10624,7 +9780,7 @@ async function applyAccount(ctx, config, instance, hub) {
       } else if (!funnel.ok && funnel.reason) {
         publicBaseDetect.lastError = `Tailscale Funnel 不可用：${funnel.reason}`
       }
-      const detected = await detectTailscaleBaseUrl(port, publicBaseDetect.binary, httpsPort)
+      const detected = await detectTailscaleBaseUrl(port, publicBaseDetect.binary)
       if (detected.length === 0) {
         publicBaseDetect.lastError = publicBaseDetect.binary.length === 0
           ? '未找到 tailscale，可在「固定公网地址」里手动填写'
@@ -10651,11 +9807,9 @@ async function applyAccount(ctx, config, instance, hub) {
   /** 启动/保存时先把 Funnel 修好（机器重启、Tailscale 重装后配置可能丢失），地址保持同一个。 */
   async function ensureStablePublicUrl() {
     if (liveConfig.webEnabled !== true) return
-    if (funnelHttpsPort() <= 1) return
     const port = Number(liveConfig.webPort) || 8788
-    const httpsPort = funnelHttpsPort()
     try {
-      const funnel = await ensureTailscaleFunnel(port, findTailscaleBinary(), httpsPort)
+      const funnel = await ensureTailscaleFunnel(port)
       publicBaseDetect.binary = findTailscaleBinary()
       if (funnel.applied && funnel.ok) {
         appendLog({
@@ -10839,8 +9993,6 @@ async function applyAccount(ctx, config, instance, hub) {
 
   ctx.effect(() => {
     const tick = () => {
-      // 定时公告 / 沉默清理按主账号的群 openid 执行，只由主账号跑
-      if (!IS_PRIMARY) return
       void runAnnouncements().catch((error) => {
         logger.warn(`qq-free: 定时公告失败 ${error instanceof Error ? error.message : String(error)}`)
       })
@@ -10933,18 +10085,7 @@ async function applyAccount(ctx, config, instance, hub) {
 
   function findTarget(idOrKey) {
     if (!idOrKey) return null
-    const local = state.targets.find((t) => t.id === idOrKey || targetKey(t) === idOrKey) ?? null
-    if (local !== null || IS_PRIMARY) return local
-    // 额外账号：共享配置里的目标/板块来自主账号，按群名映射成本账号自己的目标
-    const primaryRuntime = hub.runtimes.get('main')
-    if (!primaryRuntime || typeof primaryRuntime.getState !== 'function') return null
-    const pState = primaryRuntime.getState()
-    const pTarget = (pState.targets || []).find((t) => t.id === idOrKey || targetKey(t) === idOrKey) ?? null
-    if (!pTarget) return null
-    if (pTarget.scope !== 'group') return null
-    const name = normalizeGroupName(pTarget.name)
-    if (!name) return null
-    return state.targets.find((t) => t.scope === 'group' && normalizeGroupName(t.name) === name) ?? null
+    return state.targets.find((t) => t.id === idOrKey || targetKey(t) === idOrKey) ?? null
   }
 
   function resolveTarget(input) {
@@ -10973,19 +10114,7 @@ async function applyAccount(ctx, config, instance, hub) {
   function findBoard(input) {
     const value = String(input ?? '').trim()
     if (value.length === 0) return null
-    const local = state.boards.find((board) => board.id === value || board.name === value) ?? null
-    if (local !== null || IS_PRIMARY) return local
-    // 额外账号：板块在主账号数据里，把板块里的目标按群名映射成本账号自己的目标
-    const primaryRuntime = hub.runtimes.get('main')
-    const pState = typeof primaryRuntime?.getState === 'function' ? primaryRuntime.getState() : null
-    const pb = (pState?.boards || []).find((board) => board && (board.id === value || board.name === value)) ?? null
-    if (!pb) return null
-    const targetIds = (pb.targetIds || []).map((id) => {
-      const localTarget = findTarget(id)
-      return localTarget ? localTarget.id : ''
-    }).filter(Boolean)
-    if (targetIds.length === 0) return null
-    return { ...pb, targetIds }
+    return state.boards.find((board) => board.id === value || board.name === value) ?? null
   }
 
   /** 目标可以是单个会话，也可以是板块（1–3 个群）。 */
@@ -11105,17 +10234,8 @@ async function applyAccount(ctx, config, instance, hub) {
 
   ctx.effect(() => {
     const timer = setInterval(() => {
-      if (!isActiveResponder()) return
       if (!liveConfig.autoEnabled || autoBusy) return
       if (inQuietHours(liveConfig)) return
-      // 还没有任何会话目标（例如刚加的第二个账号还没进群）：不刷失败日志
-      if (state.targets.length === 0) return
-      // 第一次有目标时从现在开始计时，避免刚进群就立刻自动发一句
-      if (!state.lastAutoAt) {
-        state.lastAutoAt = Date.now()
-        persistState()
-        return
-      }
       if (!autoDue()) return
       safeBackground(runAuto(false), '自动发言')
     }, 30_000)
@@ -11146,20 +10266,6 @@ async function applyAccount(ctx, config, instance, hub) {
     return {
       ok: true,
       version: PACKAGE_VERSION,
-      account: {
-        id: ACCOUNT_ID,
-        name: ACCOUNT_NAME,
-        primary: IS_PRIMARY,
-        appId: liveConfig.appId || '',
-        dataDir: DATA_DIR,
-      },
-      accounts: hub.instances.map((item) => ({
-        id: item.id,
-        name: item.name,
-        appId: item.appId || '',
-        primary: item.isPrimary === true,
-        dataDir: item.dataDir,
-      })),
       creator: liveConfig.creatorMode === true,
       credential: {
         configured: Boolean(cfg.appId && cfg.appSecret),
@@ -11371,8 +10477,6 @@ async function applyAccount(ctx, config, instance, hub) {
         lastResult: state.lastCleanup || null,
       },
       ownerOpenid: liveConfig.ownerOpenid || '',
-      ownerQq: liveConfig.ownerQq || '',
-      activeAccount: hub.activeAccountId(),
       boards: state.boards.map((board) => ({
         id: board.id,
         name: board.name,
@@ -11483,8 +10587,6 @@ async function applyAccount(ctx, config, instance, hub) {
   }
 
   ctx.inject(['webServer'], (scoped) => {
-    // DSH 面板的 /qq-free/* 路由只属于主账号；额外账号用自己端口的完整网页面板
-    if (!IS_PRIMARY) return () => {}
     const webServer = scoped.webServer
     if (!webServer || typeof webServer.register !== 'function') return () => {}
     const disposers = []
@@ -11614,7 +10716,11 @@ async function applyAccount(ctx, config, instance, hub) {
             throw new Error('openid 看起来不合法：官方开放平台的群 / 用户 openid 通常是长串十六进制或大写字母数字')
           }
           const saved = upsertTarget(target)
-          if (!liveConfig.defaultTarget) saveConfigPatch({ defaultTarget: saved.id })
+          if (!liveConfig.defaultTarget) {
+            const current = pickConfig(readJson(CONFIG_FILE, {}))
+            writeJson(CONFIG_FILE, { ...current, defaultTarget: saved.id })
+            reloadConfig()
+          }
           sendJson(res, 200, { ok: true, target: saved, state: snapshot() })
           return
         }
@@ -11625,11 +10731,14 @@ async function applyAccount(ctx, config, instance, hub) {
           state.targets = state.targets.filter((target) => target !== removed)
           if (state.targets.length === before) throw new Error('没有找到这个会话目标')
           // 清掉指向它的默认目标 / 自动发言目标，避免移除后静默改投别的会话
-          const current = readEffectiveConfig()
-          const patch = {}
-          if (removed !== undefined && current.defaultTarget === removed.id) patch.defaultTarget = ''
-          if (removed !== undefined && current.autoTarget === removed.id) patch.autoTarget = ''
-          if (Object.keys(patch).length > 0) saveConfigPatch(patch)
+          const current = pickConfig(readJson(CONFIG_FILE, {}))
+          const next = { ...current }
+          if (removed !== undefined && next.defaultTarget === removed.id) next.defaultTarget = ''
+          if (removed !== undefined && next.autoTarget === removed.id) next.autoTarget = ''
+          if (next.defaultTarget !== current.defaultTarget || next.autoTarget !== current.autoTarget) {
+            writeJson(CONFIG_FILE, next)
+            reloadConfig()
+          }
           persistState()
           sendJson(res, 200, { ok: true, state: snapshot() })
           return
@@ -11767,7 +10876,9 @@ async function applyAccount(ctx, config, instance, hub) {
           throw new Error('没有找到官方 QQ 插件的数据文件（~/.dsh-qqbot/model-prefs.json），请手动添加 openid')
         }
         if (firstImported !== null) {
-          if (!readEffectiveConfig().defaultTarget) saveConfigPatch({ defaultTarget: firstImported.id })
+          const current = pickConfig(readJson(CONFIG_FILE, {}))
+          if (!current.defaultTarget) writeJson(CONFIG_FILE, { ...current, defaultTarget: firstImported.id })
+          reloadConfig()
         }
         persistState()
         sendJson(res, 200, { ok: true, imported, state: snapshot() })
@@ -11833,7 +10944,7 @@ async function applyAccount(ctx, config, instance, hub) {
         const body = await readJsonBody(req)
         const ownerOpenid = String(body.ownerOpenid ?? '').trim()
         if (ownerOpenid.length > 0 && !/^[A-Za-z0-9_-]{8,}$/.test(ownerOpenid)) throw new Error('主人 openid 不合法')
-        saveOwnerOpenid(ownerOpenid)
+        saveConfigPatch({ ownerOpenid })
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
     }))
@@ -12290,11 +11401,13 @@ async function applyAccount(ctx, config, instance, hub) {
           })
           return
         }
-        const patch = { chatEnabled: enabled }
-        if (typeof body.persona === 'string') patch.chatPersona = body.persona.slice(0, 4000)
-        if (typeof body.agentPersona === 'string') patch.chatAgentPersona = body.agentPersona.slice(0, 4000)
-        if (typeof body.useQa === 'boolean') patch.chatUseQa = body.useQa
-        saveConfigPatch(patch)
+        const current = pickConfig(readJson(CONFIG_FILE, {}))
+        const next = { ...current, chatEnabled: enabled }
+        if (typeof body.persona === 'string') next.chatPersona = body.persona.slice(0, 4000)
+        if (typeof body.agentPersona === 'string') next.chatAgentPersona = body.agentPersona.slice(0, 4000)
+        if (typeof body.useQa === 'boolean') next.chatUseQa = body.useQa
+        if (!writeJson(CONFIG_FILE, next)) throw new Error('保存 AI 对话设置失败')
+        reloadConfig()
         if (enabled) chatChannel.start()
         else chatChannel.stop()
         sendJson(res, 200, { ok: true, state: snapshot() })
@@ -12364,7 +11477,9 @@ async function applyAccount(ctx, config, instance, hub) {
         if ('imageUrl' in body) patch.autoImageUrl = String(body.imageUrl ?? '').trim().slice(0, 500)
         if (Object.keys(patch).length === 0) throw new Error('没有要更新的自动发言设置')
         const wasEnabled = Boolean(liveConfig.autoEnabled)
-        saveConfigPatch(patch)
+        const current = pickConfig(readJson(CONFIG_FILE, {}))
+        if (!writeJson(CONFIG_FILE, { ...current, ...pickConfig(patch) })) throw new Error('保存自动发言设置失败')
+        reloadConfig()
         if (patch.autoEnabled === true && !wasEnabled) {
           // 刚打开时从此刻开始计时，避免立刻往群里发一句
           state.lastAutoAt = Date.now()
@@ -12382,8 +11497,7 @@ async function applyAccount(ctx, config, instance, hub) {
 
   // ── 智能体工具 ───────────────────────────────────────────────────────────
 
-  // 智能体工具只由主账号注册（工具名不能重复）；额外账号通过自己的网页面板操作
-  const tools = IS_PRIMARY ? ctx.get('tools') : null
+  const tools = ctx.get('tools')
   if (tools && typeof tools.register === 'function') {
     tools.register({
       name: 'qq_free_say',
@@ -12548,114 +11662,5 @@ async function applyAccount(ctx, config, instance, hub) {
     logger.warn('qq-free: tools 服务不可用，qq_free_say / qq_qa_* 工具未注册')
   }
 
-  // 把自己注册到 hub：主网页按账号切换、跨账号镜像、备用判断都靠它
-  hub.attach(ACCOUNT_ID, {
-    id: ACCOUNT_ID,
-    name: ACCOUNT_NAME,
-    isPrimary: IS_PRIMARY,
-    instance,
-    getConfig: () => liveConfig,
-    getState: () => state,
-    persistRaw: () => {
-      state.log = state.log.slice(-MAX_LOG)
-      writeJson(STATE_FILE, state)
-    },
-    reloadConfig,
-    snapshot: () => snapshot(),
-    remoteApi,
-    sendTargets: (input, text, meta) => sendTargets(input, text, meta),
-    composeLine: (topic) => composeLine(topic),
-    sendMediaTargets: (input, options, caption, mention) => sendMediaTargets(input, options, caption, mention),
-    qaEntries: () => {
-      refreshSharedQa()
-      return [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
-    },
-    groupPage: {
-      resolve: (token) => resolveGroupPage(token),
-      say: (token, text, mention) => sayGroupPage(token, text, mention),
-      overview: (token) => groupPageOverview(token),
-      action: (token, action, body) => groupPageAction(token, action, body),
-    },
-    checkinImage: { resolve: (name) => resolveCheckinImageFile(name) },
-    assets: { resolve: (name) => resolveAssetFile(name) },
-  })
-
   logger.info(`qq-free: 已就绪（数据目录 ${DATA_DIR}）`)
-}
-
-/**
- * 插件入口：主账号（config.json 的 appId/appSecret）+ config.accounts 里的额外账号。
- *
- * 每个账号各跑一套完整运行时：独立数据目录、独立网关连接、独立网页面板与分群链接、
- * 独立 OneBot 连接；行为配置（人设、功能开关、违禁词、问答库等）共用主账号那一份，
- * 所以两边功能始终一模一样，但数据互不干扰。
- */
-export async function apply(ctx, config) {
-  const logger = ctx.logger ?? console
-  mkdirSync(DATA_DIR, { recursive: true })
-  const rowConfig = pickConfig(config ?? {})
-  const primaryRaw = readJson(CONFIG_FILE, {})
-  const primaryFileConfig = pickConfig(primaryRaw)
-  const primaryEffective = { ...DEFAULT_CONFIG, ...rowConfig, ...primaryFileConfig }
-  if (!primaryEffective.appId && typeof process.env.QQBOT_APPID === 'string') primaryEffective.appId = process.env.QQBOT_APPID.trim()
-  if (!primaryEffective.appSecret && typeof process.env.QQBOT_SECRET === 'string') primaryEffective.appSecret = process.env.QQBOT_SECRET.trim()
-
-  const primaryState = readJson(STATE_FILE, {})
-  const hub = createAccountHub({ primaryConfigFile: CONFIG_FILE, qaFile: QA_FILE, logger })
-  const instances = [{
-    id: 'main',
-    name: '主账号',
-    isPrimary: true,
-    dataDir: DATA_DIR,
-    configFile: CONFIG_FILE,
-    stateFile: STATE_FILE,
-    qaFile: QA_FILE,
-    appId: primaryEffective.appId,
-    appSecret: primaryEffective.appSecret,
-  }]
-
-  const seenIds = new Set(['main'])
-  const seenAppIds = new Set([String(primaryEffective.appId || '').trim()].filter(Boolean))
-  const extraDefs = normalizeAccounts(primaryEffective.accounts)
-  for (let index = 0; index < extraDefs.length; index += 1) {
-    const def = extraDefs[index]
-    if (def.enabled === false) continue
-    if (def.appId.length === 0 || def.appSecret.length === 0) continue
-    if (seenAppIds.has(def.appId)) continue
-    let accountKey = String(def.id || def.appId).replace(/[^A-Za-z0-9_-]/g, '') || `bot${index + 2}`
-    if (seenIds.has(accountKey)) accountKey = `${accountKey}-${index + 2}`
-    seenIds.add(accountKey)
-    seenAppIds.add(def.appId)
-    const dataDir = join(dirname(DATA_DIR), 'qq-free-accounts', accountKey)
-    const configFile = join(dataDir, 'config.json')
-    ensureSecondaryAccountConfig({ dataDir, configFile, def, index, primaryEffective, primaryState })
-    const ownConfig = pickConfig(readJson(configFile, {}))
-    instances.push({
-      id: accountKey,
-      name: def.name || def.appId,
-      isPrimary: false,
-      dataDir,
-      configFile,
-      stateFile: join(dataDir, 'state.json'),
-      qaFile: QA_FILE,
-      appId: ownConfig.appId || def.appId,
-      appSecret: ownConfig.appSecret || def.appSecret,
-    })
-  }
-  hub.instances = instances
-  for (const instance of instances) {
-    try {
-      await applyAccount(ctx, config, instance, hub)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      logger.warn(`qq-free: 账号 ${instance.name}（${instance.appId || instance.id}）启动失败：${message}`)
-      if (instance.isPrimary) throw error
-    }
-  }
-  // 启动后先把主账号的设置/数据镜像给其他账号，保证一启动就一模一样
-  try {
-    mirrorAccounts(hub)
-  } catch (error) {
-    logger.warn(`qq-free: 启动镜像失败 ${error instanceof Error ? error.message : String(error)}`)
-  }
 }
