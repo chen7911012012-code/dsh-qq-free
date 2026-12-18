@@ -6784,6 +6784,8 @@ async function applyAccount(ctx, config, instance, hub) {
    * 启动时跑一次、每次保存群开关后跑一次，杜绝「群功能开了、群管理里看不到」的两边不一致。
    */
   function reconcileFeatureConfig({ persist = true } = {}) {
+    // 全局功能开关以主账号为准：额外账号的群是主账号群的子集，不能反过来改共享配置
+    if (!IS_PRIMARY) return { changed: false, patch: {} }
     // 机器人已不在的群（notMember）后台不显示，也不参与全局开关/名单推导
     const groups = state.targets
       .filter((item) => item.scope === 'group' && item.notMember !== true)
@@ -10463,6 +10465,22 @@ async function applyAccount(ctx, config, instance, hub) {
     return count
   }
 
+  /** 分群网页 token 跨账号解析：主账号的 token 优先，其次额外账号自己的 token。 */
+  function resolveGroupPageOwner(token) {
+    const own = resolveGroupPage(token)
+    if (own && own.status === 'ok') return { resolved: own, runtime: hub.runtimes.get('main') ?? null }
+    for (const [id, rt] of hub.runtimes) {
+      if (id === 'main') continue
+      try {
+        const resolved = rt.groupPage.resolve(token)
+        if (resolved && resolved.status === 'ok') return { resolved, runtime: rt }
+      } catch {
+        // 继续找下一个账号
+      }
+    }
+    return { resolved: own ?? { status: 'missing' }, runtime: hub.runtimes.get('main') ?? null }
+  }
+
   const remoteServer = createRemoteServer({
     getConfig: () => liveConfig,
     sendTargets: (input, text, meta) => sendTargets(input, text, meta),
@@ -10475,6 +10493,16 @@ async function applyAccount(ctx, config, instance, hub) {
       return [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
     },
     api: remoteApi,
+    // 主网页统一控制台：按账号切换（默认主账号）
+    accounts: () => hub.instances.map((item) => ({
+      id: item.id,
+      name: item.name,
+      appId: item.appId || '',
+      primary: item.isPrimary === true,
+    })),
+    resolveAccount: (id) => hub.runtimes.get(String(id || 'main')) ?? hub.runtimes.get('main') ?? null,
+    activeAccount: () => hub.activeAccountId(),
+    resolveGroupPageOwner: (token) => resolveGroupPageOwner(token),
     checkinImage: {
       resolve: (name) => resolveCheckinImageFile(name),
     },
@@ -10491,7 +10519,8 @@ async function applyAccount(ctx, config, instance, hub) {
   })
 
   ctx.effect(() => {
-    if (liveConfig.webEnabled) remoteServer.start()
+    // 只有主账号提供统一主网页；额外账号不再单独开网页端口
+    if (IS_PRIMARY && liveConfig.webEnabled) remoteServer.start()
     return () => remoteServer.stop()
   }, 'qq-free.remote')
 
@@ -12447,6 +12476,38 @@ async function applyAccount(ctx, config, instance, hub) {
     logger.warn('qq-free: tools 服务不可用，qq_free_say / qq_qa_* 工具未注册')
   }
 
+  // 把自己注册到 hub：主网页按账号切换、跨账号镜像、备用判断都靠它
+  hub.attach(ACCOUNT_ID, {
+    id: ACCOUNT_ID,
+    name: ACCOUNT_NAME,
+    isPrimary: IS_PRIMARY,
+    instance,
+    getConfig: () => liveConfig,
+    getState: () => state,
+    persistRaw: () => {
+      state.log = state.log.slice(-MAX_LOG)
+      writeJson(STATE_FILE, state)
+    },
+    reloadConfig,
+    snapshot: () => snapshot(),
+    remoteApi,
+    sendTargets: (input, text, meta) => sendTargets(input, text, meta),
+    composeLine: (topic) => composeLine(topic),
+    sendMediaTargets: (input, options, caption, mention) => sendMediaTargets(input, options, caption, mention),
+    qaEntries: () => {
+      refreshSharedQa()
+      return [...qa].sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
+    },
+    groupPage: {
+      resolve: (token) => resolveGroupPage(token),
+      say: (token, text, mention) => sayGroupPage(token, text, mention),
+      overview: (token) => groupPageOverview(token),
+      action: (token, action, body) => groupPageAction(token, action, body),
+    },
+    checkinImage: { resolve: (name) => resolveCheckinImageFile(name) },
+    assets: { resolve: (name) => resolveAssetFile(name) },
+  })
+
   logger.info(`qq-free: 已就绪（数据目录 ${DATA_DIR}）`)
 }
 
@@ -12468,7 +12529,7 @@ export async function apply(ctx, config) {
   if (!primaryEffective.appSecret && typeof process.env.QQBOT_SECRET === 'string') primaryEffective.appSecret = process.env.QQBOT_SECRET.trim()
 
   const primaryState = readJson(STATE_FILE, {})
-  const hub = createAccountHub({ primaryConfigFile: CONFIG_FILE, qaFile: QA_FILE })
+  const hub = createAccountHub({ primaryConfigFile: CONFIG_FILE, qaFile: QA_FILE, logger })
   const instances = [{
     id: 'main',
     name: '主账号',
@@ -12518,5 +12579,11 @@ export async function apply(ctx, config) {
       logger.warn(`qq-free: 账号 ${instance.name}（${instance.appId || instance.id}）启动失败：${message}`)
       if (instance.isPrimary) throw error
     }
+  }
+  // 启动后先把主账号的设置/数据镜像给其他账号，保证一启动就一模一样
+  try {
+    mirrorAccounts(hub)
+  } catch (error) {
+    logger.warn(`qq-free: 启动镜像失败 ${error instanceof Error ? error.message : String(error)}`)
   }
 }
