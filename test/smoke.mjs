@@ -2207,6 +2207,8 @@ if (napcatSocket) {
   // 「过期用例」专用的群：和主测试群分开，避免缓存互相干扰
   const STALE_GROUP = 'STALEGROUP000001'
   const STALE_NAPCAT_GID = 1760000001
+  // 运行中「OneBot 登录的 QQ 被拉进新群」：往这个数组里 push，get_group_list 立刻能查到
+  const napcatGroupListExtra = []
   const napcatReplies = {
     get_login_info: { user_id: 3645411938, nickname: '测试机器人' },
     // OneBot 自身状态（不是 WS 连接状态）：/状态 和面板要显示这些
@@ -2216,10 +2218,11 @@ if (napcatSocket) {
       stat: { message_received: 4605, message_sent: 12, last_message_time: 1797259287, startup_time: 1797092251 },
     },
     get_version_info: { app_name: 'LLOneBot', app_version: '9.0.13', protocol_version: 'v11' },
-    // 两个群：主测试群 + 「过期用例」专用群（避免互相干扰）
-    get_group_list: [
+    // 两个群：主测试群 + 「过期用例」专用群（避免互相干扰）；运行中可追加新群
+    get_group_list: () => [
       { group_id: 1107324121, group_name: napcatTargetName },
       { group_id: STALE_NAPCAT_GID, group_name: '过期测群' },
+      ...napcatGroupListExtra,
     ],
     get_group_member_list: [napcatMember],
     get_group_member_info: (params) => ({
