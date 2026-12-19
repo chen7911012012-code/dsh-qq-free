@@ -1853,10 +1853,14 @@ if (ws) {
   mkdirSync(poolDir, { recursive: true })
   writeFileSync(join(poolDir, 'pool-a.png'), fakePng(1000, 1400))
   writeFileSync(join(poolDir, 'pool-b.png'), fakePng(1100, 1500))
+  writeFileSync(join(poolDir, 'pool-scenery.png'), fakePng(1200, 800))
   writeFileSync(join(poolDir, 'index.json'), JSON.stringify([
     { file: 'pool-a.png', character: '池子角色A', work: '池子作品A', width: 1000, height: 1400 },
     { file: 'pool-b.png', character: '池子角色B', work: '池子作品B', width: 1100, height: 1500 },
+    { file: 'pool-scenery.png', category: 'scenery', width: 1200, height: 800 },
   ]))
+  // 签到配图现在随机轮换类型；这一段先固定成二次元，验证原来的角色图逻辑
+  process.env.QQF_CHECKIN_CATEGORY = 'anime'
   const beforeCheckin = sent.length
   ws.emit({
     op: 0, s: 46, t: 'GROUP_MESSAGE_CREATE',
@@ -1933,6 +1937,20 @@ if (ws) {
   const mentionRec = mentionState.top.find((entry) => entry.memberOpenid === 'CHECKIN2')
   check('换个人签到换一张不一样的图', String(mentionRec?.imageUrl ?? '').length > 0 && String(mentionRec?.imageUrl) !== checkinImageUrl,
     `${checkinImageUrl} vs ${mentionRec?.imageUrl}`)
+  // 图片类型轮换：风景分类（横图）也能发，并标注「今日风景」
+  process.env.QQF_CHECKIN_CATEGORY = 'scenery'
+  const beforeSceneryCheckin = sent.length
+  ws.emit({ op: 0, s: 901, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-SCENERY', content: '签到', group_openid: GROUP, mentions: [], author: { member_openid: 'CHECKIN6', member_nickname: '风景员', member_role: 'member' } } })
+  await sleep(200)
+  const sceneryCheckin = sent.slice(beforeSceneryCheckin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-CHECKIN-SCENERY')
+  const sceneryMarkdown = String(sceneryCheckin?.body?.markdown?.content ?? '')
+  const scenerySize = /!\[签到配图 #(\d+)px #(\d+)px\]/.exec(sceneryMarkdown)
+  check('签到配图支持多种类型：风景横图能发并标注「今日风景」',
+    Boolean(sceneryCheckin) && messageText(sceneryCheckin).includes('🌿 今日风景')
+    && /!\[签到配图 #\d+px #\d+px\]\(/.test(sceneryMarkdown)
+    && Boolean(scenerySize) && Number(scenerySize[1]) > Number(scenerySize[2]),
+    JSON.stringify({ text: messageText(sceneryCheckin).slice(0, 120), md: sceneryMarkdown.slice(0, 120) }))
+  process.env.QQF_CHECKIN_CATEGORY = 'anime'
   // 指令前面带 / 也能识别
   const beforeSlashCheckin = sent.length
   ws.emit({ op: 0, s: 49, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-CHECKIN-SLASH', content: '<@BOT> /签到', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'CHECKIN3', member_nickname: '斜杠', member_role: 'member' } } })
