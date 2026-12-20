@@ -2293,6 +2293,10 @@ if (napcatSocket) {
       if (napcatOwnMessageIds.has(id)) napcatHistoryDeleted.add(id)
       return null
     },
+    get_msg: (params) => {
+      const id = String(params?.message_id ?? '')
+      return napcatExtraHistory.find((item) => String(item.message_id) === id) ?? null
+    },
     get_forward_msg: () => [{
       message: [
         { type: 'text', data: { text: napcatForwardText } },
@@ -2744,6 +2748,112 @@ if (napcatSocket) {
   check('生产形状下 REFIDX / msg_idx 都没被当成 id 去删',
     !liveCalls.some((item) => item.method === 'DELETE' && /REFIDX/.test(String(item.target ?? ''))),
     JSON.stringify(liveCalls.map((item) => ({ m: item.method, t: item.target }))))
+
+  // 官方事件只给 ref_msg_idx：但被引用那条消息到达时，它自己的 msg_idx 已经缓存过
+  // → 直接把 REFIDX 索引对回官方 d.id，走官方 DELETE（官方机器人是群管理员就能撤别人的消息）
+  const indexQuotedAt = new Date().toISOString()
+  ws.emit({
+    op: 0, s: 100, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTED-INDEX-1', content: '要被撤回的原文甲', group_openid: GROUP, mentions: [],
+      timestamp: indexQuotedAt,
+      message_scene: { source: 'default', ext: ['msg_idx=REFIDX_QUOTED_A', 'auth_token=t'] },
+      author: { member_openid: 'TARGET123456', member_nickname: '目标', member_role: 'member' },
+    },
+  })
+  await sleep(150)
+  const beforeIndexRecall = sent.length
+  const beforeIndexDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg').length
+  ws.emit({
+    op: 0, s: 101, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-BY-INDEX', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=REFIDX_SELF_A', 'ref_msg_idx=REFIDX_QUOTED_A'] },
+      author: { member_openid: 'ADMIN5', member_role: 'admin' },
+    },
+  })
+  await sleep(450)
+  const indexCalls = sent.slice(beforeIndexRecall)
+  const indexReply = indexCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-BY-INDEX')
+  check('引用消息的 REFIDX 索引能对回官方消息 id，直接走官方接口撤回',
+    indexCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-QUOTED-INDEX-1'))
+    && String(indexReply?.body?.content ?? '').includes('已撤回被引用的那条消息')
+    && napcatFrames.filter((frame) => frame.action === 'delete_msg').length === beforeIndexDeletes,
+    JSON.stringify({ reply: indexReply?.body?.content, calls: indexCalls.map((item) => ({ m: item.method, t: item.target })) }))
+
+  // 官方索引对不上（比如重启后索引缓存没了）：用 OneBot 读到的被引用消息文本/时间，在官方缓存里找回官方 id
+  const textQuotedSeconds = Math.floor(Date.now() / 1000)
+  ws.emit({
+    op: 0, s: 102, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTED-TEXT-1', content: '按文本对上的原文乙', group_openid: GROUP, mentions: [],
+      timestamp: new Date(textQuotedSeconds * 1000).toISOString(),
+      author: { member_openid: 'TARGET123456', member_nickname: '目标', member_role: 'member' },
+    },
+  })
+  await sleep(150)
+  napcatExtraHistory = [
+    ...napcatExtraHistory,
+    {
+      message_id: 'ONEBOT-TEXT-QUOTED-1',
+      sender: { user_id: 3998645939, nickname: '目标', role: 'member' },
+      time: textQuotedSeconds,
+      message: [{ type: 'text', data: { text: '按文本对上的原文乙' } }],
+    },
+  ]
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 9700,
+    user_id: 3998645939, time: textQuotedSeconds,
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'admin' },
+    message: [{ type: 'reply', data: { id: 'ONEBOT-TEXT-QUOTED-1' } }, { type: 'text', data: { text: ' 撤回' } }],
+    raw_message: '[CQ:reply,id=ONEBOT-TEXT-QUOTED-1] 撤回',
+  })
+  await sleep(150)
+  const beforeTextRecall = sent.length
+  const beforeTextDeletes = napcatFrames.filter((frame) => frame.action === 'delete_msg').length
+  ws.emit({
+    op: 0, s: 103, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-BY-TEXT', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=REFIDX_SELF_B', 'ref_msg_idx=REFIDX_MISSING_B'] },
+      author: { member_openid: 'ADMIN5', member_role: 'admin' },
+    },
+  })
+  await sleep(500)
+  const textCalls = sent.slice(beforeTextRecall)
+  const textReply = textCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-BY-TEXT')
+  check('官方索引对不上时，用 OneBot 的文本+时间对回官方 id 再走官方接口',
+    textCalls.some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-QUOTED-TEXT-1'))
+    && String(textReply?.body?.content ?? '').includes('已撤回被引用的那条消息')
+    && napcatFrames.filter((frame) => frame.action === 'delete_msg').length === beforeTextDeletes,
+    JSON.stringify({ reply: textReply?.body?.content, calls: textCalls.map((item) => ({ m: item.method, t: item.target })) }))
+
+  // 机器人自己发的消息：发送响应里的 ext_info.ref_idx 也登记进缓存，引用它 + 撤回同样能对上官方 id
+  const beforeOwn = sent.length
+  ws.emit({
+    op: 0, s: 104, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-OWN-STATUS', content: '<qqbot-at-user id="BOT"/> 状态', group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'ADMIN5', member_role: 'admin' } },
+  })
+  await sleep(500)
+  const ownReplyItem = sent.slice(beforeOwn).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-OWN-STATUS')
+  const ownMessageId = ownReplyItem ? `MSG-${sent.indexOf(ownReplyItem) + 1}` : ''
+  const beforeOwnRecall = sent.length
+  ws.emit({
+    op: 0, s: 105, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-OWN', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=REFIDX_SELF_OWN', `ref_msg_idx=REFIDX-${ownMessageId}==`] },
+      author: { member_openid: 'ADMIN5', member_role: 'admin' },
+    },
+  })
+  await sleep(450)
+  const ownCalls = sent.slice(beforeOwnRecall)
+  const ownRecallReply = ownCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-OWN')
+  check('引用机器人自己发的消息也能对回官方 id 并撤回',
+    ownMessageId.length > 0
+    && ownCalls.some((item) => item.method === 'DELETE' && item.target.includes(`/messages/${ownMessageId}`))
+    && String(ownRecallReply?.body?.content ?? '').includes('已撤回被引用的那条消息'),
+    JSON.stringify({ ownMessageId, reply: ownRecallReply?.body?.content, calls: ownCalls.map((item) => ({ m: item.method, t: item.target })) }))
 
   // 防误删：OneBot 里只有「很久以前的撤回指令」时，不能拿它去删（会删掉别人上一条被引用的消息）
   // 用一个独立的群，避免和前几条用例留下的新鲜引用记录互相干扰
