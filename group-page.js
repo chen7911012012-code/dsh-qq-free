@@ -91,6 +91,28 @@ section{display:none}section.on{display:block}
   <section id="tab-join">
     <div class="card"><h2>入群申请</h2><ul class="list" id="joinList"></ul><p class="muted" id="joinEmpty">暂无待处理申请</p></div>
     <div class="card">
+      <h2>名单链接自动同意入群（本群独立）</h2>
+      <p class="muted">填一个放 QQ 号的名单链接（内容随时更新都行）。申请人的 QQ 号在名单里就自动同意入群；不在名单里按下面的设置处理。开了多个审核（名单 / 问答 / 等级 / star）时，必须全部通过才会自动同意。这里填的链接只对本群生效。打开与修改都需要申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
+      <label class="check"><input type="checkbox" id="joinWhitelistOn"> 启用本群名单自动同意</label>
+      <input id="joinWhitelistUrl" placeholder="名单链接，例如 https://example.com/qq-list.txt" style="margin-top:8px">
+      <div class="row" style="margin-top:8px">
+        <span class="muted">名单外：</span>
+        <select id="joinWhitelistOutside" style="max-width:200px">
+          <option value="ignore">不管（转人工）</option>
+          <option value="reject">自动拒绝</option>
+        </select>
+        <button id="joinWhitelistSave">保存本群名单设置</button>
+        <button class="ghost" id="joinWhitelistRefresh">立即刷新名单</button>
+      </div>
+      <p class="muted" id="joinWhitelistStatus" style="margin-top:8px"></p>
+      <p class="muted" style="margin-top:8px">识别预览（确认有没有漏 / 有没有认错）：</p>
+      <div class="row" style="margin-top:6px">
+        <input id="joinWhitelistProbe" placeholder="填一个 QQ 号，核对它在不在名单里" style="max-width:280px">
+        <button class="ghost" id="joinWhitelistProbeBtn">核对</button>
+      </div>
+      <p class="muted" id="joinWhitelistProbeResult" style="margin-top:6px"></p>
+    </div>
+    <div class="card">
       <h2>按 QQ 等级自动同意入群（本群）</h2>
       <p class="muted">申请人 QQ 资料卡等级 ≥ 设置值就自动同意；如果本群同时开了入群问答，还必须答案正确。打开与修改都需要申请，管理员同意后生效。</p>
       <label class="check"><input type="checkbox" id="joinLevelOn2"> 启用本群等级自动同意</label>
@@ -116,11 +138,22 @@ section{display:none}section.on{display:block}
       <p class="muted">打开（取消屏蔽）需要申请；关闭立即生效。</p>
     </div>
     <div class="card">
+      <h2>问答库触发方式（本群）</h2>
+      <select id="qaTriggerMode" style="width:100%">
+        <option value="keyword">只认关键词（整句命中问题或关键词）</option>
+        <option value="at">只认 @机器人 时的提问</option>
+        <option value="both">两者都认（@ 时宽松匹配，未 @ 只认关键词）</option>
+      </select>
+      <div class="row" style="margin-top:8px"><button id="qaTriggerSave">保存触发方式</button></div>
+      <div class="notice hidden" id="qaTriggerNotice"></div>
+      <p class="muted">「只认关键词」不会把混在闲聊里的话当成问题；三种方式都只回答整句匹配的内容。</p>
+    </div>
+    <div class="card">
       <h2>其他群功能开关</h2>
       <div class="grid" id="featureGrid"></div>
       <div class="row" style="margin-top:10px"><button id="blockBtn">保存功能开关</button></div>
       <p class="muted">打开功能需要申请（管理员同意后生效）；关闭功能立即生效。</p>
-      <p class="muted">「获取信息」（群主/管理员 @某人 获取信息）始终开启，不需要申请，也不受这里的开关影响。</p>
+      <p class="muted">「获取信息」（群主/管理员 @某人 获取信息）和「群管理」（群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用消息后 @机器人 发「撤回」）始终开启，不需要申请，也不受这里的开关影响。</p>
       <p class="muted" id="allBlockedHint" style="display:none"></p>
       <p class="muted">关闭「入群申请处理」后，本群不再记录/通知入群申请；关闭「入群人机验证」后，本群新成员不验证。</p>
       <p class="muted" id="modPolicy">违禁词处罚：加载中…</p>
@@ -153,6 +186,14 @@ section{display:none}section.on{display:block}
         <input id="joinLevelMin" type="number" min="1" max="300" value="30" style="max-width:120px">
         <button id="joinLevelSave">保存本群等级设置</button>
       </div>
+    </div>
+    <div class="card">
+      <h2>GitHub star 入群审核（本群独立）</h2>
+      <p class="muted">开启后，入群申请里填的 GitHub username 必须真实存在、且给下面这个项目点过 star，才会自动同意入群；没填 / 查无此人 / 没 star 会在群里提示对方。这里填的项目只对本群生效，不会跟别的群混。保存后需要管理员在 DSH 面板 / 主网页同意。</p>
+      <label class="check"><input type="checkbox" id="joinStarOn"> 启用本群 star 审核</label>
+      <input id="joinStarRepo" placeholder="GitHub 项目链接，例如 https://github.com/owner/repo" style="margin-top:8px">
+      <div class="row" style="margin-top:8px"><button id="joinStarSave">保存本群 star 设置</button></div>
+      <p class="muted" id="joinStarStatus" style="margin-top:8px"></p>
     </div>
     <div class="card">
       <h2>入群人机验证</h2>
@@ -283,7 +324,7 @@ $('tabs').addEventListener('click', (event) => {
   for (const item of document.querySelectorAll('#tabs button')) item.classList.toggle('on', item === button);
   for (const section of document.querySelectorAll('section')) section.classList.toggle('on', section.id === 'tab-' + button.dataset.tab);
 });
-const FEATURE_LABELS = { auto:'自主发言', welcome:'入群欢迎', joinNotice:'入群申请通知', joinRequest:'入群申请处理', joinVerify:'入群人机验证', fortune:'今日运势', checkin:'签到', commands:'群管理命令', moderation:'违禁词', linkFilter:'自动撤回链接', abuseFilter:'自动撤回脏话', contentFilter:'自动撤回违规内容', recall:'撤回复述', info:'获取信息' };
+const FEATURE_LABELS = { auto:'自主发言', welcome:'入群欢迎', joinNotice:'入群申请通知', joinRequest:'入群申请处理', joinVerify:'入群人机验证', fortune:'今日运势', checkin:'签到', moderation:'违禁词', linkFilter:'自动撤回链接', abuseFilter:'自动撤回脏话', contentFilter:'自动撤回违规内容', recall:'撤回复述', info:'获取信息' };
 const CHAT_FEATURES = ['chat', 'auto'];
 // 分群网页公告：mode=once 的公告点过「知道了」后本设备不再显示
 function renderAnnouncements() {
@@ -349,25 +390,25 @@ function fmtJoinTime(value) {
   const napcatMembers = Array.isArray(data.napcatMembers) ? data.napcatMembers : [];
   const officialQq = new Set(members.map((item) => String(item.qq || '')).filter(Boolean));
   const extraNapcatMembers = napcatMembers.filter((item) => !item.qq || !officialQq.has(String(item.qq)));
-  const memberRow = (item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + (item.qq ? ' · QQ ' + esc(item.qq) : '') + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level != null ? 'Lv ' + esc(item.level) : '未知') + (item.at ? ' · 入群 ' + esc(fmtJoinTime(item.at)) : '') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>';
-  const napcatRow = (item) => '<li class="item"><div><div>' + esc(item.name || ('QQ ' + item.qq)) + '</div><div class="muted">' + esc('QQ ' + (item.qq || '未知')) + ' · QQ等级 ' + (item.qqLevel ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level == null ? '未知' : 'Lv ' + item.level) + (item.joinAt ? ' · 入群 ' + esc(fmtJoinTime(item.joinAt)) : '') + ' · 只读（NapCat，未同步 openid）</div></div></li>';
+  const memberRow = (item) => '<li class="item"><div><div>' + esc(memberLabel(item.name, item.openid)) + '</div><div class="muted">' + esc(item.openid) + ' · ' + esc(item.role || 'member') + (item.qq ? ' · QQ ' + esc(item.qq) : '') + ' · QQ等级 ' + (item.qqLevel != null ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level != null ? 'Lv ' + esc(item.level) : '未知') + (item.at ? ' · 入群 ' + esc(fmtJoinTime(item.at)) : '') + '</div></div><div class="row"><button class="sm" data-mute="' + esc(item.openid) + '">禁言60分</button><button class="sm ghost" data-unmute="' + esc(item.openid) + '">解禁</button><button class="sm danger" data-kick="' + esc(item.openid) + '">踢人</button><button class="sm ghost" data-member-forget="' + esc(item.openid) + '">移除记录</button></div></li>';
+  const napcatRow = (item) => '<li class="item"><div><div>' + esc(item.name || ('QQ ' + item.qq)) + '</div><div class="muted">' + esc('QQ ' + (item.qq || '未知')) + ' · QQ等级 ' + (item.qqLevel != null ? 'Lv ' + esc(item.qqLevel) : '未知') + ' · 本群等级 ' + (item.level == null ? '未知' : 'Lv ' + item.level) + (item.joinAt ? ' · 入群 ' + esc(fmtJoinTime(item.joinAt)) : '') + ' · 只读（OneBot，未同步 openid）</div></div></li>';
   $('memberList').innerHTML = members.map(memberRow).join('') + extraNapcatMembers.map(napcatRow).join('');
   $('memberEmpty').style.display = (members.length + extraNapcatMembers.length) ? 'none' : 'block';
   // 成员列表可信度：成员名单靠发言/入群/退群事件同步；同步接口需要白名单权限
   const memberSync = data.memberSync || null;
   const memberSyncHint = data.napcatConnected === true
-    ? '已连接 NapCat：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
+    ? '已连接 OneBot：点「同步群成员」会只读补全昵称/QQ号/等级，不再调用官方接口。'
     : memberSync && memberSync.denied
       ? '本机器人应用没有「获取群成员列表」接口权限（11253），下面是本地记录（发言/入群/退群事件）。已退群的人可点「移除记录」清掉。'
       : memberSync && memberSync.at
         ? '已同步 QQ 真实群成员（' + new Date(memberSync.at).toLocaleString('zh-CN', { hour12: false }) + '），已退群的人已自动清理。'
-        : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试用 NapCat 只读补全。';
+        : '成员名单由发言、入群、退群事件自动更新；点「同步群成员」可尝试用 OneBot 只读补全。';
   $('memberSource').textContent = memberSyncHint;
   if (data.napcatLevelSync && data.napcatLevelSync.running === true) {
     $('memberSource').textContent += ' ｜ QQ等级后台补全中 ' + (data.napcatLevelSync.done || 0) + '/' + (data.napcatLevelSync.total || 0) + '（完成后再刷新本页）';
   }
   if (napcatMembers.length > 0) {
-    $('memberSource').textContent += ' ｜ NapCat 群成员 ' + napcatMembers.length + ' 人（只读展示，未同步 openid 的不能 @）';
+    $('memberSource').textContent += ' ｜ OneBot 群成员 ' + napcatMembers.length + ' 人（只读展示，未同步 openid 的不能 @）';
   }
   const unnamed = Number(data.unnamedMembers) || 0;
   if (unnamed > 0) {
@@ -385,11 +426,11 @@ function fmtJoinTime(value) {
     ? '违规处罚（违禁词 / 违规链接 / 违规脏话共用）：' + parts.join('，') + '。（次数由 DSH 面板 / 主网页设置，本页只显示）'
     : '违规处罚：未启用处罚（可在 DSH 面板 / 主网页设置违规几次禁言、几次踢出）。';
   const pending = data.pendingRequests || [];
-  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群' };
+  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群', joinStar: 'GitHub star 入群审核', joinWhitelist: '名单链接自动同意入群' };
   const FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
-    commands: '群管理命令', moderation: '违禁词', linkFilter: '自动撤回链接',
+    commands: '群管理', moderation: '违禁词', linkFilter: '自动撤回链接',
     abuseFilter: '自动撤回脏话', contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到', info: '获取信息',
   };
   const describeRequest = (item) => {
@@ -430,6 +471,8 @@ function fmtJoinTime(value) {
   $('featureGrid').innerHTML = (data.features || []).filter((key) => !CHAT_FEATURES.includes(key)).map((key) => '<label class="check"><input type="checkbox" data-feature="' + key + '" ' + (effectiveBlocked.has(key) ? '' : 'checked') + '> ' + (FEATURE_LABELS[key] || key) + '</label>').join('') + '<label class="check"><input type="checkbox" data-feature="__all" ' + (allBlocked ? 'checked' : '') + '> 全部屏蔽（关闭所有功能）</label>';
   $('aiChatOn').checked = !effectiveBlocked.has('chat');
   $('autoOn').checked = !effectiveBlocked.has('auto');
+  // 问答库触发方式回显
+  if ($('qaTriggerMode') && data.qaTriggerMode) $('qaTriggerMode').value = data.qaTriggerMode;
   // 全部屏蔽时所有功能都是关闭状态；要开启必须申请
   $('welcomeOn').checked = allBlocked ? false : data.welcome?.enabled === true;
   $('welcomeText').value = data.welcome?.text || '';
@@ -458,6 +501,32 @@ function fmtJoinTime(value) {
   $('joinLevelOn2').checked = allBlocked ? false : joinLevel.enabled === true;
   $('joinLevelMin2').value = Number(joinLevel.minLevel) || 30;
   for (const id of ['joinLevelOn', 'joinLevelMin', 'joinLevelSave', 'joinLevelOn2', 'joinLevelMin2', 'joinLevelSave2']) {
+    const el = $(id);
+    if (el) el.disabled = allBlocked;
+  }
+  // 本群 GitHub star 审核
+  const joinStar = data.joinStar || {};
+  $('joinStarOn').checked = allBlocked ? false : joinStar.enabled === true;
+  $('joinStarRepo').value = joinStar.repoUrl || '';
+  $('joinStarStatus').textContent = joinStar.repoSlug
+    ? '当前项目：' + joinStar.repoSlug + (joinStar.enabled ? '（已启用）' : '（未启用）')
+    : '还没有配置本群的 GitHub 项目';
+  for (const id of ['joinStarOn', 'joinStarRepo', 'joinStarSave']) {
+    const el = $(id);
+    if (el) el.disabled = allBlocked;
+  }
+  // 本群名单链接自动同意
+  const joinWhitelist = data.joinWhitelist || {};
+  $('joinWhitelistOn').checked = allBlocked ? false : joinWhitelist.enabled === true;
+  $('joinWhitelistUrl').value = joinWhitelist.url || '';
+  $('joinWhitelistOutside').value = joinWhitelist.outside === 'reject' ? 'reject' : 'ignore';
+  $('joinWhitelistStatus').textContent = joinWhitelist.enabled === true
+    ? '已启用 · 名单里现在有 ' + (Number(joinWhitelist.count) || 0) + ' 个 QQ 号 · 名单外：'
+      + (joinWhitelist.outside === 'reject' ? '自动拒绝' : '不管')
+      + (joinWhitelist.fetchedAt ? ' · 上次拉取 ' + joinWhitelist.fetchedAt : '')
+      + (joinWhitelist.error ? ' · 上次错误：' + joinWhitelist.error : '')
+    : (joinWhitelist.url ? '未启用（保存后需要管理员同意）' : '还没有配置本群的名单链接');
+  for (const id of ['joinWhitelistOn', 'joinWhitelistUrl', 'joinWhitelistOutside', 'joinWhitelistSave', 'joinWhitelistRefresh', 'joinWhitelistProbe', 'joinWhitelistProbeBtn']) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
@@ -579,7 +648,7 @@ $('memberRefresh').onclick = async () => {
     groupMentionLoading = false;
     await load();
     toast(result && result.viaNapcat
-      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：NapCat 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项（不再后台补全 QQ 等级，成员发言时会自动补）' + (result.matchedGroup === false ? '（该群未在 NapCat 中匹配到）' : '')
+      ? '已同步全部 ' + (result.groupsSynced || 0) + ' 个群：OneBot 共 ' + (result.totalNapcatMembers || 0) + ' 人，本群 ' + (result.napcatMembers || 0) + ' 人，本次补全 ' + (result.synced || 0) + ' 项（不再后台补全 QQ 等级，成员发言时会自动补）' + (result.matchedGroup === false ? '（该群未在 OneBot 中匹配到）' : '')
       : '已同步群成员：' + ((result && result.synced) || 0) + ' 人', true);
   } catch (error) {
     toast(error.status === 403 ? '你无权限' : error.message);
@@ -645,6 +714,8 @@ $('aiChatSave').onclick = () => {
   if ($('autoOn').checked) blocked.delete('auto'); else blocked.add('auto');
   act('save-blocks', { all: false, features: [...blocked] });
 };
+// 问答库触发方式（本群）
+$('qaTriggerSave').onclick = () => act('qa-trigger-mode', { mode: $('qaTriggerMode').value });
 $('welcomeBtn').onclick = () => act('welcome-save', { enabled: $('welcomeOn').checked, text: $('welcomeText').value });
 // 发送图片：先在浏览器里压缩（手机原图动辄几 MB，走公网隧道很慢甚至超时），再走 media 动作
 let mediaFile = null;
@@ -742,6 +813,42 @@ $('joinLevelSave2').onclick = () => act('join-level-save', {
   enabled: $('joinLevelOn2').checked,
   minLevel: Number($('joinLevelMin2').value) || 30,
 });
+$('joinStarSave').onclick = () => act('join-star-save', {
+  enabled: $('joinStarOn').checked,
+  repoUrl: $('joinStarRepo').value.trim(),
+});
+$('joinWhitelistSave').onclick = () => act('join-whitelist-save', {
+  enabled: $('joinWhitelistOn').checked,
+  url: $('joinWhitelistUrl').value.trim(),
+  outside: $('joinWhitelistOutside').value === 'reject' ? 'reject' : 'ignore',
+});
+$('joinWhitelistRefresh').onclick = async () => {
+  $('joinWhitelistRefresh').disabled = true;
+  try {
+    const result = await act('join-whitelist-refresh', {});
+    const info = (result && result.joinWhitelist) || {};
+    $('joinWhitelistStatus').textContent = '已刷新 · 名单里现在有 ' + (Number(info.count) || 0) + ' 个 QQ 号'
+      + (info.fetchedAt ? ' · ' + info.fetchedAt : '')
+      + (info.error ? ' · 错误：' + info.error : '');
+  } finally {
+    $('joinWhitelistRefresh').disabled = false;
+  }
+};
+$('joinWhitelistProbeBtn').onclick = async () => {
+  const qq = $('joinWhitelistProbe').value.trim();
+  if (!/^\d{5,11}$/.test(qq)) { $('joinWhitelistProbeResult').textContent = '请输入 5–11 位数字的 QQ 号'; return; }
+  $('joinWhitelistProbeBtn').disabled = true;
+  try {
+    const result = await act('join-whitelist-check', { qq });
+    const info = (result && result.joinWhitelist) || {};
+    const label = info.matched ? '在名单里（会据此自动同意）' : '不在名单里';
+    $('joinWhitelistProbeResult').textContent = 'QQ ' + qq + '：' + label + ' · 名单共 ' + (Number(info.count) || 0) + ' 个号';
+  } catch {
+    // act 已经提示错误
+  } finally {
+    $('joinWhitelistProbeBtn').disabled = false;
+  }
+};
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
 $('verifyFailSave').onclick = () => act('join-verify-fail-save', {
   failAction: $('verifyFailAction').value === 'mute' ? 'mute' : 'kick',
