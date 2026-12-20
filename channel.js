@@ -95,6 +95,7 @@ export function createChatChannel(deps) {
   const onGroupCommand = deps.onGroupCommand
   const onMemberSeen = deps.onMemberSeen
   const onGroupMessageSeen = deps.onGroupMessageSeen
+  const onGroupMessageSent = deps.onGroupMessageSent
   const onGroupModeration = deps.onGroupModeration
   const onMemberBlocked = deps.onMemberBlocked
   const onMentionBlocked = deps.onMentionBlocked
@@ -922,11 +923,32 @@ export function createChatChannel(deps) {
     }
     // 引用用的索引（REFIDX_…）：由调用方把事件里的 msg_idx 传进来
     const reference = String(options.reference ?? '').trim()
-    const passive = (payload) => apiRequest(token, 'POST', path, {
-      ...payload,
-      msg_id: msgId,
-      msg_seq: nextSeq(),
-    })
+    // 机器人自己发的群消息也登记「REFIDX 索引 → 官方消息 id」：之后有人引用这条 + 「撤回」时能对上
+    const noteSent = (body, payload) => {
+      if (scope !== 'group' || typeof onGroupMessageSent !== 'function') return
+      const sentId = body && typeof body.id === 'string' ? body.id : ''
+      if (sentId.length === 0) return
+      try {
+        onGroupMessageSent({
+          groupOpenid: openid,
+          messageId: sentId,
+          refIndex: String(body?.ext_info?.ref_idx ?? '').trim(),
+          content: String(payload?.content ?? payload?.markdown?.content ?? ''),
+          timestamp: new Date().toISOString(),
+        })
+      } catch {
+        // 缓存失败不影响发送
+      }
+    }
+    const passive = async (payload) => {
+      const body = await apiRequest(token, 'POST', path, {
+        ...payload,
+        msg_id: msgId,
+        msg_seq: nextSeq(),
+      })
+      noteSent(body, payload)
+      return body
+    }
     /**
      * 第一条消息尽量带引用：`msg_id` 只决定「回哪条消息」，真正让客户端画出
      * 引用气泡的是 `message_reference.message_id`（必须是 REFIDX 索引）。
@@ -935,12 +957,14 @@ export function createChatChannel(deps) {
     const passiveQuoted = async (payload) => {
       if (reference.length === 0) return passive(payload)
       try {
-        return await apiRequest(token, 'POST', path, {
+        const body = await apiRequest(token, 'POST', path, {
           ...payload,
           msg_id: msgId,
           msg_seq: nextSeq(),
           message_reference: { message_id: reference },
         })
+        noteSent(body, payload)
+        return body
       } catch (error) {
         logger.warn(`qq-free channel: 带引用发送被拒，改发不带引用的同一条: ${error instanceof Error ? error.message : String(error)}`)
         return passive(payload)
