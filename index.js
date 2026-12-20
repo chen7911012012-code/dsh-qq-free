@@ -5026,6 +5026,30 @@ export async function apply(ctx, config) {
    * 匹配顺序：同群 + 带 reply 段 + 文本像「撤回」→ 时间最近的。
    * @returns {{id: string, reason: string}} id 为空时 reason 说明卡在哪一步
    */
+  /** 只读：拿到被引用那条 OneBot 消息的文本 / 时间 / 发送人（先查缓存，再查历史或 get_msg）。 */
+  async function quotedOneBotDetails(groupId, quotedId, rows = []) {
+    const id = String(quotedId ?? '').trim()
+    if (id.length === 0) return null
+    const fromCache = napcatEventCache.messages.find((item) => String(item.groupId) === String(groupId) && String(item.messageId) === id)
+    if (fromCache) {
+      return {
+        text: String(fromCache.text ?? ''),
+        seconds: Number(fromCache.time) || 0,
+        userId: String(fromCache.userId ?? ''),
+        name: String(fromCache.nickname ?? ''),
+      }
+    }
+    const row = (Array.isArray(rows) ? rows : []).find((message) => String(message?.message_id ?? '') === id)
+      ?? await napcatClient.getMessage(id).catch(() => null)
+    if (!row) return null
+    return {
+      text: oneBotMessageText(row.message, row.raw_message),
+      seconds: Number(row?.time) || 0,
+      userId: String(row?.sender?.user_id ?? ''),
+      name: String(row?.sender?.card ?? '').trim() || String(row?.sender?.nickname ?? row?.sender?.nick ?? ''),
+    }
+  }
+
   async function findQuotedIdViaOneBot({ groupOpenid, memberOpenid, memberName, content, at }) {
     if (napcatClient.status().connected !== true) return { id: '', reason: 'OneBot 未连接' }
     const groupTarget = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
@@ -5066,7 +5090,13 @@ export async function apply(ctx, config) {
     if (cached.length > 0) {
       const hit = cached.find((item) => isRecallText(item.text))
         ?? cached.find((item) => hint.length > 0 && String(item.text ?? '').replace(/\s+/g, '').includes(hint))
-      if (hit) return { id: String(hit.replyId), reason: `缓存命中（群消息 ${hit.messageId}）` }
+      if (hit) {
+        return {
+          id: String(hit.replyId),
+          reason: `缓存命中（群消息 ${hit.messageId}）`,
+          quoted: await quotedOneBotDetails(groupId, hit.replyId),
+        }
+      }
     }
     // 2) 缓存没有（插件刚启动 / 消息被裁掉）：用只读接口翻最近的群消息
     let history = []
@@ -5111,7 +5141,11 @@ export async function apply(ctx, config) {
       return score(b) - score(a)
     })
     const best = inWindow[0]
-    return { id: best.replyId, reason: `历史命中（群消息 ${best.message.message_id}，文本「${best.text.slice(0, 20)}」）` }
+    return {
+      id: best.replyId,
+      reason: `历史命中（群消息 ${best.message.message_id}，文本「${best.text.slice(0, 20)}」）`,
+      quoted: await quotedOneBotDetails(groupId, best.replyId, rows),
+    }
   }
 
   /**
@@ -5237,27 +5271,47 @@ export async function apply(ctx, config) {
     const steps = []
     let recalled = false
     let removedId = ''
+    const selfMessageId = String(data?.id ?? '').trim()
+    const tryOfficialRecall = async (messageId) => {
+      const result = await recallAndVerify({
+        groupOpenid, messageId, source: 'official', label: '引用撤回（官方 id）',
+      })
+      steps.push(`官方 id ${String(messageId).slice(0, 24)} → ${result.detail}`)
+      if (result.ok) { recalled = true; removedId = messageId }
+      return result.ok
+    }
     // 1) 官方给的可删 id（官方编号体系）
     const officialIds = ref.messageIds.filter((id) => !/^REFIDX_/i.test(id))
-    if (officialIds.length > 0) {
-      const result = await recallAndVerify({
-        groupOpenid, messageId: officialIds[0], source: 'official', label: '引用撤回（官方 id）',
-      })
-      steps.push(`官方 id ${officialIds[0].slice(0, 24)} → ${result.detail}`)
-      if (result.ok) { recalled = true; removedId = officialIds[0] }
+    if (officialIds.length > 0) await tryOfficialRecall(officialIds[0])
+    // 2) 官方只给 ref_msg_idx（REFIDX 索引）：用「收到被引用消息时缓存下来的 msg_idx → d.id」对上。
+    //    官方机器人是群管理员（群主开了「撤回成员消息」权限）时，这条路径就能撤回普通成员的消息。
+    if (!recalled && ref.quoteIndex.length > 0) {
+      const cached = findOfficialMessageByIndex(groupOpenid, ref.quoteIndex)
+      if (cached && cached.messageId !== selfMessageId) {
+        await tryOfficialRecall(cached.messageId)
+      } else if (!cached) {
+        steps.push(`引用索引 ${ref.quoteIndex.slice(0, 24)} 没在最近的官方消息里找到`)
+      }
     }
-    // 2) OneBot 识别（官方没 id、或官方 id 删不掉时）——OneBot 的 id 只能走 OneBot
+    // 3) OneBot 识别被引用的那条（官方没 id / 索引没对上 / 官方撤回失败时）
     if (!recalled) {
       const onebot = await findQuotedIdViaOneBot({
         groupOpenid, memberOpenid, memberName, content, at: data?.timestamp ?? data?.time,
       })
       steps.push(`OneBot 识别 → ${onebot.id ? `拿到 id ${onebot.id}` : onebot.reason}`)
       if (onebot.id.length > 0) {
-        const result = await recallAndVerify({
-          groupOpenid, messageId: onebot.id, source: 'onebot', label: '引用撤回（OneBot 识别）',
-        })
-        steps.push(`删 ${onebot.id} → ${result.detail}`)
-        if (result.ok) { recalled = true; removedId = onebot.id }
+        // 3a) 用 OneBot 读到的被引用消息（文本/时间/发送人）在官方消息缓存里找 d.id，走官方接口：
+        //     只要官方机器人是管理员就行，不依赖 NapCat 登录的 QQ 是不是管理员
+        const matched = findOfficialMessageByOneBot(groupOpenid, onebot.quoted, selfMessageId)
+        if (matched) await tryOfficialRecall(matched.messageId)
+        // 3b) 官方不行再走 OneBot delete_msg + 回查
+        if (!recalled) {
+          const result = await recallAndVerify({
+            groupOpenid, messageId: onebot.id, source: 'onebot', label: '引用撤回（OneBot 识别）',
+          })
+          steps.push(`删 ${onebot.id} → ${result.detail}`)
+          if (result.ok) { recalled = true; removedId = onebot.id }
+        }
       }
     }
     // 记录用过的引用 id：同一条引用不能被下一条「撤回」再删一次
@@ -5266,9 +5320,11 @@ export async function apply(ctx, config) {
         state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid),
         await napcatGroups().catch(() => []),
       ).catch(() => '')
-      quoteRecallUsed.set(`${groupId || groupOpenid}:${removedId}`, Date.now())
+      const now = Date.now()
+      quoteRecallUsed.set(`${groupOpenid}:${removedId}`, now)
+      if (groupId.length > 0) quoteRecallUsed.set(`${groupId}:${removedId}`, now)
       for (const [key, at] of quoteRecallUsed) {
-        if (Date.now() - at > 10 * 60_000) quoteRecallUsed.delete(key)
+        if (now - at > 10 * 60_000) quoteRecallUsed.delete(key)
       }
     }
     appendLog({
@@ -5286,7 +5342,7 @@ export async function apply(ctx, config) {
     if (recalled) return `已撤回被引用的那条消息${operatorNote(data)}。`
     if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
     const head = steps.length > 0 ? `${steps.map((line) => `· ${line}`).join('\n')}\n` : ''
-    return `撤回失败。\n${head}注意：机器人必须是本群管理员才能删别人的消息；不是管理员时接口会假装成功，但消息不会消失。`
+    return `撤回失败。\n${head}注意：撤回别人的消息要求机器人是群管理员——官方机器人需在群设置里设为管理员并打开「撤回成员消息」权限；NapCat 登录的 QQ 也需是群管理员。`
   }
 
 
@@ -6832,6 +6888,8 @@ export async function apply(ctx, config) {
     // 每条官方群消息都缓存「REFIDX 索引 → 官方消息 id」：引用撤回时官方事件只给被引用消息的
     // ref_msg_idx（索引），拿不到 d.id；缓存对得上就能用官方接口撤回（机器人是群管理员即可）
     onGroupMessageSeen: (data) => rememberOfficialGroupMessage(data),
+    // 机器人通过官方通道发的群消息也登记（发送响应的 ext_info.ref_idx → 消息 id）
+    onGroupMessageSent: (data) => rememberOfficialGroupMessage(data),
     onGroupModeration: (data) => handleGroupModeration(data),
     onMemberBlocked: (data) => isMemberBlocked(data.groupOpenid, data.memberOpenid),
     onMentionBlocked: (data) => isMentionBlocked(data.groupOpenid, data.mentions),
