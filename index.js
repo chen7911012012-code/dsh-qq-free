@@ -5209,12 +5209,9 @@ export async function apply(ctx, config) {
         return { ok: true, detail: `官方接口已撤回（${id}）` }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
-        // 官方删不掉时（超 2 分钟 / 无权限），可以试试 OneBot 能不能删（编号体系不同，不保证对上）
-        if (!onebotReady) return { ok: false, detail: `官方接口拒绝（${reason}），OneBot 也不可用` }
-        const viaOneBot = await deleteViaOneBot({ groupId, id, label })
-        return viaOneBot.ok
-          ? { ok: true, detail: `官方拒绝（${reason}），OneBot 兜底成功` }
-          : { ok: false, detail: `官方拒绝（${reason}）；${viaOneBot.detail}` }
+        // 官方编号和 OneBot 编号是两套体系，不能拿官方 id 去调 delete_msg；
+        // 需要 OneBot 兜底时由上层用 OneBot 自己的 message_id 再试一次
+        return { ok: false, detail: `官方接口拒绝（${reason}）` }
       }
     }
 
