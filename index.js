@@ -5287,6 +5287,11 @@ export async function apply(ctx, config) {
     const ref = extractQuoteRef(data)
     const quoteHint = looksLikeQuote(data)
     const steps = []
+    const reasons = []
+    const addReason = (text) => {
+      const value = String(text ?? '').trim()
+      if (value.length > 0 && !reasons.includes(value)) reasons.push(value)
+    }
     let recalled = false
     let removedId = ''
     const selfMessageId = String(data?.id ?? '').trim()
@@ -5296,6 +5301,7 @@ export async function apply(ctx, config) {
       })
       steps.push(`官方 id ${String(messageId).slice(0, 24)} → ${result.detail}`)
       if (result.ok) { recalled = true; removedId = messageId }
+      else addReason(result.detail)
       return result.ok
     }
     // 1) 官方给的可删 id（官方编号体系）
@@ -5309,6 +5315,7 @@ export async function apply(ctx, config) {
         await tryOfficialRecall(cached.messageId)
       } else if (!cached) {
         steps.push(`引用索引 ${ref.quoteIndex.slice(0, 24)} 没在最近的官方消息里找到`)
+        addReason('没找到被引用消息的官方消息 id（可能不是官方事件收到的消息，或已超出缓存时间）')
       }
     }
     // 3) OneBot 识别被引用的那条（官方没 id / 索引没对上 / 官方撤回失败时）
@@ -5318,6 +5325,10 @@ export async function apply(ctx, config) {
       })
       steps.push(`OneBot 识别 → ${onebot.id ? `拿到 id ${onebot.id}` : onebot.reason}`)
       if (onebot.id.length > 0) {
+        const quotedSeconds = Number(onebot.quoted?.seconds) || 0
+        if (quotedSeconds > 0 && Date.now() - quotedSeconds * 1000 > 120_000) {
+          addReason('被引用消息发送已超过 2 分钟')
+        }
         // 3a) 用 OneBot 读到的被引用消息（文本/时间/发送人）在官方消息缓存里找 d.id，走官方接口：
         //     只要官方机器人是管理员就行，不依赖 NapCat 登录的 QQ 是不是管理员
         const matched = findOfficialMessageByOneBot(groupOpenid, onebot.quoted, selfMessageId)
@@ -5329,7 +5340,10 @@ export async function apply(ctx, config) {
           })
           steps.push(`删 ${onebot.id} → ${result.detail}`)
           if (result.ok) { recalled = true; removedId = onebot.id }
+          else addReason(`OneBot：${result.detail}`)
         }
+      } else if (onebot.reason) {
+        addReason(`OneBot：${onebot.reason}`)
       }
     }
     // 记录用过的引用 id：同一条引用不能被下一条「撤回」再删一次
@@ -5359,8 +5373,8 @@ export async function apply(ctx, config) {
     })
     if (recalled) return `已撤回被引用的那条消息${operatorNote(data)}。`
     if (!quoteHint) return '请先引用（回复）要撤回的那条消息，再 @我 发「撤回」。'
-    const head = steps.length > 0 ? `${steps.map((line) => `· ${line}`).join('\n')}\n` : ''
-    return `撤回失败。\n${head}注意：撤回别人的消息要求机器人是群管理员——官方机器人需在群设置里设为管理员并打开「撤回成员消息」权限；NapCat 登录的 QQ 也需是群管理员。`
+    const reasonText = reasons.length > 0 ? reasons.join('；') : '没有可用的引用信息'
+    return `撤回失败（仅可撤回 2 分钟内的消息；撤回他人消息需要机器人有管理员权限）失败原因：${reasonText}`
   }
 
 
@@ -6974,6 +6988,7 @@ export async function apply(ctx, config) {
       .replace(/<img\b[^>]*\/?>/gi, '[图片]')
       .replace(/<emoji\b[^>]*\/?>/gi, '[表情]')
       .replace(/<forward\b[^>]*\/?>/gi, '[聊天记录]')
+      .replace(/\[(?:卡片|markdown)\]/gi, '')
       .replace(/@[^\s@]+/g, '')
       .replace(/\s+/g, '')
       .trim()
