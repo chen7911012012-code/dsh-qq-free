@@ -2855,6 +2855,31 @@ if (napcatSocket) {
     && String(ownRecallReply?.body?.content ?? '').includes('已撤回被引用的那条消息'),
     JSON.stringify({ ownMessageId, reply: ownRecallReply?.body?.content, calls: ownCalls.map((item) => ({ m: item.method, t: item.target })) }))
 
+  // 撤回失败时的回复固定格式：平台限制写在括号里，失败原因由机器人自己获取后填上
+  const FAIL_GROUP = 'FAILGROUP000001'
+  ws.emit({
+    op: 0, s: 106, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-FAIL-SEEN', content: '路过', group_openid: FAIL_GROUP, group_name: '失败测群', mentions: [], author: { member_openid: 'ANY3', member_role: 'member' } },
+  })
+  await sleep(150)
+  const beforeFail = sent.length
+  ws.emit({
+    op: 0, s: 107, t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'EV-QUOTE-FAIL', content: '<qqbot-at-user id="BOT"/> 撤回', group_openid: FAIL_GROUP, mentions: [{ bot: true, is_you: true }],
+      message_scene: { source: 'QUOTE', ext: ['msg_idx=REFIDX_SELF_F', 'ref_msg_idx=REFIDX_MISSING_F'] },
+      author: { member_openid: 'ADMIN5', member_role: 'admin' },
+    },
+  })
+  await sleep(450)
+  const failReply = sent.slice(beforeFail).find((item) => item.target.endsWith(`/v2/groups/${FAIL_GROUP}/messages`) && item.body?.msg_id === 'EV-QUOTE-FAIL')
+  const failText = String(failReply?.body?.content ?? '')
+  check('撤回失败回复用固定提示 + 机器人自己获取的失败原因',
+    failText.startsWith('撤回失败（仅可撤回 2 分钟内的消息；撤回他人消息需要机器人有管理员权限）失败原因：')
+    && failText.includes('没找到被引用消息的官方消息 id')
+    && /OneBot：/.test(failText),
+    JSON.stringify(failText))
+
   // 防误删：OneBot 里只有「很久以前的撤回指令」时，不能拿它去删（会删掉别人上一条被引用的消息）
   // 用一个独立的群，避免和前几条用例留下的新鲜引用记录互相干扰
   ws.emit({
