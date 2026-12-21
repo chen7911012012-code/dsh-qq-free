@@ -157,27 +157,68 @@ const BING_QUERIES = [
  * 签到图片类型（分类）。
  *
  * 以前签到只发二次元角色图，类型太单一；现在每次签到随机轮换一个分类：
- * 二次元（原来的主力，有精选池 + 角色检索）、风景、猫猫、美食、插画。
+ * 二次元（原来的主力，有精选池 + 角色检索）、风景、猫猫、美食、插画、
+ * 狗狗、星空、海边、花海、城市、游戏、国风、水彩、像素、萌宠。
  * `weight` 是随机抽中的权重（二次元占比高一点，其它类型均分剩下的）。
  * 非二次元分类优先从精选池取图，池里没有时才用 `queries` 去 Bing 找。
  */
 export const CHECKIN_CATEGORIES = [
-  { id: 'anime', name: '二次元', emoji: '🎴', weight: 40 },
+  { id: 'anime', name: '二次元', emoji: '🎴', weight: 25 },
   {
-    id: 'scenery', name: '风景', emoji: '🌿', weight: 15,
+    id: 'scenery', name: '风景', emoji: '🌿', weight: 5,
     queries: ['风景 壁纸 竖屏 高清 治愈', '自然风景 摄影 竖屏 壁纸'],
   },
   {
-    id: 'cat', name: '猫猫', emoji: '🐱', weight: 15,
+    id: 'cat', name: '猫猫', emoji: '🐱', weight: 5,
     queries: ['可爱猫咪 高清 壁纸 竖屏', 'cat wallpaper portrait hd'],
   },
   {
-    id: 'food', name: '美食', emoji: '🍰', weight: 15,
+    id: 'food', name: '美食', emoji: '🍰', weight: 5,
     queries: ['美食 摄影 高清 竖屏', '甜品 蛋糕 摄影 竖屏 高清'],
   },
   {
-    id: 'illustration', name: '插画', emoji: '🎨', weight: 15,
+    id: 'illustration', name: '插画', emoji: '🎨', weight: 5,
     queries: ['治愈系插画 壁纸 高清', 'cozy illustration wallpaper'],
+  },
+  {
+    id: 'dog', name: '狗狗', emoji: '🐶', weight: 5,
+    queries: ['可爱狗狗 高清 壁纸 竖屏', 'puppy wallpaper portrait hd'],
+  },
+  {
+    id: 'night', name: '星空', emoji: '🌌', weight: 5,
+    queries: ['星空 银河 夜景 壁纸 竖屏 高清', 'starry night sky wallpaper vertical'],
+  },
+  {
+    id: 'ocean', name: '海边', emoji: '🌊', weight: 5,
+    queries: ['海边 风景 壁纸 竖屏 高清', 'ocean beach wallpaper vertical hd'],
+  },
+  {
+    id: 'flower', name: '花海', emoji: '🌸', weight: 5,
+    queries: ['樱花 花海 壁纸 竖屏 高清', 'flowers spring wallpaper vertical'],
+  },
+  {
+    id: 'city', name: '城市', emoji: '🌆', weight: 5,
+    queries: ['城市 夜景 壁纸 竖屏 高清', 'city skyline wallpaper vertical'],
+  },
+  {
+    id: 'game', name: '游戏', emoji: '🎮', weight: 5,
+    queries: ['游戏 壁纸 竖屏 高清 角色', 'game art wallpaper vertical'],
+  },
+  {
+    id: 'guofeng', name: '国风', emoji: '🏮', weight: 5,
+    queries: ['水墨 山水 画 壁纸 竖屏 高清', '古风 国风 插画 壁纸 竖屏'],
+  },
+  {
+    id: 'watercolor', name: '水彩', emoji: '🖌', weight: 5,
+    queries: ['水彩 风景 插画 壁纸 竖屏', 'watercolor painting wallpaper vertical'],
+  },
+  {
+    id: 'pixel', name: '像素', emoji: '👾', weight: 5,
+    queries: ['像素 风 壁纸 竖屏 高清', 'pixel art wallpaper vertical'],
+  },
+  {
+    id: 'cute', name: '萌宠', emoji: '🐹', weight: 5,
+    queries: ['仓鼠 兔子 萌宠 壁纸 竖屏 高清', 'cute rabbit hamster wallpaper vertical'],
   },
 ]
 const CATEGORY_BY_ID = new Map(CHECKIN_CATEGORIES.map((category) => [category.id, category]))
