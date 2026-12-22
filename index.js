@@ -4312,9 +4312,13 @@ export async function apply(ctx, config) {
     }
     const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
     if (text === entry.code) {
+      const verifiedName = entry.name || '新成员'
       clearVerification(entry)
-      return { handled: true, reply: '验证成功' }
+      const lifted = await liftJoinMute(entry)
+      return { handled: true, reply: lifted ? '验证成功' : `验证成功，但解除入群禁言失败，请管理员手动解禁 ${verifiedName}。` }
     }
+    // 按钮验证方式：成员发别的消息不算失败（不撤回、不记错），只静默拦下等 TA 点按钮
+    if (entry.method === 'button') return { handled: true }
     // 只要不是正确的验证码，就撤回并记一次失败；失败两次踢出
     const recalled = await recallGroupMessage(groupOpenid, data.id)
     const failures = (Number(entry.failures) || 0) + 1
@@ -4354,6 +4358,77 @@ export async function apply(ctx, config) {
       reply: joinVerifyFailAction() === 'mute'
         ? `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被禁言 ${joinVerifyMuteMinutes()} 分钟）。`
         : `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被移出群聊）。`,
+    }
+  }
+
+  /**
+   * 处理按钮点击（INTERACTION_CREATE，type=11）：按群 + 点击人找到验证记录，
+   * 再用 button_data / button_id 对到 6 个选项里的那一个。点对 → 通过（并解除入群禁言）；
+   * 点错 → 记一次失败，失败 2 次按设置处罚。返回 { reply } 交给 channel 用 event_id 回复。
+   */
+  async function handleVerifyInteraction(data, context = {}) {
+    const typeNo = Number(data?.type ?? data?.data?.type ?? 0)
+    if (typeNo !== 11) return null
+    const groupOpenid = String(data?.group_openid ?? '')
+    const memberOpenid = String(data?.group_member_openid ?? '')
+    if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
+    if (!verifyGroupEnabled(groupOpenid)) return null
+    if (isGroupFeatureBlocked(groupOpenid, 'joinVerify')) return null
+    const resolved = data?.data?.resolved ?? {}
+    const buttonData = String(resolved.button_data ?? '')
+    const buttonId = String(resolved.button_id ?? '')
+    const optionId = buttonData.startsWith('vf:') ? buttonData.slice(3) : buttonId
+    if (optionId.length === 0) return null
+    const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+    if (!entry) {
+      // 不是自己的验证按钮：如果有人正在验证，提醒一下；否则静默（可能已经验证过）
+      const owner = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid
+        && (Array.isArray(item.options) ? item.options : []).some((option) => option.id === optionId))
+      if (owner !== undefined) return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
+      return null
+    }
+    if (entry.method !== 'button') return null
+    if (Date.now() > Number(entry.expiresAt)) {
+      await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
+      return { reply: `${entry.name || '新成员'} 的验证已超时，请管理员手动处理。` }
+    }
+    const option = (Array.isArray(entry.options) ? entry.options : []).find((item) => item.id === optionId)
+    if (option === undefined) {
+      return { reply: '这个按钮不属于当前验证，请点击最新验证消息里的数字按钮。' }
+    }
+    const name = entry.name || '新成员'
+    if (option.correct === true) {
+      clearVerification(entry)
+      const lifted = await liftJoinMute(entry)
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+        text: `${name} 点击按钮验证通过${lifted ? '' : '（解除入群禁言失败）'}`,
+        ok: lifted, kind: 'join-verify',
+      })
+      return { reply: lifted ? `✅ ${name} 验证通过，欢迎加入本群！` : `✅ ${name} 验证通过，但解除入群禁言失败，请管理员手动解禁。` }
+    }
+    const failures = (Number(entry.failures) || 0) + 1
+    entry.failures = failures
+    entry.lastFailedAt = new Date().toISOString()
+    persistState()
+    appendLog({
+      at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+      text: `${name} 点错按钮第 ${failures} 次`, ok: true, kind: 'join-verify',
+    })
+    if (failures >= 2) {
+      pauseVerification(entry)
+      const ok = await penalizeUnverified(entry)
+      if (!ok) return { reply: `⚠️ ${name} 的验证失败处理没有执行成功，请管理员手动处理。` }
+      return {
+        reply: joinVerifyFailAction() === 'mute'
+          ? `${name} 验证失败 2 次，已禁言 ${joinVerifyMuteMinutes()} 分钟。`
+          : `${name} 验证失败 2 次，已被移出群聊。`,
+      }
+    }
+    return {
+      reply: joinVerifyFailAction() === 'mute'
+        ? `数字不对，请再点一次图片里正确的数字按钮（再错 1 次会被禁言 ${joinVerifyMuteMinutes()} 分钟）。`
+        : `数字不对，请再点一次图片里正确的数字按钮（再错 1 次会被移出群聊）。`,
     }
   }
 
@@ -7179,6 +7254,7 @@ export async function apply(ctx, config) {
     onSponsor: (data) => handleSponsor(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
+    onInteraction: (data, context) => handleVerifyInteraction(data, context),
     getGatewaySession: () => readGatewaySession(),
     saveGatewaySession: (session) => storeGatewaySession(session),
     logger,
@@ -9154,8 +9230,17 @@ export async function apply(ctx, config) {
         const minutes = Number(body.muteMinutes)
         patch.joinVerifyMuteMinutes = Math.max(1, Math.min(43200, Number.isFinite(minutes) ? Math.round(minutes) : 60))
       }
+      if (body.method !== undefined) patch.joinVerifyMethod = body.method === 'button' ? 'button' : 'code'
+      if (body.muteOnJoin !== undefined) patch.joinVerifyMuteOnJoin = body.muteOnJoin === 'mute30d' ? 'mute30d' : 'none'
       if (Object.keys(patch).length > 0) saveConfigPatch(patch)
-      return { joinVerify: { failAction: joinVerifyFailAction(), muteMinutes: joinVerifyMuteMinutes() } }
+      return {
+        joinVerify: {
+          failAction: joinVerifyFailAction(),
+          muteMinutes: joinVerifyMuteMinutes(),
+          method: joinVerifyMethod(),
+          muteOnJoin: joinVerifyMuteOnJoin(),
+        },
+      }
     },
     async membersSync(body) {
       const groupOpenid = assertGroupOpenid(body.groupOpenid)
