@@ -233,6 +233,10 @@ const DEFAULT_CONFIG = {
   ownerOpenid: '',
   joinVerifyEnabled: false,
   joinVerifyGroups: [],
+  // 入群验证方式：code=群里 @ 机器人回复图片里的 6 位数字（原有）；button=点击消息里的数字按钮（新）
+  joinVerifyMethod: 'code',
+  // 新人入群后是否先禁言：none=不禁言（原有）；mute30d=直接禁言 30 天，验证通过自动解禁
+  joinVerifyMuteOnJoin: 'none',
   // 入群验证失败怎么处理：kick=踢出本群（默认），mute=禁言自定义时长
   joinVerifyFailAction: 'kick',
   joinVerifyMuteMinutes: 60,
@@ -398,6 +402,10 @@ function pickConfig(input) {
       out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 30)
     } else if (key === 'joinVerifyFailAction') {
       out[key] = value === 'mute' ? 'mute' : 'kick'
+    } else if (key === 'joinVerifyMethod') {
+      out[key] = value === 'button' ? 'button' : 'code'
+    } else if (key === 'joinVerifyMuteOnJoin') {
+      out[key] = value === 'mute30d' ? 'mute30d' : 'none'
     } else if (key === 'joinVerifyMuteMinutes') {
       const minutes = Number(value)
       if (!Number.isFinite(minutes)) continue
