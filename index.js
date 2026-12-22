@@ -10340,6 +10340,8 @@ export async function apply(ctx, config) {
       overview: (token) => groupPageOverview(token),
       action: (token, action, body) => groupPageAction(token, action, body),
     },
+    // QQ 开放平台 Webhook 回调（/qqbot/webhook，不带 token）：验证回调地址 + 验签 + 事件分发
+    webhook: (rawBody, headers) => webhookHandler(rawBody, headers),
     logger,
   })
 
