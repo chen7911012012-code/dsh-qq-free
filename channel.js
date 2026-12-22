@@ -12,7 +12,10 @@
 
 const INTENT_GROUP_MEMBER = 1 << 24
 const INTENT_GROUP_AND_C2C = 1 << 25
-const INTENTS = INTENT_GROUP_MEMBER | INTENT_GROUP_AND_C2C
+// 按钮回调（INTERACTION_CREATE）需要单独订阅；没开通权限的机器人带上它会被网关断开，
+// 所以连接被拒时自动去掉这一位重连（见 socket.onclose）。
+const INTENT_INTERACTION = 1 << 26
+const INTENTS = INTENT_GROUP_MEMBER | INTENT_GROUP_AND_C2C | INTENT_INTERACTION
 const MAX_SEEN = 800
 const MAX_HISTORY = 12
 const MAX_CHUNKS = 20
@@ -111,6 +114,8 @@ export function createChatChannel(deps) {
   // 赞助回应：群聊 @机器人「赞助」/ 私聊「赞助」，永远生效、没有开关
   const onSponsor = deps.onSponsor
   const onVerifyCode = deps.onVerifyCode
+  // 按钮点击（INTERACTION_CREATE，type=11）：主模块按 group/member/button_data 校验并返回 { reply }
+  const onInteraction = deps.onInteraction
   const getGatewaySession = deps.getGatewaySession
   const saveGatewaySession = deps.saveGatewaySession
   /** 上传图片拿 file_info（由插件主模块提供：群/私聊共用同一套鉴权与地址）。 */
