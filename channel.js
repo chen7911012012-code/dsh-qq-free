@@ -127,6 +127,8 @@ export function createChatChannel(deps) {
   let reconnectTimer = null
   let running = false
   let attempt = 0
+  // 订阅的 intents：默认带 INTERACTION；网关因无权限拒绝时自动降级（去掉按钮回调）
+  let intents = INTENTS
   let sessionId = null
   let seq = 0
   let lastHelloAt = 0
@@ -273,7 +275,7 @@ export function createChatChannel(deps) {
       op: 2,
       d: {
         token: `QQBot ${token}`,
-        intents: INTENTS,
+        intents,
         shard: [0, 1],
         properties: {},
       },
@@ -317,9 +319,15 @@ export function createChatChannel(deps) {
       socket.onerror = () => {
         setStatus({ lastError: 'WebSocket 连接错误' })
       }
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         socket = null
         stopHeartbeat()
+        // 4013 无效 intent / 4014 未授权 intent：去掉按钮回调这一位再连，保证原有消息通道不断
+        const closeCode = Number(event?.code ?? 0)
+        if ((closeCode === 4013 || closeCode === 4014) && (intents & INTENT_INTERACTION) !== 0) {
+          intents &= ~INTENT_INTERACTION
+          logger.warn(`qq-free channel: 网关拒绝互动事件权限（${closeCode}），已去掉按钮回调订阅重连；按钮验证需要 QQ 开放平台开通互动能力`)
+        }
         if (!running) {
           setStatus({ state: 'stopped' })
           return
@@ -371,7 +379,8 @@ export function createChatChannel(deps) {
           setStatus({ state: 'connected', lastError: '' })
           return
         }
-        void handleDispatch(frame.t, frame.d).catch((error) => {
+        // 外层 frame.id 是完整事件 ID（INTERACTION_CREATE:<uuid>），按钮回调回复要用它当 event_id
+        void handleDispatch(frame.t, frame.d, { eventId: String(frame.id ?? ''), token }).catch((error) => {
           const message = error instanceof Error ? error.message : String(error)
           setStatus({ lastError: message })
           logger.warn(`qq-free channel: 事件处理失败: ${message}`)
@@ -480,8 +489,51 @@ export function createChatChannel(deps) {
     return mentions.some((mention) => mention && mention.is_you !== true && mention.member_openid)
   }
 
-  async function handleDispatch(type, data) {
+  async function handleDispatch(type, data, context = {}) {
     if (data === null || typeof data !== 'object') return
+    // 按钮点击（INTERACTION_CREATE）：先 ACK（否则客户端一直转圈），再把按钮数据交给主模块校验。
+    // 回复按钮回调要用事件外层完整 id 当 event_id（INTERACTION_CREATE:…），不能用 msg_id。
+    if (type === 'INTERACTION_CREATE') {
+      status.lastEventAt = new Date().toISOString()
+      const interactionId = String(data.id ?? '').trim()
+      const interactionType = Number(data.type ?? data.data?.type ?? 0)
+      if (interactionType === 11 && interactionId.length > 0) {
+        try {
+          await apiRequest(context.token, 'PUT', `/interactions/${encodeURIComponent(interactionId)}`, { code: 0 })
+        } catch (error) {
+          logger.warn(`qq-free channel: 回应按钮互动失败 ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      if (interactionType !== 11) return
+      let result = null
+      try {
+        result = await onInteraction?.(data, { eventId: String(context.eventId ?? '').trim() })
+      } catch (error) {
+        logger.warn(`qq-free channel: 处理按钮点击失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      const reply = result !== null && typeof result === 'object' ? String(result.reply ?? '').trim() : ''
+      const eventId = String(context.eventId ?? '').trim()
+      if (reply.length === 0 || eventId.length === 0) return
+      const groupOpenid = String(data.group_openid ?? '')
+      const userOpenid = String(data.user_openid ?? '')
+      const scope = groupOpenid.length > 0 ? 'group' : (userOpenid.length > 0 ? 'c2c' : '')
+      const openid = scope === 'group' ? groupOpenid : userOpenid
+      if (scope.length === 0 || openid.length === 0) return
+      try {
+        const path = scope === 'c2c'
+          ? `/v2/users/${encodeURIComponent(openid)}/messages`
+          : `/v2/groups/${encodeURIComponent(openid)}/messages`
+        await apiRequest(context.token, 'POST', path, {
+          content: reply.slice(0, 1500),
+          msg_type: 0,
+          event_id: eventId,
+          msg_seq: 1,
+        })
+      } catch (error) {
+        logger.warn(`qq-free channel: 回复按钮互动失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return
+    }
     // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
     const refIdx = messageRefIndex(data)
     if (type === 'GROUP_ADD_ROBOT') {
