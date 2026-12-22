@@ -1010,7 +1010,7 @@ export async function pickCheckinImage(input = {}) {
         candidates = []
       }
       const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
-      const found = await tryCandidates(fresh, `safebooru/${character.tag}`, MIN_EDGE_CHARACTER, MIN_PORTRAIT_RATIO, 6)
+      const found = await tryCandidates(fresh, `safebooru/${character.tag}`, MIN_EDGE_CHARACTER, MIN_PORTRAIT_RATIO, 4, true)
       if (found !== null) return found
     }
 
@@ -1023,7 +1023,7 @@ export async function pickCheckinImage(input = {}) {
         candidates = []
       }
       const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
-      const found = await tryCandidates(fresh, 'safebooru/generic', MIN_EDGE_CHARACTER, MIN_PORTRAIT_RATIO, 6)
+      const found = await tryCandidates(fresh, 'safebooru/generic', MIN_EDGE_CHARACTER, MIN_PORTRAIT_RATIO, 4, true)
       if (found !== null) return found
     }
 
@@ -1037,7 +1037,7 @@ export async function pickCheckinImage(input = {}) {
         candidates = []
       }
       const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
-      const found = await tryCandidates(fresh, source.name, MIN_EDGE, MIN_PORTRAIT_RATIO, 6)
+      const found = await tryCandidates(fresh, source.name, MIN_EDGE, MIN_PORTRAIT_RATIO, 4, true)
       if (found !== null) return found
     }
     return null
@@ -1055,14 +1055,14 @@ export async function pickCheckinImage(input = {}) {
     try { groups.push(await fromBingQueries(cat.queries ?? [], false)) } catch { /* 换下一个图源 */ }
     for (const candidates of groups) {
       const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
-      const found = await tryCandidates(fresh, `online/${cat.id}`, MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 8)
+      const found = await tryCandidates(fresh, `online/${cat.id}`, MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 6, true)
       if (found !== null) return found
     }
-    // 分类图源都没找到 → 用 Picsum 随机图兜底（不锁分类，但保证是网上新图）
+    // 分类图源都没找到 → 用 Picsum 随机图兜底（不锁分类，但保证是网上新图；单独留 9 秒）
     try {
       const picsum = await fromPicsum()
       const fresh = shuffle(picsum.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
-      const found = await tryCandidates(fresh, 'online/picsum', MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 6)
+      const found = await tryCandidates(fresh, 'online/picsum', MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 6, true, Date.now() + 9000)
       if (found !== null) return found
     } catch { /* 忽略 */ }
     return null
