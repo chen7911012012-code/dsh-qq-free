@@ -2941,7 +2941,7 @@ window.__ModuleLoader__.load({
             h(Card, {
               title: '入群人机验证',
               wide: true,
-              hint: '只在勾选的群生效：新成员入群后 @他 发送验证。可选「发送数字」（原方式：2 分钟内 @机器人 回复图片里的 6 位验证码）或「点击按钮」（一条消息同时带图片、文字和 6 个随机数字按钮，点对即通过、不用发消息）；超时或失败按下面的「验证失败处理」执行。',
+              hint: '只在勾选的群生效：新成员入群后 @他 发送验证。可选「发送数字」（原方式：2 分钟内 @机器人 回复图片里的 6 位验证码）或「点击按钮」（一条消息同时带图片、文字和 6 个随机数字按钮，点一下会自动发送那个数字、不用手动输入）；超时或失败按下面的「验证失败处理」执行。',
             },
               h('label', { className: 'qqf-row' },
                 h('input', {
@@ -2956,10 +2956,10 @@ window.__ModuleLoader__.load({
                   onChange: (event) => setJvMethod(event.target.value === 'button' ? 'button' : 'code'),
                 },
                   h('option', { value: 'code' }, '发送数字（原方式）'),
-                  h('option', { value: 'button' }, '点击按钮（图片+文字+6个数字按钮）')),
+                  h('option', { value: 'button' }, '点击按钮（点一下自动发送数字）')),
                 h('span', { className: 'qqf-hint' },
                   jvMethod === 'button'
-                    ? '按钮方式：6 个不重复的 6 位数字，其中一个是图片里的正确验证码，位置随机；点对即通过，不用发消息'
+                    ? '按钮方式：6 个不重复的 6 位数字，其中一个是图片里的正确验证码，位置随机；点一下客户端自动发送 @机器人 + 该数字，不走互动回调，点对即通过'
                     : '发送数字：新成员 @机器人 回复图片里的 6 位验证码')),
               h('label', { className: 'qqf-row' },
                 h('span', null, '新人入群后：'),
@@ -2970,8 +2970,8 @@ window.__ModuleLoader__.load({
                   h('option', { value: 'none' }, '不禁言（原方式）'),
                   h('option', { value: 'mute30d' }, '直接禁言 30 天（验证通过自动解禁）')),
                 jvMethod !== 'button' && jvMuteOnJoin === 'mute30d'
-                  ? h('span', { className: 'qqf-hint' }, '发送数字方式下不会执行入群禁言（否则成员没法发言验证），要禁言请先切换为点击按钮')
-                  : null),
+                  ? h('span', { className: 'qqf-hint' }, '发送数字方式下不会执行入群禁言（否则成员没法发言验证）')
+                  : (jvMuteOnJoin === 'mute30d' ? h('span', { className: 'qqf-hint' }, '按钮验证需要成员点按钮自动发消息，目前也不会执行入群直接禁言；等 QQ 开放平台开通互动回调按钮后才生效') : null)),
               h('label', { className: 'qqf-row' },
                 h('span', null, '验证失败处理：'),
                 h('select', {
