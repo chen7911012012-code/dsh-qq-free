@@ -4026,7 +4026,12 @@ export async function apply(ctx, config) {
     return options
   }
 
-  /** 把 6 个数字选项拼成 QQ 消息按钮（每行 3 个，共 2 行；点击回传 action.type=1）。 */
+  /**
+   * 把 6 个数字选项拼成 QQ 消息按钮（每行 3 个，共 2 行）。
+   * 用「指令按钮」（action.type=2 + enter=true）：点一下客户端自动发送 @机器人 + 这个数字，
+   * 不走互动回调（INTERACTION_CREATE），所以不需要平台给机器人开互动权限；
+   * 点对数字就由原来的回复数字验证流程通过。
+   */
   function verifyKeyboard(options) {
     const toButton = (option) => ({
       id: option.id,
@@ -4036,9 +4041,11 @@ export async function apply(ctx, config) {
         style: 1,
       },
       action: {
-        type: 1,
+        type: 2,
         permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
-        data: `vf:${option.id}`,
+        data: option.code,
+        enter: true,
+        reply: true,
         unsupport_tips: '请升级 QQ 客户端后点击按钮验证',
       },
     })
