@@ -32,6 +32,7 @@ import { deleteMarkdownImage, listMarkdownImages, uploadMarkdownImage } from './
 import { detectTailscaleBaseUrl, ensureTailscaleFunnel, findTailscaleBinary, joinBaseUrl, normalizeBaseUrl } from './public-url.js'
 import { createOneBotLogin } from './onebot-login.js'
 import { renderVerificationImage } from './verification-image.js'
+import { createWebhookHandler } from './webhook.js'
 
 export const name = 'qq-free'
 
@@ -3774,6 +3775,9 @@ export async function apply(ctx, config) {
   function verificationKey(groupOpenid, memberOpenid) {
     return `${groupOpenid}:${memberOpenid}`
   }
+
+  // Webhook 回调地址验证通过 / 收到平台事件后置为 true：按钮验证就可以用「回调按钮」（点一下直接回调，不用发消息）
+  let webhookActive = false
 
   /** 入群验证方式：code=群里回复数字（原有），button=点击消息里的数字按钮（新）。 */
   function joinVerifyMethod() {
