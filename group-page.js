@@ -203,7 +203,7 @@ section{display:none}section.on{display:block}
       <div class="row" style="margin-top:8px">
         <select id="verifyMethod" style="max-width:240px">
           <option value="code">验证方式：发送数字（原方式）</option>
-          <option value="button">验证方式：点击按钮（图片+文字+6个数字按钮）</option>
+          <option value="button">验证方式：点击按钮（点一下自动发送数字）</option>
         </select>
         <select id="verifyMuteOnJoin" style="max-width:230px">
           <option value="none">新人入群后：不禁言</option>
@@ -211,7 +211,7 @@ section{display:none}section.on{display:block}
         </select>
         <button class="sm" id="verifySettingsSave">申请修改验证方式</button>
       </div>
-      <p class="muted">验证方式和入群禁言是全局设置：分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。发送数字方式下不会执行入群直接禁言。</p>
+      <p class="muted">验证方式和入群禁言是全局设置：分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。点击按钮和发送数字都需要成员能发消息，目前都不会执行「入群直接禁言 30 天」。</p>
       <div class="row" style="margin-top:8px">
         <select id="verifyFailAction" style="max-width:180px">
           <option value="kick">1. 踢出本群</option>
