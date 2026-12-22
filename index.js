@@ -11024,6 +11024,8 @@ export async function apply(ctx, config) {
         muteMinutes: joinVerifyMuteMinutes(),
         method: joinVerifyMethod(),
         muteOnJoin: joinVerifyMuteOnJoin(),
+        // 平台是否给了互动事件权限（按钮点击回调）；false 时按钮验证会自动改用发送数字
+        interactionAvailable: chatChannel.status?.().interactionAvailable !== false,
       },
       inactiveCleanup: {
         enabled: liveConfig.inactiveCleanupEnabled === true,
