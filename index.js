@@ -7308,6 +7308,18 @@ export async function apply(ctx, config) {
     logger,
   })
 
+  // QQ 开放平台 Webhook（https://.../qqbot/webhook）：验证回调地址 + 验签 + 事件转发到同一个事件分发入口
+  const webhookHandler = createWebhookHandler({
+    getConfig: () => liveConfig,
+    onActivity: (kind) => {
+      const first = webhookActive !== true
+      webhookActive = true
+      if (first) logger.info(`qq-free webhook: ${kind === 'validated' ? '回调地址验证通过' : '收到平台事件'}（Webhook 模式已启用）`)
+    },
+    onEvent: ({ type, data, eventId }) => chatChannel.ingestEvent(type, data, eventId),
+    logger,
+  })
+
   ctx.effect(() => {
     if (liveConfig.chatEnabled) {
       try {
