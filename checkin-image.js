@@ -498,22 +498,24 @@ async function readCapped(response, maxBytes) {
   return Buffer.concat(chunks)
 }
 
-async function probeImage(url, timeoutMs, minEdge = MIN_EDGE) {
+async function probeImage(url, timeoutMs, minEdge = MIN_EDGE, fast = false) {
   if (!isHttpUrl(url)) return null
-  // 图源的防盗链策略不一样：nekos.best 只认带域名的 UA，Bing 抓来的又只认浏览器 UA，两种都试
-  for (const userAgent of [PLUGIN_UA, BROWSER_UA]) {
-    const result = await probeImageWith(url, timeoutMs, userAgent, minEdge)
+  // 图源的防盗链策略不一样：nekos.best 只认带域名的 UA，Bing 抓来的又只认浏览器 UA，两种都试。
+  // fast=true 时只试浏览器 UA（联网搜索候选多、失败也多，少花时间在注定失败的候选上）
+  const agents = fast ? [BROWSER_UA] : [PLUGIN_UA, BROWSER_UA]
+  for (const userAgent of agents) {
+    const result = await probeImageWith(url, timeoutMs, userAgent, minEdge, fast)
     if (result !== null) return result
   }
   return null
 }
 
-async function probeImageWith(url, timeoutMs, userAgent, minEdge) {
+async function probeImageWith(url, timeoutMs, userAgent, minEdge, fast = false) {
   let response
   try {
     response = await fetch(url, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(Math.max(3000, Math.min(timeoutMs, 8000))),
+      signal: AbortSignal.timeout(Math.max(2500, Math.min(timeoutMs, fast ? 4500 : 8000))),
       headers: { 'user-agent': userAgent, accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     })
   } catch {
@@ -921,7 +923,7 @@ export async function pickCheckinImage(input = {}) {
   const used = input.used instanceof Set ? input.used : new Set(Array.isArray(input.used) ? input.used : [])
   const seenHashes = input.seenHashes instanceof Set ? input.seenHashes : new Set(Array.isArray(input.seenHashes) ? input.seenHashes : [])
   const logger = input.logger
-  const deadline = Date.now() + Math.max(8000, Number(input.timeoutMs) || 25_000)
+  const deadline = Date.now() + Math.max(8000, Number(input.timeoutMs) || 30_000)
   const explicitCharacter = input.character !== null && typeof input.character === 'object'
   const category = explicitCharacter ? DEFAULT_CATEGORY : resolveCategory(input.category, input.avoidCategory)
   const withCategory = (picked, cat = category) => ({
@@ -961,12 +963,15 @@ export async function pickCheckinImage(input = {}) {
     return pickFromLocalPool(category.id) ?? (category.id !== 'anime' ? pickFromLocalPool('anime') : null)
   }
 
-  async function tryCandidates(candidates, source, minEdgeDefault, minRatio = MIN_PORTRAIT_RATIO, maxAttempts = 3) {
+  async function tryCandidates(candidates, source, minEdgeDefault, minRatio = MIN_PORTRAIT_RATIO, maxAttempts = 3, fastProbe = false, deadlineAt = deadline) {
     let attempts = 0
     for (const candidate of candidates) {
-      if (attempts >= maxAttempts || Date.now() > deadline) break
+      if (attempts >= maxAttempts || Date.now() > deadlineAt) break
+      // API 已经报了宽高的，先按构图筛掉，省得白下载
+      if (Number(candidate.width) > 0 && Number(candidate.height) > 0
+        && !portraitOk(candidate.width, candidate.height, minRatio)) continue
       attempts += 1
-      const image = await probeImage(candidate.url, deadline - Date.now(), candidate.minEdge ?? minEdgeDefault)
+      const image = await probeImage(candidate.url, deadlineAt - Date.now(), candidate.minEdge ?? minEdgeDefault, fastProbe)
       if (image === null) {
         logger?.warn?.(`qq-free 签到配图：${source} 的候选图不可用 ${candidate.url.slice(0, 120)}`)
         continue
