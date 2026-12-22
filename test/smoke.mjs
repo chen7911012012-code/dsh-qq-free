@@ -2255,7 +2255,15 @@ check('主网页可保存验证失败处理', remoteJvSave.status === 200
   && remoteJvSave.json().joinVerify?.muteMinutes === 45, JSON.stringify(remoteJvSave.json()))
 const remotePageHtml2 = (await httpCall(`${remoteBase}/`)).text
 check('主网页有验证失败处理控件', remotePageHtml2.includes('id="jvFailAction"') && remotePageHtml2.includes('id="jvFailSave"'))
-await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
+const remoteJvMethodSave = await httpCall(`${remoteBase}/api/joinVerifySettings`, {
+  method: 'POST', headers: { authorization: 'Bearer test12', 'content-type': 'application/json' },
+  body: { method: 'button', muteOnJoin: 'mute30d' },
+})
+check('主网页可保存验证方式与入群禁言', remoteJvMethodSave.status === 200
+  && remoteJvMethodSave.json().joinVerify?.method === 'button'
+  && remoteJvMethodSave.json().joinVerify?.muteOnJoin === 'mute30d', JSON.stringify(remoteJvMethodSave.json()))
+check('主网页有验证方式与入群禁言控件', remotePageHtml2.includes('id="jvMethod"') && remotePageHtml2.includes('id="jvMuteOnJoin"'))
+await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick', joinVerifyMethod: 'code', joinVerifyMuteOnJoin: 'none' })
 
 // NapCat 只读同步：配置保存、未连接时明确报错
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: true, napcatWsUrl: 'ws://127.0.0.1:3999' })
@@ -3650,6 +3658,21 @@ check('同意后验证失败处理生效', failApprove.status === 200
   && failApprove.body.state.joinVerify.failAction === 'mute'
   && failApprove.body.state.joinVerify.muteMinutes === 20, JSON.stringify(failApprove.body.state.joinVerify))
 await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick' })
+
+// 分群网页修改验证方式 / 入群后禁言：需要申请，管理员同意后生效
+const gpSettingsReq = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: { action: 'join-verify-settings-save', method: 'button', muteOnJoin: 'mute30d' },
+})
+check('分群网页修改验证方式需要申请', gpSettingsReq.status === 200
+  && gpSettingsReq.json().request?.kind === 'joinVerifySettings'
+  && gpSettingsReq.json().request.payload?.method === 'button'
+  && gpSettingsReq.json().request.payload?.muteOnJoin === 'mute30d', JSON.stringify(gpSettingsReq.json()))
+const settingsApprove = await call('/qq-free/group-requests', 'POST', { action: 'approve', id: gpSettingsReq.json().request.id })
+check('同意后验证方式与入群禁言生效', settingsApprove.status === 200
+  && settingsApprove.body.state.joinVerify.method === 'button'
+  && settingsApprove.body.state.joinVerify.muteOnJoin === 'mute30d', JSON.stringify(settingsApprove.body.state.joinVerify))
+await call('/qq-free/config', 'POST', { joinVerifyMethod: 'code', joinVerifyMuteOnJoin: 'none' })
 
 // 跳过本次人机验证：分群网页、主网页都能直接放行，不踢人
 ws.emit({ op: 0, s: 45, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYGP1', username: '新人验证一', member_role: 'member', timestamp: new Date().toISOString() } })
