@@ -4673,8 +4673,8 @@ export async function apply(ctx, config) {
     }
     let picked = null
     try {
-      // 精选池优先：checkin-pool/ 里的图是人挑过的「好看且不涩」，池子空了才走网络图源。
-      // 数据目录的池子优先（用户自己加的图），其次是插件自带的池子（随插件发布）。
+      // 默认联网搜新图（每次都不一样）；联网全失败才回退精选池兜底。
+      // 精选池目录：数据目录的池子优先（用户自己加的图），其次是插件自带的池子（随插件发布）。
       picked = await pickCheckinImage({
         used: usedCheckinImages(),
         seenHashes: new Set(state.checkinImageHashes),
