@@ -1,5 +1,14 @@
 # 更新日志 / Changelog
 
+## 1.97.3
+
+- **新增 QQ 开放平台 Webhook 回调接收**：回调地址 `https://4c717986w5uva9n.tail778c9a.ts.net/qqbot/webhook`（不带 token）。
+  - 支持回调地址验证（op=13）：按 AppSecret 派生 Ed25519 密钥签名 `event_ts + plain_token`，返回 `{ plain_token, signature }`。
+  - 事件推送先做 Ed25519 验签（`X-Signature-Ed25519` / `X-Signature-Timestamp`），通过后走和 WebSocket 相同的事件分发。
+  - 回调地址验证通过 / 收到平台事件后，入群验证的「点击按钮」自动改用**回调按钮**（点一下直接回调通过，不用发消息，入群直接禁言 30 天也随之生效）；还没验证时仍用指令按钮兜底。
+  - 状态新增 `joinVerify.webhookActive`。
+- 关闭了「请加主人3645411938开启功能」的机器人进群提示（`joinBannerEnabled=false`）。
+
 ## 1.97.2
 
 - **按钮验证改用「指令按钮」**：点击按钮后 QQ 客户端自动发送「@机器人 + 按钮上的数字」，走原来的回复数字验证；不再依赖 QQ 开放平台的互动回调（点击提示「请求第三方失败」就是平台没给互动回调权限）。
