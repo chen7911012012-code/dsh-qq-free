@@ -371,7 +371,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <div class="row">
           <select id="jvMethod">
             <option value="code">验证方式：发送数字（原方式）</option>
-            <option value="button">验证方式：点击按钮（图片+文字+6个数字按钮）</option>
+            <option value="button">验证方式：点击按钮（点一下自动发送数字）</option>
           </select>
         </div>
         <div class="row">
@@ -1595,8 +1595,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       if (document.activeElement !== $('jvMethod')) $('jvMethod').value = state.joinVerify.method === 'button' ? 'button' : 'code'
       if (document.activeElement !== $('jvMuteOnJoin')) $('jvMuteOnJoin').value = state.joinVerify.muteOnJoin === 'mute30d' ? 'mute30d' : 'none'
       $('jvMethodHint').textContent = state.joinVerify.method === 'button'
-        ? '按钮方式：6 个不重复的 6 位数字按钮，其中一个是图片里的正确验证码，位置随机；新成员点对即通过、不用发消息。'
-        : '发送数字：新成员 @机器人 回复图片里的 6 位验证码；此方式下不会执行「入群直接禁言」。'
+        ? '按钮方式：6 个不重复的 6 位数字按钮，其中一个是图片里的正确验证码，位置随机；点一下客户端自动发送 @机器人 + 该数字，不走互动回调。'
+        : '发送数字：新成员 @机器人 回复图片里的 6 位验证码。两种方式都需要成员能发消息，目前都不会执行「入群直接禁言 30 天」。'
     }
     var verifyList = $('verifyList')
     verifyList.innerHTML = ''
