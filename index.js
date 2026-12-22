@@ -838,6 +838,10 @@ export async function apply(ctx, config) {
   state.checkinImageSeen = Array.isArray(state.checkinImageSeen)
     ? state.checkinImageSeen.filter((item) => typeof item === 'string').slice(-500)
     : []
+  // 签到配图内容哈希（滚动保留最近 2000 条）：链接变了但图是同一张也不重复发
+  state.checkinImageHashes = Array.isArray(state.checkinImageHashes)
+    ? state.checkinImageHashes.filter((item) => typeof item === 'string').slice(-2000)
+    : []
   // 签到配图对应的平台素材（qqbot-media://）：内容 sha1 -> { url, imageId, at }
   state.checkinMedia = state.checkinMedia !== null && typeof state.checkinMedia === 'object' ? state.checkinMedia : {}
   // 素材对应的本地文件：内容 sha1 -> 本地路径（Markdown 图片被拒时走富媒体兜底）
@@ -4672,6 +4676,7 @@ export async function apply(ctx, config) {
       // 数据目录的池子优先（用户自己加的图），其次是插件自带的池子（随插件发布）。
       picked = await pickCheckinImage({
         used: usedCheckinImages(),
+        seenHashes: new Set(state.checkinImageHashes),
         logger,
         poolDir: [CHECKIN_POOL_DIR, BUNDLED_CHECKIN_POOL_DIR],
         avoidCategory: String(avoidCategory || '').trim() || undefined,
@@ -4691,6 +4696,9 @@ export async function apply(ctx, config) {
     record.categoryEmoji = String(picked.categoryEmoji ?? '').slice(0, 8)
     rememberCheckinImage(picked.url)
     if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
+    if (typeof picked.hash === 'string' && picked.hash.length > 0) {
+      state.checkinImageHashes = [...state.checkinImageHashes.filter((item) => item !== picked.hash), picked.hash].slice(-2000)
+    }
     logger.info(`qq-free: 签到配图来自 ${picked.source} ${picked.width}x${picked.height}${record.character ? ` · ${record.character}` : record.categoryName ? ` · ${record.categoryName}` : ''}`)
     return { avatar: record.imageUrl, avatarSize: checkinAvatarSize(picked), avatarFile: record.imageFile }
   }
