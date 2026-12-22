@@ -3,7 +3,7 @@
  * 运行：node test/smoke.mjs
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, createPrivateKey, createPublicKey, sign as edSign, verify as edVerify } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -2247,6 +2247,48 @@ check('主网页可保存验证方式与入群禁言', remoteJvMethodSave.status
   && remoteJvMethodSave.json().joinVerify?.muteOnJoin === 'mute30d', JSON.stringify(remoteJvMethodSave.json()))
 check('主网页有验证方式与入群禁言控件', remotePageHtml2.includes('id="jvMethod"') && remotePageHtml2.includes('id="jvMuteOnJoin"'))
 await call('/qq-free/config', 'POST', { joinVerifyFailAction: 'kick', joinVerifyMethod: 'code', joinVerifyMuteOnJoin: 'none' })
+
+// ── Webhook 回调：地址验证（op=13）+ Ed25519 验签 + 事件转发 ──
+const hookKeys = (() => {
+  let seed = 'secret-for-test'
+  while (Buffer.byteLength(seed, 'utf8') < 32) seed += seed
+  const seedBuf = Buffer.from(seed, 'utf8').subarray(0, 32)
+  const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seedBuf]), format: 'der', type: 'pkcs8' })
+  return { privateKey, publicKey: createPublicKey(privateKey) }
+})()
+const hookValidation = await httpCall(`${remoteBase}/qqbot/webhook`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: { op: 13, d: { plain_token: 'PT-test-1', event_ts: '1725442341' } },
+})
+const hookValidationBody = hookValidation.json()
+check('Webhook 回调地址验证：返回正确 Ed25519 签名', hookValidation.status === 200
+  && hookValidationBody.plain_token === 'PT-test-1'
+  && edVerify(null, Buffer.from('1725442341PT-test-1'), hookKeys.publicKey, Buffer.from(String(hookValidationBody.signature ?? ''), 'hex')))
+const hookBad = await httpCall(`${remoteBase}/qqbot/webhook`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-signature-ed25519': '00'.repeat(64), 'x-signature-timestamp': '1' },
+  body: { t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'HOOKBAD' } },
+})
+check('Webhook 签名错误返回 401', hookBad.status === 401)
+const hookEventRaw = JSON.stringify({
+  op: 0, s: 1, id: 'INTERACTION_CREATE:hook-1', t: 'INTERACTION_CREATE',
+  d: {
+    id: 'hook-1', type: 11, scene: 'group', chat_type: 1,
+    group_openid: GROUP, group_member_openid: 'HOOKUSER',
+    data: { type: 11, resolved: { button_data: 'vf:hook', button_id: 'hook' } },
+  },
+})
+const hookTs = '1725442342'
+const hookSig = edSign(null, Buffer.from(`${hookTs}${hookEventRaw}`), hookKeys.privateKey).toString('hex')
+const beforeHookEvent = sent.length
+const hookEvent = await httpCall(`${remoteBase}/qqbot/webhook`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-signature-ed25519': hookSig, 'x-signature-timestamp': hookTs },
+  body: JSON.parse(hookEventRaw),
+})
+await sleep(200)
+check('Webhook 事件验签通过并转发到事件处理（按钮互动 ACK）', hookEvent.status === 200
+  && sent.slice(beforeHookEvent).some((item) => item.method === 'PUT' && item.target.endsWith('/interactions/hook-1')))
 
 // NapCat 只读同步：配置保存、未连接时明确报错
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: true, napcatWsUrl: 'ws://127.0.0.1:3999' })
