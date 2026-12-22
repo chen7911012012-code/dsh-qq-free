@@ -201,6 +201,18 @@ section{display:none}section.on{display:block}
       <label class="check"><input type="checkbox" id="verifyOn"> 在本群启用图片验证码验证</label>
       <p class="muted" id="verifyFailHint"></p>
       <div class="row" style="margin-top:8px">
+        <select id="verifyMethod" style="max-width:240px">
+          <option value="code">验证方式：发送数字（原方式）</option>
+          <option value="button">验证方式：点击按钮（图片+文字+6个数字按钮）</option>
+        </select>
+        <select id="verifyMuteOnJoin" style="max-width:230px">
+          <option value="none">新人入群后：不禁言</option>
+          <option value="mute30d">新人入群后：直接禁言 30 天</option>
+        </select>
+        <button class="sm" id="verifySettingsSave">申请修改验证方式</button>
+      </div>
+      <p class="muted">验证方式和入群禁言是全局设置：分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。发送数字方式下不会执行入群直接禁言。</p>
+      <div class="row" style="margin-top:8px">
         <select id="verifyFailAction" style="max-width:180px">
           <option value="kick">1. 踢出本群</option>
           <option value="mute">2. 禁言（自定义时长）</option>
@@ -426,7 +438,7 @@ function fmtJoinTime(value) {
     ? '违规处罚（违禁词 / 违规链接 / 违规脏话共用）：' + parts.join('，') + '。（次数由 DSH 面板 / 主网页设置，本页只显示）'
     : '违规处罚：未启用处罚（可在 DSH 面板 / 主网页设置违规几次禁言、几次踢出）。';
   const pending = data.pendingRequests || [];
-  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群', joinStar: 'GitHub star 入群审核', joinWhitelist: '名单链接自动同意入群' };
+  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群', joinStar: 'GitHub star 入群审核', joinWhitelist: '名单链接自动同意入群' };
   const FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
@@ -445,6 +457,10 @@ function fmtJoinTime(value) {
     if (item.kind === 'joinVerifyFail') {
       const mute = item.payload && item.payload.failAction === 'mute';
       return '修改验证失败处理（' + (mute ? ('禁言 ' + ((item.payload && item.payload.muteMinutes) || 60) + ' 分钟') : '踢出本群') + '）';
+    }
+    if (item.kind === 'joinVerifySettings') {
+      const p = item.payload || {};
+      return '修改验证方式（' + (p.method === 'button' ? '点击按钮' : '发送数字') + ' · 新人入群后' + (p.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言') + '）';
     }
     return KIND_LABELS[item.kind] || '功能申请';
   };
@@ -481,9 +497,15 @@ function fmtJoinTime(value) {
   if (verifyFailHint) {
     const failAction = data.joinVerify?.failAction === 'mute' ? 'mute' : 'kick';
     const muteMinutes = Number(data.joinVerify?.muteMinutes) || 60;
-    verifyFailHint.textContent = '当前失败处理：' + (failAction === 'mute' ? ('禁言 ' + muteMinutes + ' 分钟') : '踢出本群');
+    const method = data.joinVerify?.method === 'button' ? 'button' : 'code';
+    const muteOnJoin = data.joinVerify?.muteOnJoin === 'mute30d' ? 'mute30d' : 'none';
+    verifyFailHint.textContent = '当前验证方式：' + (method === 'button' ? '点击按钮（图片+文字+6个数字按钮）' : '发送数字')
+      + ' · 新人入群后：' + (muteOnJoin === 'mute30d' ? '直接禁言 30 天（验证通过自动解禁）' : '不禁言')
+      + ' · 失败处理：' + (failAction === 'mute' ? ('禁言 ' + muteMinutes + ' 分钟') : '踢出本群');
     if (document.activeElement !== $('verifyFailAction')) $('verifyFailAction').value = failAction;
     if (document.activeElement !== $('verifyFailMinutes')) $('verifyFailMinutes').value = muteMinutes;
+    if ($('verifyMethod') && document.activeElement !== $('verifyMethod')) $('verifyMethod').value = method;
+    if ($('verifyMuteOnJoin') && document.activeElement !== $('verifyMuteOnJoin')) $('verifyMuteOnJoin').value = muteOnJoin;
   }
   // 入群问答自动通过（本群）
   const joinAnswer = data.joinAnswer || {};
@@ -850,6 +872,10 @@ $('joinWhitelistProbeBtn').onclick = async () => {
   }
 };
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
+$('verifySettingsSave').onclick = () => act('join-verify-settings-save', {
+  method: $('verifyMethod').value === 'button' ? 'button' : 'code',
+  muteOnJoin: $('verifyMuteOnJoin').value === 'mute30d' ? 'mute30d' : 'none',
+});
 $('verifyFailSave').onclick = () => act('join-verify-fail-save', {
   failAction: $('verifyFailAction').value === 'mute' ? 'mute' : 'kick',
   muteMinutes: Number($('verifyFailMinutes').value) || 60,
