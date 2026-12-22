@@ -4262,19 +4262,29 @@ export async function apply(ctx, config) {
     scheduleVerification(entry)
     const target = { scope: 'group', openid: groupOpenid, name: '入群验证' }
     const failTip = joinVerifyFailAction() === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
-    // 按钮验证用「指令按钮」：点击后客户端自动发送 @机器人 + 数字，需要成员能发言。
-    // 所以按钮方式下也执行不了「入群直接禁言 30 天」（被禁言发不出消息，点按钮也没用）。
+    // 按钮类型：Webhook 已验证/已收到平台事件 → 回调按钮（点一下直接回调，不用发消息，可配合入群禁言）；
+    // 否则退回指令按钮（点一下客户端自动发送 @机器人 + 数字，需要成员能发言，不执行入群禁言）。
+    const useCallback = webhookActive === true
     if (method === 'button' && joinVerifyMuteOnJoin() === 'mute30d') {
-      appendLog({
-        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
-        text: `${name} 本次使用按钮验证（点击自动发送数字），不执行入群直接禁言 30 天；要入群禁言需等平台开通互动回调按钮`,
-        ok: true, kind: 'join-verify',
-      })
+      if (useCallback) {
+        const expireAt = await applyJoinMute(entry)
+        if (expireAt.length > 0) {
+          entry.mutedOnJoin = true
+          entry.muteExpiresAt = Date.parse(expireAt) || 0
+          persistState()
+        }
+      } else {
+        appendLog({
+          at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+          text: `${name} 本次使用指令按钮（点击自动发送数字），不执行入群直接禁言 30 天；Webhook 回调验证通过后会自动改用回调按钮并生效`,
+          ok: true, kind: 'join-verify',
+        })
+      }
     }
     if (method === 'button') {
       try {
-        await sendVerifyButtonMessage(entry, minutes, failTip)
-        appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证', text: `已向 ${name} 发送按钮验证消息（图片+文字+6个按钮，${minutes} 分钟）`, ok: true, kind: 'join-verify' })
+        await sendVerifyButtonMessage(entry, minutes, failTip, useCallback)
+        appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证', text: `已向 ${name} 发送按钮验证消息（${useCallback ? '回调按钮' : '指令按钮'}，图片+文字+6个按钮，${minutes} 分钟）`, ok: true, kind: 'join-verify' })
         return
       } catch (error) {
         logger.warn(`qq-free: 发送按钮验证消息失败，降级为回复数字 ${error instanceof Error ? error.message : String(error)}`)
