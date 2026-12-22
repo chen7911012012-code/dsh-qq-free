@@ -4339,8 +4339,6 @@ export async function apply(ctx, config) {
       const lifted = await liftJoinMute(entry)
       return { handled: true, reply: lifted ? '验证成功' : `验证成功，但解除入群禁言失败，请管理员手动解禁 ${verifiedName}。` }
     }
-    // 按钮验证方式：成员发别的消息不算失败（不撤回、不记错），只静默拦下等 TA 点按钮
-    if (entry.method === 'button') return { handled: true }
     // 只要不是正确的验证码，就撤回并记一次失败；失败两次踢出
     const recalled = await recallGroupMessage(groupOpenid, data.id)
     const failures = (Number(entry.failures) || 0) + 1
