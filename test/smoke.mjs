@@ -2004,10 +2004,10 @@ if (ws) {
   // 精选池是「好看」的唯一来源：池里有图时签到必须从池里抽，不许走网络图源
   check('签到优先从精选池取图（池里有图就不联网找图）', /^池子角色[AB]$/.test(String(stateRecord?.character ?? '')),
     JSON.stringify({ character: stateRecord?.character }))
-  const checkinUpload = sent.find((item) => item.target.endsWith('/v2/media-images/complete'))
+  const checkinUpload = sent.slice(beforeCheckin).find((item) => item.target.endsWith('/v2/media-images/complete'))
   check('签到配图先传成平台素材（不用公网图转存）', Boolean(checkinUpload)
     && /^[a-f0-9]{32}$/.test(String(checkinUpload.body?.md5 ?? '')), JSON.stringify(checkinUpload?.body))
-  const prepareCall = sent.find((item) => item.target.endsWith('/v2/media-images/prepare'))
+  const prepareCall = sent.slice(beforeCheckin).find((item) => item.target.endsWith('/v2/media-images/prepare'))
   check('素材申请带文件名/大小/类型/md5/sha1', Boolean(prepareCall)
     && /^checkin-/.test(String(prepareCall.body?.file_name ?? ''))
     && prepareCall.body?.content_type === 'image/png'
@@ -3672,6 +3672,8 @@ const settingsApprove = await call('/qq-free/group-requests', 'POST', { action: 
 check('同意后验证方式与入群禁言生效', settingsApprove.status === 200
   && settingsApprove.body.state.joinVerify.method === 'button'
   && settingsApprove.body.state.joinVerify.muteOnJoin === 'mute30d', JSON.stringify(settingsApprove.body.state.joinVerify))
+const gpVerifySettingsPage = (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text
+check('分群网页有验证方式与入群禁言控件', gpVerifySettingsPage.includes('id="verifyMethod"') && gpVerifySettingsPage.includes('id="verifyMuteOnJoin"'))
 await call('/qq-free/config', 'POST', { joinVerifyMethod: 'code', joinVerifyMuteOnJoin: 'none' })
 
 // 跳过本次人机验证：分群网页、主网页都能直接放行，不踢人
