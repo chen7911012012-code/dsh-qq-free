@@ -1862,7 +1862,7 @@ if (ws) {
   check('按钮验证消息：图片+文字+6个数字按钮合成一条', Boolean(btnMessage)
     && String(btnMessage.body.markdown?.content ?? '').includes('qqbot-media://image/')
     && btnMessage.body.markdown.content.includes('qqbot-at-user id="VERIFYBTN1"')
-    && btnMessage.body.markdown.content.includes('不用发消息')
+    && btnMessage.body.markdown.content.includes('点一下会自动发送验证码')
     && btnButtons.length === 6
     && (btnMessage.body.keyboard.content.rows || []).every((row) => (row.buttons || []).length <= 5))
   check('按钮数字互不重复、随机位置、恰好一个是正确验证码', btnCodes.length === 6 && new Set(btnCodes).size === 6
@@ -1870,52 +1870,35 @@ if (ws) {
     && btnOptions.filter((option) => option.correct === true).length === 1
     && btnOptions.find((option) => option.correct === true)?.code === btnEntry?.code
     && btnCodes.includes(btnEntry?.code)
-    && btnButtons.every((button) => button.action?.type === 1 && button.action?.permission?.type === 2),
+    && btnButtons.every((button) => button.action?.type === 2 && button.action?.enter === true
+      && button.action?.permission?.type === 2 && /^\d{6}$/.test(String(button.action?.data ?? ''))),
   JSON.stringify({ btnCodes, options: btnOptions.map((option) => option.correct) }))
   check('按钮验证消息上传了平台素材图', sent.slice(beforeBtn).some((item) => item.target.endsWith('/v2/media-images/prepare')))
-  const wrongOption = btnOptions.find((option) => option.correct !== true)
-  const beforeWrongBtn = sent.length
-  ws.emit({ op: 0, s: 41, t: 'INTERACTION_CREATE', id: 'INTERACTION_CREATE:inter-btn-1', d: {
-    id: 'inter-btn-1', type: 11, scene: 'group', chat_type: 1,
-    group_openid: GROUP, group_member_openid: 'VERIFYBTN1',
-    data: { type: 11, resolved: { button_data: `vf:${wrongOption?.id ?? ''}`, button_id: wrongOption?.id ?? '' } },
-  } })
-  await sleep(250)
-  const btnAck = sent.slice(beforeWrongBtn).find((item) => item.method === 'PUT' && item.target.endsWith('/interactions/inter-btn-1'))
-  const btnWrongReply = sent.slice(beforeWrongBtn).find((item) => item.method === 'POST' && item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.event_id === 'INTERACTION_CREATE:inter-btn-1')
-  check('点错按钮：先 ACK 互动，再用 event_id 回复', Boolean(btnAck) && btnAck.body?.code === 0 && Boolean(btnWrongReply) && String(btnWrongReply.body.content).includes('数字不对'))
-  check('点错一次不踢人', !sent.slice(beforeWrongBtn).some((item) => item.target.includes('/batch_remove_members')))
+  // 指令按钮：点击后客户端自动发送 @机器人 + 数字，走原来的回复数字验证（不走互动回调）
   const correctOption = btnOptions.find((option) => option.correct === true)
-  const beforeRightBtn = sent.length
-  ws.emit({ op: 0, s: 42, t: 'INTERACTION_CREATE', id: 'INTERACTION_CREATE:inter-btn-2', d: {
-    id: 'inter-btn-2', type: 11, scene: 'group', chat_type: 1,
-    group_openid: GROUP, group_member_openid: 'VERIFYBTN1',
-    data: { type: 11, resolved: { button_data: `vf:${correctOption?.id ?? ''}`, button_id: correctOption?.id ?? '' } },
-  } })
+  const beforeBtnPass = sent.length
+  ws.emit({ op: 0, s: 42, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-VERIFY-BTN-OK', content: `<qqbot-at-user id="BOT"/> ${correctOption?.code ?? ''}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFYBTN1', member_role: 'member' } } })
   await sleep(250)
-  const btnRightReply = sent.slice(beforeRightBtn).find((item) => item.method === 'POST' && item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.event_id === 'INTERACTION_CREATE:inter-btn-2')
-  check('点对按钮：验证通过、不用发消息', Boolean(btnRightReply) && String(btnRightReply.body.content).includes('验证通过'))
+  const btnPassReply = sent.slice(beforeBtnPass).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-VERIFY-BTN-OK')
+  check('点对按钮（自动发送数字）：验证通过', Boolean(btnPassReply) && String(btnPassReply.body.content).includes('验证成功'))
   check('点对按钮后验证记录清除', !(await call('/qq-free/state')).body.joinVerifications.some((item) => item.memberOpenid === 'VERIFYBTN1'))
 
-  // 新人入群直接禁言 30 天 + 按钮验证通过后自动解禁
+  // 按钮方式 + 入群禁言 30 天：指令按钮需要成员发消息，所以不执行入群直接禁言
   await call('/qq-free/config', 'POST', { joinVerifyMuteOnJoin: 'mute30d' })
   const beforeMuteJoin = sent.length
   ws.emit({ op: 0, s: 43, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYBTN2', username: '禁言按钮新人', member_role: 'member', timestamp: new Date().toISOString() } })
   await sleep(300)
-  const joinMuteCall = sent.slice(beforeMuteJoin).find((item) => item.method === 'POST' && item.target.includes('/restrict_chat_setting') && item.body?.members?.[0]?.op === 'add')
-  const joinMuteDelay = joinMuteCall ? Date.parse(joinMuteCall.body.members[0].mute_expire_at) - Date.now() : 0
-  check('新人入群直接禁言 30 天', Boolean(joinMuteCall) && joinMuteDelay > 29 * 24 * 60 * 60_000 && joinMuteDelay <= 30 * 24 * 60 * 60_000 + 60_000, String(joinMuteDelay))
   const muteBtnEntry = readVerifyEntry('VERIFYBTN2')
   const muteCorrect = (muteBtnEntry?.options || []).find((option) => option.correct === true)
-  const beforeLift = sent.length
-  ws.emit({ op: 0, s: 44, t: 'INTERACTION_CREATE', id: 'INTERACTION_CREATE:inter-btn-3', d: {
-    id: 'inter-btn-3', type: 11, scene: 'group', chat_type: 1,
-    group_openid: GROUP, group_member_openid: 'VERIFYBTN2',
-    data: { type: 11, resolved: { button_data: `vf:${muteCorrect?.id ?? ''}`, button_id: muteCorrect?.id ?? '' } },
-  } })
+  check('按钮方式下不执行入群直接禁言（指令按钮需要成员发消息）', !sent.slice(beforeMuteJoin).some((item) => item.method === 'POST'
+    && item.target.includes('/restrict_chat_setting') && item.body?.members?.[0]?.op === 'add'
+    && item.body.members[0].member_openid === 'VERIFYBTN2'))
+  const beforeBtnPass2 = sent.length
+  ws.emit({ op: 0, s: 44, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-VERIFY-BTN-OK2', content: `<qqbot-at-user id="BOT"/> ${muteCorrect?.code ?? ''}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFYBTN2', member_role: 'member' } } })
   await sleep(250)
-  const liftCall = sent.slice(beforeLift).find((item) => item.method === 'POST' && item.target.includes('/restrict_chat_setting') && item.body?.members?.[0]?.op === 'del')
-  check('按钮验证通过后自动解除入群禁言', Boolean(liftCall) && liftCall.body.members[0].member_openid === 'VERIFYBTN2')
+  const btnPassReply2 = sent.slice(beforeBtnPass2).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-VERIFY-BTN-OK2')
+  check('按钮方式下列表仍能通过（不需要解禁）', Boolean(btnPassReply2) && String(btnPassReply2.body.content).includes('验证成功')
+    && !sent.slice(beforeMuteJoin).some((item) => item.method === 'POST' && item.target.includes('/restrict_chat_setting') && item.body?.members?.[0]?.op === 'del'))
 
   // 发送数字方式下不执行「入群直接禁言」（否则成员被禁言后没法发言验证）
   await call('/qq-free/config', 'POST', { joinVerifyMethod: 'code', joinVerifyMuteOnJoin: 'mute30d' })
