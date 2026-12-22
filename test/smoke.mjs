@@ -591,7 +591,7 @@ if (ws) {
   await sleep(10)
   const identify = ws.sent.find((frame) => frame.op === 2)
   check('发送 Identify', identify?.d?.token === 'QQBot TOKEN')
-  check('订阅群成员与消息事件', identify?.d?.intents === ((1 << 24) | (1 << 25)), String(identify?.d?.intents))
+  check('订阅群成员、消息与按钮互动事件', identify?.d?.intents === ((1 << 24) | (1 << 25) | (1 << 26)), String(identify?.d?.intents))
   ws.emit({ op: 0, s: 1, t: 'READY', d: { session_id: 'S1' } })
   check('READY 后已连接', (await call('/qq-free/state')).body.chat.state === 'connected')
 
