@@ -11074,6 +11074,8 @@ export async function apply(ctx, config) {
         muteOnJoin: joinVerifyMuteOnJoin(),
         // 平台是否给了互动事件权限（按钮点击回调）；false 时按钮验证会自动改用发送数字
         interactionAvailable: chatChannel.status?.().interactionAvailable !== false,
+        // Webhook 回调地址是否已验证通过（通过后按钮会用回调按钮，不再需要成员发消息）
+        webhookActive: webhookActive === true,
       },
       inactiveCleanup: {
         enabled: liveConfig.inactiveCleanupEnabled === true,
