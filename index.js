@@ -9551,6 +9551,7 @@ export async function apply(ctx, config) {
           name: item.name,
           expiresAt: item.expiresAt ?? 0,
           deferred: item.deferred === true,
+          method: item.method === 'button' ? 'button' : 'code',
         })),
       members: state.members
         .filter((item) => item.groupOpenid === groupOpenid)
@@ -9613,6 +9614,8 @@ export async function apply(ctx, config) {
         globalEnabled: liveConfig.joinVerifyEnabled === true,
         failAction: joinVerifyFailAction(),
         muteMinutes: joinVerifyMuteMinutes(),
+        method: joinVerifyMethod(),
+        muteOnJoin: joinVerifyMuteOnJoin(),
       },
       cleanup: {
         enabled: liveConfig.inactiveCleanupEnabled === true && cleanupGroups.includes(groupOpenid),
@@ -9915,6 +9918,19 @@ export async function apply(ctx, config) {
         }),
       }
     }
+    if (action === 'join-verify-settings-save') {
+      // 验证方式 / 入群后是否禁言也是全局设置：分群网页提交申请，管理员同意后生效
+      return {
+        request: createGroupRequest({
+          groupOpenid,
+          kind: 'joinVerifySettings',
+          payload: {
+            method: body.method === 'button' ? 'button' : 'code',
+            muteOnJoin: body.muteOnJoin === 'mute30d' ? 'mute30d' : 'none',
+          },
+        }),
+      }
+    }
     if (action === 'manager-add' || action === 'manager-remove') {
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
       if (action === 'manager-add') {
@@ -10007,6 +10023,7 @@ export async function apply(ctx, config) {
     joinStar: 'GitHub star 入群审核',
     joinWhitelist: '名单链接自动同意入群',
     joinVerifyFail: '修改入群验证失败处理',
+    joinVerifySettings: '修改入群验证方式',
   }
 
   function groupRequestLabel(kind) {
@@ -10040,6 +10057,9 @@ export async function apply(ctx, config) {
       return `名单链接自动同意 · ${String(payload.url ?? '').slice(0, 200) || '（未填链接）'}${payload.enabled === true ? '' : '（关闭）'}`
     }
     if (request.kind === 'cleanup') return `开启清理 · ${payload.time || '03:00'} · 未发言 ${payload.days || 30} 天`
+    if (request.kind === 'joinVerifySettings') {
+      return `验证方式：${payload.method === 'button' ? '点击按钮' : '发送数字'} · 新人入群后：${payload.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言'}`
+    }
     return '开启'
   }
 
@@ -10161,6 +10181,13 @@ export async function apply(ctx, config) {
       saveConfigPatch({
         joinVerifyFailAction: payload.failAction === 'mute' ? 'mute' : 'kick',
         joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number(payload.muteMinutes) || 60)),
+      })
+      return
+    }
+    if (request.kind === 'joinVerifySettings') {
+      saveConfigPatch({
+        joinVerifyMethod: payload.method === 'button' ? 'button' : 'code',
+        joinVerifyMuteOnJoin: payload.muteOnJoin === 'mute30d' ? 'mute30d' : 'none',
       })
       return
     }
@@ -10941,7 +10968,7 @@ export async function apply(ctx, config) {
             work: String(item.work ?? ''),
           })),
       },
-      joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true })),
+      joinVerifications: state.joinVerifications.map((item) => ({ groupOpenid: item.groupOpenid, memberOpenid: item.memberOpenid, name: item.name, expiresAt: item.expiresAt ?? 0, deferred: item.deferred === true, method: item.method === 'button' ? 'button' : 'code' })),
       joinAnswers: state.joinAnswers,
       joinLevelRules: state.joinLevelRules,
       // 每个群的 GitHub star 审核配置（项目链接各自独立）
@@ -10981,6 +11008,8 @@ export async function apply(ctx, config) {
         groups: Array.isArray(liveConfig.joinVerifyGroups) ? liveConfig.joinVerifyGroups : [],
         failAction: joinVerifyFailAction(),
         muteMinutes: joinVerifyMuteMinutes(),
+        method: joinVerifyMethod(),
+        muteOnJoin: joinVerifyMuteOnJoin(),
       },
       inactiveCleanup: {
         enabled: liveConfig.inactiveCleanupEnabled === true,
