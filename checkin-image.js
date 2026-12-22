@@ -158,12 +158,13 @@ const BING_QUERIES = [
  *
  * 以前签到只发二次元角色图，类型太单一；现在每次签到随机轮换一个分类：
  * 二次元（原来的主力，有精选池 + 角色检索）、风景、猫猫、美食、插画、
- * 狗狗、星空、海边、花海、城市、游戏、国风、水彩、像素、萌宠。
+ * 狗狗、星空、海边、花海、城市、游戏、国风、水彩、像素、萌宠、
+ * 雪景、森林、日落、雨天、咖啡、甜品、海洋、飞鸟、蝴蝶、机甲、赛博、极光、秋天、植物、复古。
  * `weight` 是随机抽中的权重（二次元占比高一点，其它类型均分剩下的）。
  * 非二次元分类优先从精选池取图，池里没有时才用 `queries` 去 Bing 找。
  */
 export const CHECKIN_CATEGORIES = [
-  { id: 'anime', name: '二次元', emoji: '🎴', weight: 25 },
+  { id: 'anime', name: '二次元', emoji: '🎴', weight: 20 },
   {
     id: 'scenery', name: '风景', emoji: '🌿', weight: 5,
     queries: ['风景 壁纸 竖屏 高清 治愈', '自然风景 摄影 竖屏 壁纸'],
@@ -220,10 +221,70 @@ export const CHECKIN_CATEGORIES = [
     id: 'cute', name: '萌宠', emoji: '🐹', weight: 5,
     queries: ['仓鼠 兔子 萌宠 壁纸 竖屏 高清', 'cute rabbit hamster wallpaper vertical'],
   },
+  {
+    id: 'snow', name: '雪景', emoji: '❄️', weight: 5,
+    queries: ['雪景 壁纸 竖屏 高清', 'winter snow wallpaper vertical'],
+  },
+  {
+    id: 'forest', name: '森林', emoji: '🌲', weight: 5,
+    queries: ['森林 晨雾 壁纸 竖屏 高清', 'forest wallpaper vertical'],
+  },
+  {
+    id: 'sunset', name: '日落', emoji: '🌅', weight: 5,
+    queries: ['日落 晚霞 壁纸 竖屏 高清', 'sunset sky wallpaper vertical'],
+  },
+  {
+    id: 'rain', name: '雨天', emoji: '🌧', weight: 5,
+    queries: ['雨天 街景 壁纸 竖屏 高清', 'rainy day aesthetic wallpaper'],
+  },
+  {
+    id: 'coffee', name: '咖啡', emoji: '☕', weight: 5,
+    queries: ['咖啡 拉花 壁纸 竖屏 高清', 'coffee aesthetic wallpaper vertical'],
+  },
+  {
+    id: 'dessert', name: '甜品', emoji: '🍮', weight: 5,
+    queries: ['甜品 蛋糕 壁纸 竖屏 高清', 'dessert wallpaper vertical'],
+  },
+  {
+    id: 'whale', name: '海洋', emoji: '🐋', weight: 5,
+    queries: ['鲸鱼 海底 壁纸 竖屏 高清', 'whale underwater wallpaper vertical'],
+  },
+  {
+    id: 'bird', name: '飞鸟', emoji: '🐦', weight: 5,
+    queries: ['飞鸟 壁纸 竖屏 高清', 'bird photography wallpaper vertical'],
+  },
+  {
+    id: 'butterfly', name: '蝴蝶', emoji: '🦋', weight: 5,
+    queries: ['蝴蝶 壁纸 竖屏 高清', 'butterfly wallpaper vertical'],
+  },
+  {
+    id: 'mecha', name: '机甲', emoji: '🤖', weight: 5,
+    queries: ['机甲 壁纸 竖屏 高清', 'mecha wallpaper vertical'],
+  },
+  {
+    id: 'cyberpunk', name: '赛博', emoji: '🌃', weight: 5,
+    queries: ['赛博朋克 城市 壁纸 竖屏 高清', 'cyberpunk city wallpaper vertical'],
+  },
+  {
+    id: 'aurora', name: '极光', emoji: '🌠', weight: 5,
+    queries: ['极光 夜空 壁纸 竖屏 高清', 'aurora borealis wallpaper vertical'],
+  },
+  {
+    id: 'autumn', name: '秋天', emoji: '🍁', weight: 5,
+    queries: ['秋天 枫叶 壁纸 竖屏 高清', 'autumn leaves wallpaper vertical'],
+  },
+  {
+    id: 'plant', name: '植物', emoji: '🪴', weight: 5,
+    queries: ['多肉 植物 壁纸 竖屏 高清', 'plants aesthetic wallpaper vertical'],
+  },
+  {
+    id: 'retro', name: '复古', emoji: '📼', weight: 5,
+    queries: ['复古 海报 壁纸 竖屏 高清', 'retro aesthetic wallpaper vertical'],
+  },
 ]
 const CATEGORY_BY_ID = new Map(CHECKIN_CATEGORIES.map((category) => [category.id, category]))
 const DEFAULT_CATEGORY = CATEGORY_BY_ID.get('anime')
-/** 非二次元分类（风景/猫猫/美食/插画）横图也好看，不再强制竖构图。 */
+/** 非二次元分类横图也好看，不再强制竖构图。 */
 const LANDSCAPE_MIN_RATIO = 0.6
 
 /** 按权重随机抽一个分类；传了 avoid 就避开它（同一个人上次签到用过的类型）。 */
