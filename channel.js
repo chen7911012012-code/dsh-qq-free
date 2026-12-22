@@ -169,6 +169,9 @@ export function createChatChannel(deps) {
     lastEventType: '',
     lastFrameAt: null,
     lastEventSample: '',
+    // 互动事件（按钮回调）是否可用：网关拒绝 INTERACTION 意图时降级为 false
+    interactionAvailable: true,
+    lastInteractionAt: null,
   }
 
   function setStatus(patch) {
@@ -326,6 +329,7 @@ export function createChatChannel(deps) {
         const closeCode = Number(event?.code ?? 0)
         if ((closeCode === 4013 || closeCode === 4014) && (intents & INTENT_INTERACTION) !== 0) {
           intents &= ~INTENT_INTERACTION
+          setStatus({ interactionAvailable: false })
           logger.warn(`qq-free channel: 网关拒绝互动事件权限（${closeCode}），已去掉按钮回调订阅重连；按钮验证需要 QQ 开放平台开通互动能力`)
         }
         if (!running) {
@@ -495,6 +499,7 @@ export function createChatChannel(deps) {
     // 回复按钮回调要用事件外层完整 id 当 event_id（INTERACTION_CREATE:…），不能用 msg_id。
     if (type === 'INTERACTION_CREATE') {
       status.lastEventAt = new Date().toISOString()
+      status.lastInteractionAt = status.lastEventAt
       const interactionId = String(data.id ?? '').trim()
       const interactionType = Number(data.type ?? data.data?.type ?? 0)
       if (interactionType === 11 && interactionId.length > 0) {
