@@ -4067,7 +4067,7 @@ export async function apply(ctx, config) {
     entry.mediaImageId = String(uploaded.imageId ?? '')
     entry.mediaUrl = String(uploaded.url ?? '')
     const safeName = String(entry.name || '新成员').replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］'))
-    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内点击下方与图片里 6 位验证码相同的数字按钮完成验证（不用发消息）。${failTip}`
+    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内点击下方与图片里 6 位验证码相同的数字按钮完成验证（不用发消息）；如果按钮点不了，请 @机器人 回复图片里的 6 位验证码。${failTip}`
     const markdown = `![验证码 #320px #128px](${uploaded.url})\n\n${content}`
     const response = await fetch(`${base}/v2/groups/${encodeURIComponent(entry.groupOpenid)}/messages`, {
       method: 'POST',
@@ -4388,6 +4388,10 @@ export async function apply(ctx, config) {
     const buttonData = String(resolved.button_data ?? '')
     const buttonId = String(resolved.button_id ?? '')
     const optionId = buttonData.startsWith('vf:') ? buttonData.slice(3) : buttonId
+    appendLog({
+      at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+      text: `收到按钮点击：成员 ${memberOpenid.slice(-6)}，按钮 ${optionId || '（空）'}`, ok: true, kind: 'join-verify',
+    })
     if (optionId.length === 0) return null
     const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     if (!entry) {
