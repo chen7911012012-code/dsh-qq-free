@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { qqAvatarUrl } from '../napcat.js'
 import { extractQQNumbers } from '../join-whitelist.js'
-import { assessCandidate, checkPresentable, portraitOk, styleScore } from '../checkin-image.js'
+import { assessCandidate, checkPresentable, pickCheckinImage, portraitOk, styleScore } from '../checkin-image.js'
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
 process.env.DSH_PROFILE_DIR = dataRoot
@@ -252,6 +252,17 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(whitelistText, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } })
   }
   // 签到图源：一次给 6 张新图，模拟「每次都能找到没用过的图」
+  if (target.startsWith('https://www.bing.com/images/async')) {
+    // 联网搜索：返回一张能被下载校验的假图直链，验证「默认联网找新图」这条路
+    imageSeq += 1
+    const link = `https://img.example.com/online/${imageSeq}.png`
+    return new Response(`<a class="iusc" m='{"murl":"${link}"}'></a>`, { status: 200, headers: { 'content-type': 'text/html' } })
+  }
+  if (target.startsWith('https://img.example.com/online/')) {
+    const hit = /online\/(\d+)\.png$/.exec(target)
+    const batch = Number(hit?.[1] ?? 1)
+    return new Response(fakePng(900 + batch, 1400 + batch), { status: 200, headers: { 'content-type': 'image/png', 'content-length': '33' } })
+  }
   if (target.startsWith('https://nekos.best/api/v2/neko?amount=')) {
     imageSeq += 1
     const results = Array.from({ length: 6 }, (_, index) => ({
