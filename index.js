@@ -4248,14 +4248,14 @@ export async function apply(ctx, config) {
     scheduleVerification(entry)
     const target = { scope: 'group', openid: groupOpenid, name: '入群验证' }
     const failTip = joinVerifyFailAction() === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
-    // 新人入群直接禁言 30 天：只有按钮方式能配合（发送数字方式被禁言后没法发言验证）
+    // 按钮验证用「指令按钮」：点击后客户端自动发送 @机器人 + 数字，需要成员能发言。
+    // 所以按钮方式下也执行不了「入群直接禁言 30 天」（被禁言发不出消息，点按钮也没用）。
     if (method === 'button' && joinVerifyMuteOnJoin() === 'mute30d') {
-      const expireAt = await applyJoinMute(entry)
-      if (expireAt.length > 0) {
-        entry.mutedOnJoin = true
-        entry.muteExpiresAt = Date.parse(expireAt) || 0
-        persistState()
-      }
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+        text: `${name} 本次使用按钮验证（点击自动发送数字），不执行入群直接禁言 30 天；要入群禁言需等平台开通互动回调按钮`,
+        ok: true, kind: 'join-verify',
+      })
     }
     if (method === 'button') {
       try {
