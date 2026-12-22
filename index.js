@@ -3775,6 +3775,38 @@ export async function apply(ctx, config) {
     return `${groupOpenid}:${memberOpenid}`
   }
 
+  /** 入群验证方式：code=群里回复数字（原有），button=点击消息里的数字按钮（新）。 */
+  function joinVerifyMethod() {
+    return liveConfig.joinVerifyMethod === 'button' ? 'button' : 'code'
+  }
+
+  /** 新人入群后是否先禁言 30 天（仅按钮验证方式生效；验证通过自动解禁）。 */
+  function joinVerifyMuteOnJoin() {
+    return liveConfig.joinVerifyMuteOnJoin === 'mute30d' ? 'mute30d' : 'none'
+  }
+
+  /** 入群验证图片先传到平台素材库，用完释放（避免占满 100 张配额）。 */
+  function releaseVerifyImage(entry) {
+    const imageId = String(entry.mediaImageId ?? '')
+    if (imageId.length === 0) return
+    entry.mediaImageId = ''
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const token = await getAccessToken(liveConfig)
+          await deleteMarkdownImage({
+            apiBase: String(liveConfig.apiBase || 'https://api.sgroup.qq.com'),
+            token,
+            imageId,
+          })
+        } catch {
+          // 素材删除失败不影响验证结果，90 天后平台会自动清理
+        }
+      })()
+    }, 60_000)
+    timer.unref?.()
+  }
+
   function clearVerification(entry) {
     const key = verificationKey(entry.groupOpenid, entry.memberOpenid)
     const timer = verificationTimers.get(key)
@@ -3782,6 +3814,7 @@ export async function apply(ctx, config) {
     verificationTimers.delete(key)
     state.joinVerifications = state.joinVerifications.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
     persistState()
+    releaseVerifyImage(entry)
     if (entry.imagePath) {
       try { unlinkSync(entry.imagePath) } catch { /* ignore */ }
     }
@@ -3841,10 +3874,12 @@ export async function apply(ctx, config) {
     if (action === 'mute') {
       const minutes = joinVerifyMuteMinutes()
       const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
+      // 入群时已经按「直接禁言 30 天」处理过的话，失败处罚不能把它缩短
+      const keepUntil = entry.mutedOnJoin === true ? (Number(entry.muteExpiresAt) || 0) : 0
       const member = {
         op: 'add',
         member_openid: entry.memberOpenid,
-        mute_expire_at: new Date(Date.now() + minutes * 60_000).toISOString(),
+        mute_expire_at: new Date(Math.max(Date.now() + minutes * 60_000, keepUntil)).toISOString(),
       }
       try {
         await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [member] })
@@ -3966,6 +4001,155 @@ export async function apply(ctx, config) {
     })
   }
 
+  /**
+   * 生成 6 个互不重复的 6 位数字按钮选项：其中恰好一个是正确验证码，
+   * 其余 5 个随机生成，最后整体打乱位置（位置随机，不暴露哪个是对的）。
+   */
+  function makeVerifyOptions(code) {
+    const numbers = new Set([String(code)])
+    while (numbers.size < 6) numbers.add(String(randomInt(100000, 1000000)))
+    const usedIds = new Set()
+    const options = [...numbers].map((value) => {
+      let id = ''
+      do {
+        id = `b${randomInt(100000, 999999)}${randomInt(100000, 999999)}`
+      } while (usedIds.has(id))
+      usedIds.add(id)
+      return { id, code: value, correct: value === String(code) }
+    })
+    for (let index = options.length - 1; index > 0; index -= 1) {
+      const swap = randomInt(0, index + 1)
+      const temp = options[index]
+      options[index] = options[swap]
+      options[swap] = temp
+    }
+    return options
+  }
+
+  /** 把 6 个数字选项拼成 QQ 消息按钮（每行 3 个，共 2 行；点击回传 action.type=1）。 */
+  function verifyKeyboard(options) {
+    const toButton = (option) => ({
+      id: option.id,
+      render_data: {
+        label: option.code,
+        visited_label: option.code,
+        style: 1,
+      },
+      action: {
+        type: 1,
+        permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
+        data: `vf:${option.id}`,
+        unsupport_tips: '请升级 QQ 客户端后点击按钮验证',
+      },
+    })
+    const rows = []
+    for (let index = 0; index < options.length; index += 3) {
+      rows.push({ buttons: options.slice(index, index + 3).map(toButton) })
+    }
+    return { content: { rows } }
+  }
+
+  /**
+   * 按钮验证：图片 + 文字 + 6 个数字按钮合成一条 Markdown 消息。
+   * 图片先上传到平台素材库拿 qqbot-media:// 引用（公网图床容易被平台转存失败）。
+   */
+  async function sendVerifyButtonMessage(entry, minutes, failTip) {
+    const cfg = liveConfig
+    const token = await getAccessToken(cfg)
+    const base = String(cfg.apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
+    const uploaded = await uploadMarkdownImage({
+      apiBase: base,
+      token,
+      data: readFileSync(entry.imagePath),
+      fileName: `verify-${String(entry.memberOpenid).slice(-8)}.png`,
+      contentType: 'image/png',
+    })
+    entry.mediaImageId = String(uploaded.imageId ?? '')
+    entry.mediaUrl = String(uploaded.url ?? '')
+    const safeName = String(entry.name || '新成员').replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］'))
+    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内点击下方与图片里 6 位验证码相同的数字按钮完成验证（不用发消息）。${failTip}`
+    const markdown = `![验证码 #320px #128px](${uploaded.url})\n\n${content}`
+    const response = await fetch(`${base}/v2/groups/${encodeURIComponent(entry.groupOpenid)}/messages`, {
+      method: 'POST',
+      headers: { authorization: `QQBot ${token}`, 'content-type': 'application/json', 'user-agent': 'dsh-qq-free/1.9' },
+      body: JSON.stringify({
+        msg_type: 2,
+        markdown: { content: markdown, force_verify_image_resource: true },
+        keyboard: verifyKeyboard(entry.options),
+      }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const raw = await response.text()
+    let body = null
+    try { body = JSON.parse(raw) } catch { body = null }
+    if (!response.ok) {
+      const code = body && (body.code ?? body.err_code)
+      const message = (body && body.message) || raw.slice(0, 200) || response.statusText
+      throw new Error(`按钮验证消息发送失败：HTTP ${response.status} ${message}${code !== undefined ? `（平台错误码 ${code}）` : ''}`)
+    }
+    const messageId = body && typeof body.id === 'string' ? body.id : ''
+    if (messageId.length > 0) {
+      rememberOfficialGroupMessage({
+        groupOpenid: entry.groupOpenid,
+        messageId,
+        refIndex: body && typeof body.ext_info?.ref_idx === 'string' ? body.ext_info.ref_idx : '',
+        username: '机器人',
+        content: `[入群验证] ${entry.options.map((option) => option.code).join(' / ')}`,
+        timestamp: new Date().toISOString(),
+      })
+    }
+    const target = { scope: 'group', openid: entry.groupOpenid, name: '入群验证' }
+    state.usage[`${todayKey()}|${targetKey(target)}`] = usageFor(target) + 1
+    return { messageId, refIdx: body?.ext_info?.ref_idx ?? '' }
+  }
+
+  /** 新人入群直接禁言 30 天（按钮验证配套）：失败不阻塞验证，只写日志。 */
+  async function applyJoinMute(entry) {
+    const minutes = 30 * 24 * 60
+    const expireAt = new Date(Date.now() + minutes * 60_000).toISOString()
+    const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
+    const member = { op: 'add', member_openid: entry.memberOpenid, mute_expire_at: expireAt }
+    try {
+      await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [member] })
+      return expireAt
+    } catch (error) {
+      // 该成员已有禁言记录时平台对 add 会报错，退一步用 update（与验证失败禁言同样的处理）
+      try {
+        await groupApi('POST', `${groupPath}/restrict_chat_setting`, { members: [{ ...member, op: 'update' }] })
+        return expireAt
+      } catch (retryError) {
+        const detail = retryError instanceof Error ? retryError.message : String(retryError)
+        logger.warn(`qq-free: 入群直接禁言 30 天失败 ${detail}`)
+        appendLog({
+          at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
+          text: `${entry.name || entry.memberOpenid} 入群直接禁言 30 天失败：${detail}`,
+          ok: false, kind: 'join-verify', error: detail,
+        })
+        return ''
+      }
+    }
+  }
+
+  /** 验证通过后解除入群时的 30 天禁言。 */
+  async function liftJoinMute(entry) {
+    if (entry.mutedOnJoin !== true) return true
+    try {
+      await groupApi('POST', `/v2/groups/${encodeURIComponent(entry.groupOpenid)}/restrict_chat_setting`, {
+        members: [{ op: 'del', member_openid: entry.memberOpenid, mute_expire_at: '' }],
+      })
+      return true
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      logger.warn(`qq-free: 解除入群禁言失败 ${detail}`)
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
+        text: `${entry.name || entry.memberOpenid} 验证通过，但解除入群禁言失败：${detail}`,
+        ok: false, kind: 'join-verify', error: detail,
+      })
+      return false
+    }
+  }
+
   async function startJoinVerification(data, options = {}) {
     const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
@@ -3986,7 +4170,9 @@ export async function apply(ctx, config) {
       return
     }
     const name = String(data.username ?? data.member_nickname ?? '新成员')
-    if (options.skipMuteCheck !== true && await isGroupAllMuted(groupOpenid)) {
+    // 按钮验证不需要成员发言，所以群全员禁言时也不用延后；只有「发送数字」才需要等禁言结束
+    const method = joinVerifyMethod()
+    if (method === 'code' && options.skipMuteCheck !== true && await isGroupAllMuted(groupOpenid)) {
       state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== groupOpenid || item.memberOpenid !== memberOpenid)
       state.joinVerifications.push({
         groupOpenid,
@@ -4013,6 +4199,7 @@ export async function apply(ctx, config) {
       const timer = verificationTimers.get(key)
       if (timer !== undefined) clearTimeout(timer)
       verificationTimers.delete(key)
+      releaseVerifyImage(old)
     }
     const code = String(Math.floor(100000 + Math.random() * 900000))
     const minutes = Number(options.minutes) || 2
@@ -4032,14 +4219,41 @@ export async function apply(ctx, config) {
       imagePath,
       minutes,
       expiresAt: Date.now() + minutes * 60_000,
+      method,
+      // 按钮方式：6 个不重复的 6 位数字，其中一个是正确验证码（位置随机）
+      options: method === 'button' ? makeVerifyOptions(code) : [],
+      mutedOnJoin: false,
+      muteExpiresAt: 0,
     }
     state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== groupOpenid || item.memberOpenid !== memberOpenid)
     state.joinVerifications.push(entry)
     persistState()
     scheduleVerification(entry)
     const target = { scope: 'group', openid: groupOpenid, name: '入群验证' }
+    const failTip = joinVerifyFailAction() === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
+    // 新人入群直接禁言 30 天：只有按钮方式能配合（发送数字方式被禁言后没法发言验证）
+    if (method === 'button' && joinVerifyMuteOnJoin() === 'mute30d') {
+      const expireAt = await applyJoinMute(entry)
+      if (expireAt.length > 0) {
+        entry.mutedOnJoin = true
+        entry.muteExpiresAt = Date.parse(expireAt) || 0
+        persistState()
+      }
+    }
+    if (method === 'button') {
+      try {
+        await sendVerifyButtonMessage(entry, minutes, failTip)
+        appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证', text: `已向 ${name} 发送按钮验证消息（图片+文字+6个按钮，${minutes} 分钟）`, ok: true, kind: 'join-verify' })
+        return
+      } catch (error) {
+        logger.warn(`qq-free: 发送按钮验证消息失败，降级为回复数字 ${error instanceof Error ? error.message : String(error)}`)
+        appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证', text: `${name} 按钮验证消息发送失败，已降级为回复数字`, ok: false, error: error instanceof Error ? error.message : String(error), kind: 'join-verify' })
+        entry.method = 'code'
+        entry.options = []
+        persistState()
+      }
+    }
     try {
-      const failTip = joinVerifyFailAction() === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
       await sendText(target,
         `欢迎 ${name} 加入本群！请在 ${minutes} 分钟内 @机器人 回复图片中的 6 位验证码。${failTip}`,
         { mention: memberOpenid, kind: 'join-verify', ignoreDailyLimit: true })
