@@ -4032,11 +4032,11 @@ export async function apply(ctx, config) {
 
   /**
    * 把 6 个数字选项拼成 QQ 消息按钮（每行 3 个，共 2 行）。
-   * 用「指令按钮」（action.type=2 + enter=true）：点一下客户端自动发送 @机器人 + 这个数字，
-   * 不走互动回调（INTERACTION_CREATE），所以不需要平台给机器人开互动权限；
-   * 点对数字就由原来的回复数字验证流程通过。
+   * - useCallback=true：回调按钮（action.type=1），点一下平台推 INTERACTION_CREATE（需要 Webhook/互动事件已开通）；
+   * - useCallback=false：指令按钮（action.type=2 + enter=true），点一下客户端自动发送 @机器人 + 这个数字，
+   *   不走互动回调，作为没开互动权限时的兜底。
    */
-  function verifyKeyboard(options) {
+  function verifyKeyboard(options, useCallback = false) {
     const toButton = (option) => ({
       id: option.id,
       render_data: {
@@ -4044,14 +4044,21 @@ export async function apply(ctx, config) {
         visited_label: option.code,
         style: 1,
       },
-      action: {
-        type: 2,
-        permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
-        data: option.code,
-        enter: true,
-        reply: true,
-        unsupport_tips: '请升级 QQ 客户端后点击按钮验证',
-      },
+      action: useCallback
+        ? {
+          type: 1,
+          permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
+          data: `vf:${option.id}`,
+          unsupport_tips: '请升级 QQ 客户端后点击按钮验证',
+        }
+        : {
+          type: 2,
+          permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
+          data: option.code,
+          enter: true,
+          reply: true,
+          unsupport_tips: '请升级 QQ 客户端后点击按钮验证',
+        },
     })
     const rows = []
     for (let index = 0; index < options.length; index += 3) {
