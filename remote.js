@@ -24,6 +24,25 @@ function tokenMatches(expected, supplied) {
   }
 }
 
+/** 读原始请求体（webhook 验签必须用原文，不能重新序列化 JSON）。 */
+function readRawBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > MAX_BODY) {
+        reject(new Error('请求体过大'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = []
@@ -101,7 +120,7 @@ function html(req, res, status, body, cacheable = true) {
 import { REMOTE_PAGE } from './remote-page.js'
 import { renderGroupPage } from './group-page.js'
 
-export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, qaEntries, groupPage, checkinImage, assets, logger }) {
+export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, qaEntries, groupPage, checkinImage, assets, logger, webhook }) {
   let server = null
   let boundPort = null
   let lastError = ''
@@ -144,6 +163,22 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
 
   async function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://localhost')
+    // QQ 开放平台 Webhook 回调（不带 token）：平台验证回调地址用 op=13，事件推送要验签
+    if (req.method === 'POST' && url.pathname === '/qqbot/webhook') {
+      if (typeof webhook !== 'function') {
+        json(res, 404, { ok: false, error: 'webhook not enabled' })
+        return
+      }
+      try {
+        const rawBody = await readRawBody(req)
+        const result = await webhook(rawBody, req.headers)
+        json(res, result.status, result.body)
+      } catch (error) {
+        logger.warn(`qq-free remote: webhook 处理失败 ${error instanceof Error ? error.message : String(error)}`)
+        json(res, 500, { ok: false, error: 'webhook error' })
+      }
+      return
+    }
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       // 分群网页 token 也能直接拼在首页地址后面（?token=xxx），跳到对应分群网页，
       // 这样群友只要记住一个域名，输 token 就行，不用记 /g/ 路径。
