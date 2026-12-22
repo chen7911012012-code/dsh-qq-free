@@ -4071,7 +4071,7 @@ export async function apply(ctx, config) {
    * 按钮验证：图片 + 文字 + 6 个数字按钮合成一条 Markdown 消息。
    * 图片先上传到平台素材库拿 qqbot-media:// 引用（公网图床容易被平台转存失败）。
    */
-  async function sendVerifyButtonMessage(entry, minutes, failTip) {
+  async function sendVerifyButtonMessage(entry, minutes, failTip, useCallback = false) {
     const cfg = liveConfig
     const token = await getAccessToken(cfg)
     const base = String(cfg.apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
@@ -4085,7 +4085,10 @@ export async function apply(ctx, config) {
     entry.mediaImageId = String(uploaded.imageId ?? '')
     entry.mediaUrl = String(uploaded.url ?? '')
     const safeName = String(entry.name || '新成员').replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］'))
-    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内点击下方与图片里 6 位验证码相同的数字按钮（点一下会自动发送验证码，不用手动输入）；也可以直接 @机器人 回复图片里的 6 位验证码。${failTip}`
+    const tip = useCallback
+      ? '点击下方与图片里 6 位验证码相同的数字按钮完成验证（不用发消息）。'
+      : '点击下方与图片里 6 位验证码相同的数字按钮（点一下会自动发送验证码，不用手动输入）；也可以直接 @机器人 回复图片里的 6 位验证码。'
+    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内${tip}${failTip}`
     const markdown = `![验证码 #320px #128px](${uploaded.url})\n\n${content}`
     const response = await fetch(`${base}/v2/groups/${encodeURIComponent(entry.groupOpenid)}/messages`, {
       method: 'POST',
@@ -4093,7 +4096,7 @@ export async function apply(ctx, config) {
       body: JSON.stringify({
         msg_type: 2,
         markdown: { content: markdown, force_verify_image_resource: true },
-        keyboard: verifyKeyboard(entry.options),
+        keyboard: verifyKeyboard(entry.options, useCallback),
       }),
       signal: AbortSignal.timeout(20_000),
     })
