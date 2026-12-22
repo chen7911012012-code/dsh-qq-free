@@ -4170,8 +4170,18 @@ export async function apply(ctx, config) {
       return
     }
     const name = String(data.username ?? data.member_nickname ?? '新成员')
-    // 按钮验证不需要成员发言，所以群全员禁言时也不用延后；只有「发送数字」才需要等禁言结束
-    const method = joinVerifyMethod()
+    // 按钮验证不需要成员发言，所以群全员禁言时也不用延后；只有「发送数字」才需要等禁言结束。
+    // 如果网关已经降级（平台没开通互动事件权限），按钮点击收不到，自动改用发送数字，避免成员被禁言后无路可走。
+    const configuredMethod = joinVerifyMethod()
+    const interactionAvailable = chatChannel.status?.().interactionAvailable !== false
+    const method = configuredMethod === 'button' && interactionAvailable ? 'button' : 'code'
+    if (configuredMethod === 'button' && !interactionAvailable) {
+      appendLog({
+        at: new Date().toISOString(), scope: 'system', name: '入群验证',
+        text: 'QQ 平台未开通互动事件权限（按钮回调），按钮验证已自动改为发送数字；请在 QQ 开放平台开通「消息按钮/互动事件」后再用按钮方式',
+        ok: false, kind: 'join-verify',
+      })
+    }
     if (method === 'code' && options.skipMuteCheck !== true && await isGroupAllMuted(groupOpenid)) {
       state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== groupOpenid || item.memberOpenid !== memberOpenid)
       state.joinVerifications.push({
@@ -4202,7 +4212,7 @@ export async function apply(ctx, config) {
       releaseVerifyImage(old)
     }
     const code = String(Math.floor(100000 + Math.random() * 900000))
-    const minutes = Number(options.minutes) || 2
+    const minutes = Number(options.minutes) || (method === 'button' ? 5 : 2)
     const dir = join(DATA_DIR, 'verifications')
     mkdirSync(dir, { recursive: true })
     const imagePath = join(dir, `${groupOpenid}-${memberOpenid}.png`)
