@@ -369,6 +369,19 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         <div class="muted">生效群（不选 = 全部群）</div>
         <div class="checks" id="jvGroups"></div>
         <div class="row">
+          <select id="jvMethod">
+            <option value="code">验证方式：发送数字（原方式）</option>
+            <option value="button">验证方式：点击按钮（图片+文字+6个数字按钮）</option>
+          </select>
+        </div>
+        <div class="row">
+          <select id="jvMuteOnJoin">
+            <option value="none">新人入群后：不禁言（原方式）</option>
+            <option value="mute30d">新人入群后：直接禁言 30 天（验证通过自动解禁）</option>
+          </select>
+        </div>
+        <div class="muted" id="jvMethodHint"></div>
+        <div class="row">
           <select id="jvFailAction">
             <option value="kick">1. 验证失败踢出本群</option>
             <option value="mute">2. 验证失败禁言</option>
@@ -783,7 +796,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
   }
   var REQUEST_KIND_LABELS = {
-    features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理',
+    features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式',
     cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎',
     manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群',
     joinStar: '开启 GitHub star 审核',
@@ -1579,6 +1592,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       renderChecks($('jvGroups'), state.joinVerify.groups || [], 'data-jv-group')
       if (document.activeElement !== $('jvFailAction')) $('jvFailAction').value = state.joinVerify.failAction === 'mute' ? 'mute' : 'kick'
       if (document.activeElement !== $('jvFailMinutes')) $('jvFailMinutes').value = Number(state.joinVerify.muteMinutes) || 60
+      if (document.activeElement !== $('jvMethod')) $('jvMethod').value = state.joinVerify.method === 'button' ? 'button' : 'code'
+      if (document.activeElement !== $('jvMuteOnJoin')) $('jvMuteOnJoin').value = state.joinVerify.muteOnJoin === 'mute30d' ? 'mute30d' : 'none'
+      $('jvMethodHint').textContent = state.joinVerify.method === 'button'
+        ? '按钮方式：6 个不重复的 6 位数字按钮，其中一个是图片里的正确验证码，位置随机；新成员点对即通过、不用发消息。'
+        : '发送数字：新成员 @机器人 回复图片里的 6 位验证码；此方式下不会执行「入群直接禁言」。'
     }
     var verifyList = $('verifyList')
     verifyList.innerHTML = ''
@@ -1894,6 +1912,9 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (req.kind === 'cleanup') return '开启清理 · ' + (p.time || '03:00') + ' · 未发言 ' + (p.days || 30) + ' 天'
     if (req.kind === 'joinVerifyFail') {
       return p.failAction === 'mute' ? '验证失败改为禁言 ' + (p.muteMinutes || 60) + ' 分钟' : '验证失败改为踢出本群'
+    }
+    if (req.kind === 'joinVerifySettings') {
+      return '验证方式改为' + (p.method === 'button' ? '点击按钮' : '发送数字') + ' · 新人入群后' + (p.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言')
     }
     return '开启'
   }
@@ -2439,6 +2460,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       joinVerifyGroups: readChecks($('jvGroups'), 'data-jv-group'),
       joinVerifyFailAction: $('jvFailAction').value,
       joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number($('jvFailMinutes').value) || 60)),
+      joinVerifyMethod: $('jvMethod').value === 'button' ? 'button' : 'code',
+      joinVerifyMuteOnJoin: $('jvMuteOnJoin').value === 'mute30d' ? 'mute30d' : 'none',
     }, 'jvNotice', '已保存验证设置')
   }
   $('jvCancel').onclick = function () {
