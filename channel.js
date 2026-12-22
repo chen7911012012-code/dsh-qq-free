@@ -1246,6 +1246,11 @@ export function createChatChannel(deps) {
     status() {
       return { ...status }
     },
+    /** Webhook 模式收到平台事件时，复用和 WebSocket 完全相同的事件分发逻辑。 */
+    async ingestEvent(type, data, eventId = '') {
+      const token = await getAccessToken()
+      await handleDispatch(type, data, { eventId: String(eventId ?? ''), token })
+    },
     lastHelloAt() {
       return lastHelloAt
     },
