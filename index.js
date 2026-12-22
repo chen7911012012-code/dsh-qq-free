@@ -4074,7 +4074,7 @@ export async function apply(ctx, config) {
     entry.mediaImageId = String(uploaded.imageId ?? '')
     entry.mediaUrl = String(uploaded.url ?? '')
     const safeName = String(entry.name || '新成员').replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］'))
-    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内点击下方与图片里 6 位验证码相同的数字按钮完成验证（不用发消息）；如果按钮点不了，请 @机器人 回复图片里的 6 位验证码。${failTip}`
+    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内点击下方与图片里 6 位验证码相同的数字按钮（点一下会自动发送验证码，不用手动输入）；也可以直接 @机器人 回复图片里的 6 位验证码。${failTip}`
     const markdown = `![验证码 #320px #128px](${uploaded.url})\n\n${content}`
     const response = await fetch(`${base}/v2/groups/${encodeURIComponent(entry.groupOpenid)}/messages`, {
       method: 'POST',
@@ -4327,7 +4327,12 @@ export async function apply(ctx, config) {
       await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 2 分钟内完成验证`)
       return { handled: true }
     }
-    const text = String(data.content ?? '').replace(/<@!?[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    const text = String(data.content ?? '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
     if (text === entry.code) {
       const verifiedName = entry.name || '新成员'
       clearVerification(entry)
