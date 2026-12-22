@@ -310,6 +310,8 @@ window.__ModuleLoader__.load({
       const [jvGroups, setJvGroups] = useState([])
       const [jvFailAction, setJvFailAction] = useState('kick')
       const [jvMuteMinutes, setJvMuteMinutes] = useState(60)
+      const [jvMethod, setJvMethod] = useState('code')
+      const [jvMuteOnJoin, setJvMuteOnJoin] = useState('none')
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
       const [joinDetectSource, setJoinDetectSource] = useState('official')
@@ -472,6 +474,8 @@ window.__ModuleLoader__.load({
           setJvGroups(Array.isArray(data.joinVerify.groups) ? data.joinVerify.groups : [])
           setJvFailAction(data.joinVerify.failAction === 'mute' ? 'mute' : 'kick')
           setJvMuteMinutes(Number(data.joinVerify.muteMinutes) || 60)
+          setJvMethod(data.joinVerify.method === 'button' ? 'button' : 'code')
+          setJvMuteOnJoin(data.joinVerify.muteOnJoin === 'mute30d' ? 'mute30d' : 'none')
         }
         if (napcatEnabled === null && data.napcat) {
           setNapcatEnabled(data.napcat.enabled === true)
@@ -1127,6 +1131,8 @@ window.__ModuleLoader__.load({
           joinVerifyGroups: jvGroups,
           joinVerifyFailAction: jvFailAction === 'mute' ? 'mute' : 'kick',
           joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number(jvMuteMinutes) || 60)),
+          joinVerifyMethod: jvMethod === 'button' ? 'button' : 'code',
+          joinVerifyMuteOnJoin: jvMuteOnJoin === 'mute30d' ? 'mute30d' : 'none',
         }))
         if (result !== null) flash('ok', '入群验证设置已保存。')
       }
@@ -2935,7 +2941,7 @@ window.__ModuleLoader__.load({
             h(Card, {
               title: '入群人机验证',
               wide: true,
-              hint: '只在勾选的群生效：新成员入群后 @他 发送随机验证码，2 分钟内 @机器人 回复正确验证码通过；超时或回复错误按下面的「验证失败处理」执行（踢出本群或禁言自定义时长）。',
+              hint: '只在勾选的群生效：新成员入群后 @他 发送验证。可选「发送数字」（原方式：2 分钟内 @机器人 回复图片里的 6 位验证码）或「点击按钮」（一条消息同时带图片、文字和 6 个随机数字按钮，点对即通过、不用发消息）；超时或失败按下面的「验证失败处理」执行。',
             },
               h('label', { className: 'qqf-row' },
                 h('input', {
@@ -2943,6 +2949,29 @@ window.__ModuleLoader__.load({
                   onChange: (event) => setJvEnabled(event.target.checked),
                 }),
                 h('span', null, '启用入群人机验证')),
+              h('label', { className: 'qqf-row' },
+                h('span', null, '验证方式：'),
+                h('select', {
+                  className: 'qqf-select', value: jvMethod,
+                  onChange: (event) => setJvMethod(event.target.value === 'button' ? 'button' : 'code'),
+                },
+                  h('option', { value: 'code' }, '发送数字（原方式）'),
+                  h('option', { value: 'button' }, '点击按钮（图片+文字+6个数字按钮）')),
+                h('span', { className: 'qqf-hint' },
+                  jvMethod === 'button'
+                    ? '按钮方式：6 个不重复的 6 位数字，其中一个是图片里的正确验证码，位置随机；点对即通过，不用发消息'
+                    : '发送数字：新成员 @机器人 回复图片里的 6 位验证码')),
+              h('label', { className: 'qqf-row' },
+                h('span', null, '新人入群后：'),
+                h('select', {
+                  className: 'qqf-select', value: jvMuteOnJoin,
+                  onChange: (event) => setJvMuteOnJoin(event.target.value === 'mute30d' ? 'mute30d' : 'none'),
+                },
+                  h('option', { value: 'none' }, '不禁言（原方式）'),
+                  h('option', { value: 'mute30d' }, '直接禁言 30 天（验证通过自动解禁）')),
+                jvMethod !== 'button' && jvMuteOnJoin === 'mute30d'
+                  ? h('span', { className: 'qqf-hint' }, '发送数字方式下不会执行入群禁言（否则成员没法发言验证），要禁言请先切换为点击按钮')
+                  : null),
               h('label', { className: 'qqf-row' },
                 h('span', null, '验证失败处理：'),
                 h('select', {
