@@ -19,6 +19,7 @@
  * @module @local/dsh-qq-free/checkin-image
  */
 
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -43,6 +44,7 @@ const DISPLAY_MAX_HEIGHT = 420
 const STOCK_HOSTS = [
   '699pic', 'shutterstock', 'alamy', 'istockphoto', 'dreamstime', 'iconscout', 'vecteezy',
   'stock.adobe', '123rf', 'depositphotos', 'freepik', 'gettyimages', 'pixabay',
+  'nipic', 'sucai', '16pic', '588ku', 'qiantu', 'pikbest', 'huitu', 'ibaotu',
 ]
 
 /**
@@ -737,8 +739,10 @@ async function fromNekosLife() {
 async function fromBingQueries(queries, tall = true) {
   const list = Array.isArray(queries) && queries.length > 0 ? queries : BING_QUERIES
   const query = list[Math.floor(Math.random() * list.length)]
+  // 每次随机翻一页，避免同一关键词每次都返回同一批图
+  const first = [1, 36, 71][Math.floor(Math.random() * 3)]
   const aspect = tall ? '+filterui:aspect-tall' : ''
-  const url = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&count=35&mkt=zh-CN&adlt=strict&qft=+filterui:imagesize-large${aspect}`
+  const url = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=${first}&count=35&mkt=zh-CN&adlt=strict&qft=+filterui:imagesize-large${aspect}`
   const response = await fetch(url, {
     signal: AbortSignal.timeout(10_000),
     headers: { 'user-agent': BROWSER_UA, 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8' },
@@ -763,6 +767,47 @@ async function fromBingQueries(queries, tall = true) {
 
 async function fromBing() {
   return fromBingQueries(BING_QUERIES, true)
+}
+
+/** Lorem Picsum：随机页取 20 张、裁成竖图，作为「一定能在网上找到新图」的最后兜底。 */
+async function fromPicsum() {
+  const page = 1 + Math.floor(Math.random() * 80)
+  const response = await fetch(`https://picsum.photos/v2/list?page=${page}&limit=20`, {
+    signal: AbortSignal.timeout(8000),
+    headers: { 'user-agent': BROWSER_UA },
+  }).catch(() => null)
+  if (response === null || !response.ok) return []
+  const list = await response.json().catch(() => null)
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((item) => item?.id !== undefined && item?.id !== null)
+    .map((item) => ({ url: `https://picsum.photos/id/${item.id}/900/1350`, width: 900, height: 1350 }))
+}
+
+/** TheCatAPI：随机猫咪图（免 key）。 */
+async function fromTheCatApi() {
+  const response = await fetch('https://api.thecatapi.com/v1/images/search?limit=10&mime_types=jpg,png', {
+    signal: AbortSignal.timeout(8000),
+    headers: { 'user-agent': PLUGIN_UA },
+  }).catch(() => null)
+  if (response === null || !response.ok) return []
+  const list = await response.json().catch(() => null)
+  if (!Array.isArray(list)) return []
+  return list
+    .map((item) => ({ url: String(item?.url ?? ''), width: Number(item?.width) || 0, height: Number(item?.height) || 0 }))
+    .filter((item) => isHttpUrl(item.url))
+}
+
+/** Dog CEO：随机狗狗图（免 key）。 */
+async function fromDogCeo() {
+  const response = await fetch('https://dog.ceo/api/breeds/image/random/10', {
+    signal: AbortSignal.timeout(8000),
+    headers: { 'user-agent': PLUGIN_UA },
+  }).catch(() => null)
+  if (response === null || !response.ok) return []
+  const data = await response.json().catch(() => null)
+  const list = Array.isArray(data?.message) ? data.message : []
+  return list.filter((url) => isHttpUrl(url)).map((url) => ({ url, width: 0, height: 0 }))
 }
 
 /**
@@ -861,20 +906,22 @@ function pickFromPool(pool, used, categoryId = 'anime') {
 /**
  * 挑一张没用过的签到图片，并把字节一起带回来。
  *
- * 图片类型（分类）每次随机轮换：二次元 / 风景 / 猫猫 / 美食 / 插画。
- * 顺序：**该分类的精选池（人工挑过的）** → 非二次元用 Bing 按分类找图 →
- *       二次元：角色图 → 通用池 → 老图源兜底。
+ * 图片类型（分类）每次随机轮换（30 种）。
+ * 顺序：**联网搜索新图（Bing / 图源 API，按链接 + 内容哈希去重，每次都不一样）** →
+ *       联网失败才用该分类的精选池兜底 → 二次元角色检索 / 通用池 / 老图源兜底。
  *
- * @param {{used?: Set<string>, logger?: object, timeoutMs?: number, character?: object, poolDir?: string|string[], poolOnly?: boolean, category?: string, avoidCategory?: string}} input
- *   used=已经用过的（池里存 `pool:<file>`，网图存直链）；character=指定角色（不传就随机挑，指定角色时固定二次元）；
+ * @param {{used?: Set<string>, seenHashes?: Set<string>, logger?: object, timeoutMs?: number, character?: object, poolDir?: string|string[], poolOnly?: boolean, category?: string, avoidCategory?: string}} input
+ *   used=已经用过的（池里存 `pool:<file>`，网图存直链）；seenHashes=已经发过的图片内容 sha1；
+ *   character=指定角色（不传就随机挑，指定角色时固定二次元）；
  *   poolDir=精选池目录，可以给多个（靠前的优先）；poolOnly=true 时只用精选池（池空就返回 null，不走网络）；
  *   category=指定图片类型（不传就按权重随机）；avoidCategory=避开上次用过的类型（同一个人的上次签到）
- * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string, character: string, work: string, category: string, categoryName: string, categoryEmoji: string}|null>}
+ * @returns {Promise<{url: string, width: number, height: number, source: string, data: Buffer, contentType: string, character: string, work: string, hash: string, category: string, categoryName: string, categoryEmoji: string}|null>}
  */
 export async function pickCheckinImage(input = {}) {
   const used = input.used instanceof Set ? input.used : new Set(Array.isArray(input.used) ? input.used : [])
+  const seenHashes = input.seenHashes instanceof Set ? input.seenHashes : new Set(Array.isArray(input.seenHashes) ? input.seenHashes : [])
   const logger = input.logger
-  const deadline = Date.now() + Math.max(6000, Number(input.timeoutMs) || 20_000)
+  const deadline = Date.now() + Math.max(8000, Number(input.timeoutMs) || 25_000)
   const explicitCharacter = input.character !== null && typeof input.character === 'object'
   const category = explicitCharacter ? DEFAULT_CATEGORY : resolveCategory(input.category, input.avoidCategory)
   const withCategory = (picked, cat = category) => ({
@@ -884,41 +931,40 @@ export async function pickCheckinImage(input = {}) {
     categoryEmoji: cat.emoji,
   })
 
-  // 0) 精选池：人挑过的图优先，规则只兜擦边（按当前分类取图）
   const poolDirs = Array.isArray(input.poolDir) ? input.poolDir : [input.poolDir]
   const hasPoolDir = poolDirs.some((dir) => typeof dir === 'string' && dir.trim().length > 0)
-  if (hasPoolDir) {
-    const pool = loadCheckinPool(poolDirs)
-    if (pool.length > 0) {
-      const picked = pickFromPool(pool, used, category.id)
-      if (picked !== null) {
-        return withCategory({
-          // 用 `pool:` 前缀，和 used 里的记录格式保持一致（rememberCheckinImage 记的就是这个串）
-          url: `pool:${picked.entry.file}`,
-          width: picked.size.width,
-          height: picked.size.height,
-          source: 'pool',
-          data: picked.data,
-          contentType: picked.contentType,
-          character: picked.entry.character,
-          work: picked.entry.work,
-          poolFile: picked.entry.file,
-        })
-      }
-      if (category.id === 'anime') {
-        logger?.warn?.(`qq-free 签到配图：精选池 ${pool.length} 张都读不出来，改用网络图源`)
-      }
-    } else if (input.poolOnly === true) {
-      return null
-    }
-  } else if (input.poolOnly === true) {
-    return null
+  let poolCache = null
+  function pickFromLocalPool(categoryId) {
+    if (!hasPoolDir) return null
+    if (poolCache === null) poolCache = loadCheckinPool(poolDirs)
+    if (poolCache.length === 0) return null
+    const picked = pickFromPool(poolCache, used, categoryId)
+    if (picked === null) return null
+    const cat = CATEGORY_BY_ID.get(categoryId) ?? DEFAULT_CATEGORY
+    return withCategory({
+      // 用 `pool:` 前缀，和 used 里的记录格式保持一致（rememberCheckinImage 记的就是这个串）
+      url: `pool:${picked.entry.file}`,
+      width: picked.size.width,
+      height: picked.size.height,
+      source: 'pool',
+      data: picked.data,
+      contentType: picked.contentType,
+      character: picked.entry.character,
+      work: picked.entry.work,
+      poolFile: picked.entry.file,
+      hash: createHash('sha1').update(picked.data).digest('hex'),
+    }, cat)
   }
 
-  async function tryCandidates(candidates, source, minEdgeDefault, minRatio = MIN_PORTRAIT_RATIO) {
+  // 只允许本地池（测试 / 离线场景）
+  if (input.poolOnly === true || process.env.QQF_CHECKIN_POOL_ONLY === '1') {
+    return pickFromLocalPool(category.id) ?? (category.id !== 'anime' ? pickFromLocalPool('anime') : null)
+  }
+
+  async function tryCandidates(candidates, source, minEdgeDefault, minRatio = MIN_PORTRAIT_RATIO, maxAttempts = 3) {
     let attempts = 0
     for (const candidate of candidates) {
-      if (attempts >= 3 || Date.now() > deadline) break
+      if (attempts >= maxAttempts || Date.now() > deadline) break
       attempts += 1
       const image = await probeImage(candidate.url, deadline - Date.now(), candidate.minEdge ?? minEdgeDefault)
       if (image === null) {
@@ -927,6 +973,11 @@ export async function pickCheckinImage(input = {}) {
       }
       // 下载后拿到真实宽高，再按构图/清晰度复核一遍（API 里报的尺寸偶尔是错的）
       if (!portraitOk(image.width, image.height, minRatio)) continue
+      const hash = createHash('sha1').update(image.buffer).digest('hex')
+      if (seenHashes.has(hash)) {
+        logger?.info?.(`qq-free 签到配图：${source} 的图之前发过，换下一张`)
+        continue
+      }
       return {
         url: candidate.url,
         width: image.width,
@@ -936,67 +987,97 @@ export async function pickCheckinImage(input = {}) {
         contentType: image.contentType,
         character: String(candidate.character ?? ''),
         work: String(candidate.work ?? ''),
+        hash,
       }
     }
     return null
   }
 
-  // 1) 非二次元分类（风景 / 猫猫 / 美食 / 插画）：按分类关键词去 Bing 找图，横图也收
-  if (category.id !== 'anime') {
+  async function searchAnimeOnline() {
+    // 角色图优先：随机挑几个角色，命中就带角色信息
+    const wanted = explicitCharacter ? [input.character] : shuffle(CHARACTERS).slice(0, 4)
+    for (const character of wanted) {
+      if (Date.now() > deadline) break
+      let candidates = []
+      try {
+        candidates = await fromCharacter(character)
+      } catch {
+        candidates = []
+      }
+      const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
+      const found = await tryCandidates(fresh, `safebooru/${character.tag}`, MIN_EDGE_CHARACTER, MIN_PORTRAIT_RATIO, 6)
+      if (found !== null) return found
+    }
+
+    // 通用「穿好了 + 全身」池（没有角色信息，但一定干净、竖构图）
     if (Date.now() < deadline) {
       let candidates = []
       try {
-        candidates = await fromBingQueries(category.queries ?? [], false)
+        candidates = await fromGenericPool()
+      } catch {
+        candidates = []
+      }
+      const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
+      const found = await tryCandidates(fresh, 'safebooru/generic', MIN_EDGE_CHARACTER, MIN_PORTRAIT_RATIO, 6)
+      if (found !== null) return found
+    }
+
+    // 老图源兜底（横构图/画质都一般，只在上面全空时才用）
+    for (const source of shuffle([fromNekosBest, fromNekosLife, fromBing])) {
+      if (Date.now() > deadline) break
+      let candidates = []
+      try {
+        candidates = await source()
       } catch {
         candidates = []
       }
       const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
-      const found = await tryCandidates(fresh, `bing/${category.id}`, MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO)
-      if (found !== null) return withCategory(found)
+      const found = await tryCandidates(fresh, source.name, MIN_EDGE, MIN_PORTRAIT_RATIO, 6)
+      if (found !== null) return found
     }
-    // 这个分类没找到图 → 落回二次元兜底（至少不会没图）
+    return null
   }
 
-  // 2) 角色图优先：随机挑几个角色，命中就带角色信息
-  const wanted = explicitCharacter ? [input.character] : shuffle(CHARACTERS).slice(0, 4)
-  for (const character of wanted) {
-    if (Date.now() > deadline) break
-    let candidates = []
+  async function searchCategoryOnline(cat) {
+    if (cat.id === 'anime') return searchAnimeOnline()
+    const groups = []
+    if (cat.id === 'cat') {
+      try { groups.push(await fromTheCatApi()) } catch { /* 换下一个图源 */ }
+    }
+    if (cat.id === 'dog') {
+      try { groups.push(await fromDogCeo()) } catch { /* 换下一个图源 */ }
+    }
+    try { groups.push(await fromBingQueries(cat.queries ?? [], false)) } catch { /* 换下一个图源 */ }
+    for (const candidates of groups) {
+      const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
+      const found = await tryCandidates(fresh, `online/${cat.id}`, MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 8)
+      if (found !== null) return found
+    }
+    // 分类图源都没找到 → 用 Picsum 随机图兜底（不锁分类，但保证是网上新图）
     try {
-      candidates = await fromCharacter(character)
-    } catch {
-      candidates = []
-    }
-    const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
-    const found = await tryCandidates(fresh, `safebooru/${character.tag}`, MIN_EDGE_CHARACTER)
-    if (found !== null) return withCategory(found, DEFAULT_CATEGORY)
+      const picsum = await fromPicsum()
+      const fresh = shuffle(picsum.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
+      const found = await tryCandidates(fresh, 'online/picsum', MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 6)
+      if (found !== null) return found
+    } catch { /* 忽略 */ }
+    return null
   }
 
-  // 3) 通用「穿好了 + 全身」池（没有角色信息，但一定干净、竖构图）
+  // 1) 联网搜索新图：每次都去网上找不一样的，不再优先用本地池
   if (Date.now() < deadline) {
-    let candidates = []
-    try {
-      candidates = await fromGenericPool()
-    } catch {
-      candidates = []
+    const online = await searchCategoryOnline(category)
+    if (online !== null) return withCategory(online)
+    if (category.id !== 'anime') {
+      const animeOnline = await searchAnimeOnline()
+      if (animeOnline !== null) return withCategory(animeOnline, DEFAULT_CATEGORY)
     }
-    const fresh = candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url))
-    const found = await tryCandidates(fresh, 'safebooru/generic', MIN_EDGE_CHARACTER)
-    if (found !== null) return withCategory(found, DEFAULT_CATEGORY)
   }
 
-  // 4) 老图源兜底（横构图/画质都一般，只在上面全空时才用）
-  for (const source of shuffle([fromNekosBest, fromNekosLife, fromBing])) {
-    if (Date.now() > deadline) break
-    let candidates = []
-    try {
-      candidates = await source()
-    } catch {
-      candidates = []
-    }
-    const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
-    const found = await tryCandidates(fresh, source.name, MIN_EDGE)
-    if (found !== null) return withCategory(found, DEFAULT_CATEGORY)
+  // 2) 联网失败才用本地精选池兜底（至少不会没图）
+  const fromPool = pickFromLocalPool(category.id) ?? (category.id !== 'anime' ? pickFromLocalPool('anime') : null)
+  if (fromPool !== null) {
+    logger?.warn?.('qq-free 签到配图：联网找图失败，改用本地精选池')
+    return fromPool
   }
   return null
 }
