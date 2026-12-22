@@ -997,6 +997,7 @@ export async function apply(ctx, config) {
     state.boards = []
     state.checkins = {}
     state.checkinImageSeen = []
+    state.checkinImageHashes = []
     // 素材是按旧账号（appId）传的，换账号后引用一律失效
     state.checkinMedia = {}
     state.checkinMediaFallback = {}
