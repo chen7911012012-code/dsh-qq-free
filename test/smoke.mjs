@@ -1870,6 +1870,14 @@ if (ws) {
     { file: 'pool-b.png', character: '池子角色B', work: '池子作品B', width: 1100, height: 1500 },
     { file: 'pool-scenery.png', category: 'scenery', width: 1200, height: 800 },
   ]))
+  // 默认联网找新图（不用本地池）：先验证一次联网路径
+  delete process.env.QQF_CHECKIN_POOL_ONLY
+  const onlinePick = await pickCheckinImage({ category: 'dog', poolDir, used: new Set(), seenHashes: new Set() })
+  check('签到配图默认联网找新图（不走本地池）', onlinePick?.source === 'online/dog'
+    && /^https:\/\/img\.example\.com\/online\//.test(String(onlinePick?.url ?? ''))
+    && onlinePick?.category === 'dog', JSON.stringify({ source: onlinePick?.source, url: onlinePick?.url }))
+  // 后面的精选池用例固定用本地池（联网已在上面单独验证）
+  process.env.QQF_CHECKIN_POOL_ONLY = '1'
   // 签到配图现在随机轮换类型；这一段先固定成二次元，验证原来的角色图逻辑
   process.env.QQF_CHECKIN_CATEGORY = 'anime'
   const beforeCheckin = sent.length
