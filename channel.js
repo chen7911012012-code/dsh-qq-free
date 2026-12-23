@@ -152,6 +152,27 @@ export function createChatChannel(deps) {
   }
 
   const seen = new Set()
+  // 事件去重：Webhook 与 WebSocket 同时推同一事件（或平台重试）时，避免重复触发入群验证/欢迎/按钮 ACK
+  const recentEventKeys = new Map()
+  const ackedInteractions = new Set()
+  function isDuplicateEvent(type, data) {
+    const key = [
+      type,
+      String(data?.id ?? ''),
+      String(data?.group_openid ?? ''),
+      String(data?.member_openid ?? data?.group_member_openid ?? ''),
+      String(data?.timestamp ?? ''),
+      String(data?.author?.member_openid ?? ''),
+    ].join('|')
+    const now = Date.now()
+    const last = recentEventKeys.get(key)
+    if (last !== undefined && now - last < 15_000) return true
+    recentEventKeys.set(key, now)
+    if (recentEventKeys.size > 800) {
+      for (const [k, at] of recentEventKeys) if (now - at > 60_000) recentEventKeys.delete(k)
+    }
+    return false
+  }
   const seenOrder = []
   const histories = new Map()
   const queues = new Map()
@@ -172,6 +193,7 @@ export function createChatChannel(deps) {
     // 互动事件（按钮回调）是否可用：网关拒绝 INTERACTION 意图时降级为 false
     interactionAvailable: true,
     lastInteractionAt: null,
+    lastInteractionAckError: '',
   }
 
   function setStatus(patch) {
@@ -495,6 +517,8 @@ export function createChatChannel(deps) {
 
   async function handleDispatch(type, data, context = {}) {
     if (data === null || typeof data !== 'object') return
+    // 同一事件被 Webhook 和 WebSocket 各推一次（或平台重试）时只处理一次
+    if (isDuplicateEvent(type, data)) return
     // 按钮点击（INTERACTION_CREATE）：先 ACK（否则客户端一直转圈），再把按钮数据交给主模块校验。
     // 回复按钮回调要用事件外层完整 id 当 event_id（INTERACTION_CREATE:…），不能用 msg_id。
     if (type === 'INTERACTION_CREATE') {
@@ -502,11 +526,20 @@ export function createChatChannel(deps) {
       status.lastInteractionAt = status.lastEventAt
       const interactionId = String(data.id ?? '').trim()
       const interactionType = Number(data.type ?? data.data?.type ?? 0)
-      if (interactionType === 11 && interactionId.length > 0) {
+      if (interactionType === 11 && interactionId.length > 0 && !ackedInteractions.has(interactionId)) {
+        // 同一个 interaction_id 只能 ACK 一次，重复 ACK 平台会报错（客户端会提示请求第三方失败）
+        ackedInteractions.add(interactionId)
+        if (ackedInteractions.size > 500) {
+          const first = ackedInteractions.values().next().value
+          ackedInteractions.delete(first)
+        }
         try {
           await apiRequest(context.token, 'PUT', `/interactions/${encodeURIComponent(interactionId)}`, { code: 0 })
+          status.lastInteractionAckError = ''
         } catch (error) {
-          logger.warn(`qq-free channel: 回应按钮互动失败 ${error instanceof Error ? error.message : String(error)}`)
+          const message = error instanceof Error ? error.message : String(error)
+          status.lastInteractionAckError = message
+          logger.warn(`qq-free channel: 回应按钮互动失败 ${message}`)
         }
       }
       if (interactionType !== 11) return
