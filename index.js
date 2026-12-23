@@ -3776,8 +3776,9 @@ export async function apply(ctx, config) {
     return `${groupOpenid}:${memberOpenid}`
   }
 
-  // Webhook 回调地址验证通过 / 收到平台事件后置为 true：按钮验证就可以用「回调按钮」（点一下直接回调，不用发消息）
-  let webhookActive = false
+  // Webhook 回调地址验证通过 / 收到平台事件后置为 true：按钮验证就可以用「回调按钮」（点一下直接回调，不用发消息）。
+  // 持久化到 state，重启后不会退回指令按钮（平台只在保存回调地址时验证一次）。
+  let webhookActive = state.webhookActive === true
 
   /** 入群验证方式：code=群里回复数字（原有），button=点击消息里的数字按钮（新）。 */
   function joinVerifyMethod() {
@@ -4416,9 +4417,7 @@ export async function apply(ctx, config) {
     }
     return {
       handled: true,
-      reply: joinVerifyFailAction() === 'mute'
-        ? `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被禁言 ${joinVerifyMuteMinutes()} 分钟）。`
-        : `已撤回消息：${entry.name || '新成员'} 还没完成人机验证，请 @机器人 回复图片中的 6 位验证码（再失败 1 次会被移出群聊）。`,
+      reply: '验证失败，你还剩一次机会。',
     }
   }
 
@@ -4491,9 +4490,7 @@ export async function apply(ctx, config) {
       }
     }
     return {
-      reply: joinVerifyFailAction() === 'mute'
-        ? `数字不对，请再点一次图片里正确的数字按钮（再错 1 次会被禁言 ${joinVerifyMuteMinutes()} 分钟）。`
-        : `数字不对，请再点一次图片里正确的数字按钮（再错 1 次会被移出群聊）。`,
+      reply: '验证失败，你还剩一次机会。',
     }
   }
 
@@ -7331,6 +7328,10 @@ export async function apply(ctx, config) {
     onActivity: (kind) => {
       const first = webhookActive !== true
       webhookActive = true
+      if (state.webhookActive !== true) {
+        state.webhookActive = true
+        persistState()
+      }
       if (first) logger.info(`qq-free webhook: ${kind === 'validated' ? '回调地址验证通过' : '收到平台事件'}（Webhook 模式已启用）`)
     },
     onEvent: ({ type, data, eventId }) => chatChannel.ingestEvent(type, data, eventId),
