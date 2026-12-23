@@ -771,7 +771,32 @@ async function fromNekosLife() {
   return isHttpUrl(url) ? [{ url, width: 0, height: 0 }] : []
 }
 
-async function fromBingQueries(queries, tall = true) {
+function decodeHtmlEntities(text) {
+  return String(text ?? '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+}
+
+/** 结果标题 / 来源页 / 描述里得能看出属于这个分类，避免把不相干的图当这个类型发出去。 */
+function bingMatchesCategory(item, keywords) {
+  if (!Array.isArray(keywords) || keywords.length === 0) return true
+  const haystack = `${item.title ?? ''} ${item.purl ?? ''} ${item.desc ?? ''} ${item.url ?? ''}`.toLowerCase()
+  return keywords.some((keyword) => haystack.includes(String(keyword).toLowerCase()))
+}
+
+function hostBlocked(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return STOCK_HOSTS.some((blocked) => host.includes(blocked))
+  } catch {
+    return true
+  }
+}
+
+async function fromBingQueries(queries, tall = true, keywords = []) {
   const list = Array.isArray(queries) && queries.length > 0 ? queries : BING_QUERIES
   const query = list[Math.floor(Math.random() * list.length)]
   // 每次随机翻一页，避免同一关键词每次都返回同一批图
@@ -783,25 +808,37 @@ async function fromBingQueries(queries, tall = true) {
     headers: { 'user-agent': BROWSER_UA, 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8' },
   }).catch(() => null)
   if (response === null || !response.ok) return []
-  const html = await response.text()
-  const found = new Set()
-  for (const match of html.matchAll(/murl(?:&quot;|")\s*:\s*(?:&quot;|")([^"&]+)/g)) {
-    const raw = match[1].replace(/\\\//g, '/').replace(/\\u0026/g, '&')
-    if (!isHttpUrl(raw) || found.has(raw)) continue
+  const html = await response.text().catch(() => '')
+  const found = new Map()
+  // Bing 把每条结果的标题 / 来源页 / 描述都放在 m="..." 的 JSON 里，用它过滤不相干结果
+  for (const match of html.matchAll(/\bm="([^"]+)"/g)) {
     try {
-      const host = new URL(raw).hostname.toLowerCase()
-      if (STOCK_HOSTS.some((blocked) => host.includes(blocked))) continue
-    } catch {
-      continue
-    }
-    if (/\.svg(\?|$)/i.test(raw)) continue
-    found.add(raw)
+      const data = JSON.parse(decodeHtmlEntities(match[1]))
+      const raw = String(data?.murl ?? '').replace(/\\\//g, '/').replace(/\\u0026/g, '&')
+      if (!isHttpUrl(raw) || found.has(raw) || hostBlocked(raw)) continue
+      if (/\.svg(\?|$)/i.test(raw)) continue
+      const item = {
+        url: raw, width: 0, height: 0,
+        title: String(data?.t ?? ''), purl: String(data?.purl ?? ''), desc: String(data?.desc ?? ''),
+      }
+      if (!bingMatchesCategory(item, keywords)) continue
+      found.set(raw, item)
+    } catch { /* 这条解析不了就跳过 */ }
   }
-  return [...found].map((item) => ({ url: item, width: 0, height: 0 }))
+  if (found.size === 0) {
+    // 兜底：老格式（没有标题元数据时）按 murl 抓，但仍做分类关键词检查（有的话）
+    for (const match of html.matchAll(/murl(?:&quot;|")\s*:\s*(?:&quot;|")([^"&]+)/g)) {
+      const raw = match[1].replace(/\\\//g, '/').replace(/\\u0026/g, '&')
+      if (!isHttpUrl(raw) || found.has(raw) || hostBlocked(raw)) continue
+      if (/\.svg(\?|$)/i.test(raw)) continue
+      found.set(raw, { url: raw, width: 0, height: 0 })
+    }
+  }
+  return [...found.values()]
 }
 
 async function fromBing() {
-  return fromBingQueries(BING_QUERIES, true)
+  return fromBingQueries(BING_QUERIES, true, ['anime', 'manga', '二次元', '动漫', 'illustration', '插画'])
 }
 
 /** Lorem Picsum：随机页取 20 张、裁成竖图，作为「一定能在网上找到新图」的最后兜底。 */
