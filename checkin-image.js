@@ -841,21 +841,6 @@ async function fromBing() {
   return fromBingQueries(BING_QUERIES, true, ['anime', 'manga', '二次元', '动漫', 'illustration', '插画'])
 }
 
-/** Lorem Picsum：随机页取 20 张、裁成竖图，作为「一定能在网上找到新图」的最后兜底。 */
-async function fromPicsum() {
-  const page = 1 + Math.floor(Math.random() * 80)
-  const response = await fetch(`https://picsum.photos/v2/list?page=${page}&limit=20`, {
-    signal: AbortSignal.timeout(8000),
-    headers: { 'user-agent': BROWSER_UA },
-  }).catch(() => null)
-  if (response === null || !response.ok) return []
-  const list = await response.json().catch(() => null)
-  if (!Array.isArray(list)) return []
-  return list
-    .filter((item) => item?.id !== undefined && item?.id !== null)
-    .map((item) => ({ url: `https://picsum.photos/id/${item.id}/900/1350`, width: 900, height: 1350 }))
-}
-
 /** TheCatAPI：随机猫咪图（免 key）。 */
 async function fromTheCatApi() {
   const response = await fetch('https://api.thecatapi.com/v1/images/search?limit=10&mime_types=jpg,png', {
@@ -1122,19 +1107,13 @@ export async function pickCheckinImage(input = {}) {
     if (cat.id === 'dog') {
       try { groups.push(await fromDogCeo()) } catch { /* 换下一个图源 */ }
     }
-    try { groups.push(await fromBingQueries(cat.queries ?? [], false)) } catch { /* 换下一个图源 */ }
+    try { groups.push(await fromBingQueries(cat.queries ?? [], false, cat.keywords ?? [])) } catch { /* 换下一个图源 */ }
     for (const candidates of groups) {
       const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
       const found = await tryCandidates(fresh, `online/${cat.id}`, MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 6, true)
       if (found !== null) return found
     }
-    // 分类图源都没找到 → 用 Picsum 随机图兜底（不锁分类，但保证是网上新图；单独留 9 秒）
-    try {
-      const picsum = await fromPicsum()
-      const fresh = shuffle(picsum.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
-      const found = await tryCandidates(fresh, 'online/picsum', MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 6, true, Date.now() + 9000)
-      if (found !== null) return found
-    } catch { /* 忽略 */ }
+    // 分类图源都没找到 → 返回 null，让上层回退到「同分类的精选池」（不会拿不相干的图冒充这个类型）
     return null
   }
 
