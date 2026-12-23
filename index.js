@@ -4531,8 +4531,32 @@ export async function apply(ctx, config) {
   async function handleInteraction(data, context = {}) {
     const resolved = data?.data?.resolved ?? {}
     const buttonData = String(resolved.button_data ?? '')
-    if (buttonData.startsWith('jr:')) return handleJoinRequestButtonInteraction(data)
-    return handleVerifyInteraction(data, context)
+    const groupOpenid = String(data?.group_openid ?? '')
+    const clicker = String(data?.group_member_openid ?? '')
+    appendLog({
+      at: new Date().toISOString(), scope: groupOpenid.length > 0 ? 'group' : 'system', openid: groupOpenid,
+      name: '按钮互动', text: `收到按钮点击：成员 ${clicker.slice(-6)} · data=${buttonData.slice(0, 80) || '（空）'}`,
+      ok: true, kind: 'interaction',
+    })
+    let result = null
+    try {
+      result = buttonData.startsWith('jr:')
+        ? await handleJoinRequestButtonInteraction(data)
+        : await handleVerifyInteraction(data, context)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      appendLog({
+        at: new Date().toISOString(), scope: groupOpenid.length > 0 ? 'group' : 'system', openid: groupOpenid,
+        name: '按钮互动', text: `按钮互动处理失败：${message}`, ok: false, kind: 'interaction',
+      })
+      throw error
+    }
+    appendLog({
+      at: new Date().toISOString(), scope: groupOpenid.length > 0 ? 'group' : 'system', openid: groupOpenid,
+      name: '按钮互动', text: `按钮互动结果：${result && result.reply ? String(result.reply).slice(0, 80) : '（无回复）'}`,
+      ok: true, kind: 'interaction',
+    })
+    return result
   }
 
   /**
