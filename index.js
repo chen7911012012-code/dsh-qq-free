@@ -4005,11 +4005,15 @@ export async function apply(ctx, config) {
     })
   }
 
+  /** 每个群上一次「正确数字按钮」的位置：下次生成不能落在同一个位置。 */
+  const lastVerifyCorrectIndex = new Map()
+
   /**
    * 生成 6 个互不重复的 6 位数字按钮选项：其中恰好一个是正确验证码，
-   * 其余 5 个随机生成，最后整体打乱位置（位置随机，不暴露哪个是对的）。
+   * 其余 5 个随机生成，最后整体打乱位置（位置随机，不暴露哪个是对的）；
+   * 正确数字的位置不会和上一次在同一个群里的位置重复。
    */
-  function makeVerifyOptions(code) {
+  function makeVerifyOptions(code, previousCorrectIndex = -1) {
     const numbers = new Set([String(code)])
     while (numbers.size < 6) numbers.add(String(randomInt(100000, 1000000)))
     const usedIds = new Set()
@@ -4026,6 +4030,14 @@ export async function apply(ctx, config) {
       const temp = options[index]
       options[index] = options[swap]
       options[swap] = temp
+    }
+    let correctIndex = options.findIndex((option) => option.correct === true)
+    if (correctIndex === previousCorrectIndex && options.length > 1) {
+      // 位置不能和上一次重复：把正确按钮换到另一个随机位置
+      const other = (correctIndex + 1 + randomInt(0, options.length - 2)) % options.length
+      const temp = options[correctIndex]
+      options[correctIndex] = options[other]
+      options[other] = temp
     }
     return options
   }
@@ -4242,6 +4254,11 @@ export async function apply(ctx, config) {
     } catch (error) {
       logger.warn(`qq-free: 生成验证码图片失败 ${error instanceof Error ? error.message : String(error)}`)
     }
+    const prevCorrectIndex = lastVerifyCorrectIndex.get(groupOpenid)
+    const verifyOptions = method === 'button'
+      ? makeVerifyOptions(code, prevCorrectIndex === undefined ? -1 : prevCorrectIndex)
+      : []
+    if (method === 'button') lastVerifyCorrectIndex.set(groupOpenid, verifyOptions.findIndex((option) => option.correct === true))
     const entry = {
       groupOpenid,
       memberOpenid,
@@ -4251,8 +4268,8 @@ export async function apply(ctx, config) {
       minutes,
       expiresAt: Date.now() + minutes * 60_000,
       method,
-      // 按钮方式：6 个不重复的 6 位数字，其中一个是正确验证码（位置随机）
-      options: method === 'button' ? makeVerifyOptions(code) : [],
+      // 按钮方式：6 个不重复的 6 位数字，其中一个是正确验证码（位置随机且不与上次重复）
+      options: verifyOptions,
       mutedOnJoin: false,
       muteExpiresAt: 0,
     }
