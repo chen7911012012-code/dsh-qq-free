@@ -4982,7 +4982,10 @@ export async function apply(ctx, config) {
     const categoryName = String(record?.categoryName ?? '').trim()
     if (categoryName.length > 0) {
       const emoji = String(record?.categoryEmoji ?? '').trim() || '🖼'
-      return `${emoji} 今日${categoryName}`
+      const label = String(record?.imageLabel ?? '').trim()
+      // 标明这张图具体是什么（如「今日甜品 · 蛋糕」）；和类型同名就不重复写
+      const extra = label.length > 0 && label !== categoryName ? ` · ${label}` : ''
+      return `${emoji} 今日${categoryName}${extra}`
     }
     return ''
   }
