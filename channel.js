@@ -170,7 +170,12 @@ export function createChatChannel(deps) {
       ].join('|')
     const now = Date.now()
     const last = recentEventKeys.get(key)
-    if (last !== undefined && now - last < 15_000) return true
+    // 入群 / 入群申请事件平台可能在 15 秒以后才重推（日志里实测约 17 秒），窗口放宽到 2 分钟；
+    // key 里带 timestamp / 申请 id，所以同一成员之后真正的新一次入群不会被误去重。
+    const ttl = type === 'GROUP_MEMBER_ADD' || type === 'GROUP_JOIN_REQUEST'
+      ? 120_000
+      : type === 'INTERACTION_CREATE' ? 60_000 : 15_000
+    if (last !== undefined && now - last < ttl) return true
     recentEventKeys.set(key, now)
     if (recentEventKeys.size > 800) {
       for (const [k, at] of recentEventKeys) if (now - at > 60_000) recentEventKeys.delete(k)
