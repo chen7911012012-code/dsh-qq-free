@@ -163,8 +163,9 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
 
   async function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://localhost')
-    // QQ 开放平台 Webhook 回调（不带 token）：平台验证回调地址用 op=13，事件推送要验签
-    if (req.method === 'POST' && url.pathname === '/qqbot/webhook') {
+    // QQ 开放平台 Webhook 回调（不带 token）：平台验证回调地址用 op=13，事件推送要验签。
+    // 公网 Funnel 的 /qqbot 前缀被独立应用占用（指向 18972），插件这边实际用 /webhook。
+    if (req.method === 'POST' && (url.pathname === '/qqbot/webhook' || url.pathname === '/webhook')) {
       if (typeof webhook !== 'function') {
         json(res, 404, { ok: false, error: 'webhook not enabled' })
         return
