@@ -172,9 +172,7 @@ export function createChatChannel(deps) {
     const last = recentEventKeys.get(key)
     // 入群 / 入群申请事件平台可能在 15 秒以后才重推（日志里实测约 17 秒），窗口放宽到 2 分钟；
     // key 里带 timestamp / 申请 id，所以同一成员之后真正的新一次入群不会被误去重。
-    const ttl = type === 'GROUP_MEMBER_ADD' || type === 'GROUP_JOIN_REQUEST'
-      ? 120_000
-      : type === 'INTERACTION_CREATE' ? 60_000 : 15_000
+    const ttl = type === 'INTERACTION_CREATE' ? 60_000 : 120_000
     if (last !== undefined && now - last < ttl) return true
     recentEventKeys.set(key, now)
     if (recentEventKeys.size > 800) {
@@ -203,6 +201,7 @@ export function createChatChannel(deps) {
     interactionAvailable: true,
     lastInteractionAt: null,
     lastInteractionAckError: '',
+    lastInteractionReplyError: '',
   }
 
   function setStatus(patch) {
@@ -576,8 +575,11 @@ export function createChatChannel(deps) {
           event_id: eventId,
           msg_seq: 1,
         })
+        status.lastInteractionReplyError = ''
       } catch (error) {
-        logger.warn(`qq-free channel: 回复按钮互动失败 ${error instanceof Error ? error.message : String(error)}`)
+        const message = error instanceof Error ? error.message : String(error)
+        status.lastInteractionReplyError = message
+        logger.warn(`qq-free channel: 回复按钮互动失败 ${message}`)
       }
       return
     }
