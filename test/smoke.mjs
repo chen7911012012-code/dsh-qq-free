@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { qqAvatarUrl } from '../napcat.js'
 import { extractQQNumbers } from '../join-whitelist.js'
-import { assessCandidate, checkPresentable, pickCheckinImage, portraitOk, styleScore } from '../checkin-image.js'
+import { assessCandidate, checkPresentable, imageContentLabel, pickCheckinImage, poolContentLabel, portraitOk, styleScore } from '../checkin-image.js'
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
 process.env.DSH_PROFILE_DIR = dataRoot
@@ -99,6 +99,12 @@ check('签到配图：泛化的 clothes/outfit tag 不算「穿好了」',
   && checkPresentable('1girl solo school_uniform serafuku').ok)
 check('签到配图：横构图不要（塞进竖版卡片会变成一条细线）',
   portraitOk(1920, 934) === false && portraitOk(1000, 1400) === true)
+check('签到配图内容标签：从标题能看出图里是什么（蛋糕 / 海和日落 / 花，不被 WallpaperDog 误伤）',
+  imageContentLabel('Cake Wallpapers - 4k, HD Cake Backgrounds') === '蛋糕'
+  && imageContentLabel('Sunset over the sea') === '海 · 日落'
+  && imageContentLabel('Vertical Flower Wallpapers on WallpaperDog') === '花')
+check('签到配图内容标签：精选池文件名能拆出内容', poolContentLabel('64-美食-草莓塔.jpg') === '草莓塔'
+  && poolContentLabel('23-早濑优香.png') === '')
 
 const routes = new Map()
 const tools = []
