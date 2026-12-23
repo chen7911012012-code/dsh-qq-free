@@ -5040,6 +5040,7 @@ export async function apply(ctx, config) {
     record.category = ''
     record.categoryName = ''
     record.categoryEmoji = ''
+    record.imageLabel = ''
     state.checkins[key] = record
     const picture = await checkinImageForRecord(record, previousCategory)
     persistState()
@@ -5215,6 +5216,7 @@ export async function apply(ctx, config) {
     record.category = String(picked.category ?? '').slice(0, 30)
     record.categoryName = String(picked.categoryName ?? '').slice(0, 20)
     record.categoryEmoji = String(picked.categoryEmoji ?? '').slice(0, 8)
+    record.imageLabel = String(picked.label ?? '').slice(0, 40)
     rememberCheckinImage(picked.url)
     if (record.imageUrl !== picked.url) rememberCheckinImage(record.imageUrl)
     if (typeof picked.hash === 'string' && picked.hash.length > 0) {
