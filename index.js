@@ -621,7 +621,7 @@ export async function apply(ctx, config) {
       state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
       persistState()
       try { chatChannel.stop() } catch { /* ignore */ }
-      try { if (liveConfig.chatEnabled && !webhookActive) chatChannel.start() } catch { /* ignore */ }
+      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
     }
     applyNapCatState()
     // 群管理里的全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，
@@ -7446,19 +7446,14 @@ export async function apply(ctx, config) {
         state.webhookActive = true
         persistState()
       }
-      if (first) {
-        logger.info(`qq-free webhook: ${kind === 'validated' ? '回调地址验证通过' : '收到平台事件'}（Webhook 模式已启用）`)
-        // 已切到 Webhook：停掉 WebSocket 长连接，避免平台把同一事件推两遍（验证消息/欢迎/按钮重复）
-        try { chatChannel.stop() } catch { /* ignore */ }
-      }
+      if (first) logger.info(`qq-free webhook: ${kind === 'validated' ? '回调地址验证通过' : '收到平台事件'}（Webhook 模式已启用）`)
     },
     onEvent: ({ type, data, eventId }) => chatChannel.ingestEvent(type, data, eventId),
     logger,
   })
 
   ctx.effect(() => {
-    // Webhook 模式已在用：不再连 WebSocket（避免双通道重复推同一事件）
-    if (liveConfig.chatEnabled && !webhookActive) {
+    if (liveConfig.chatEnabled) {
       try {
         chatChannel.start()
       } catch (error) {
@@ -9220,7 +9215,7 @@ export async function apply(ctx, config) {
       if (typeof body.agentPersona === 'string') patch.chatAgentPersona = body.agentPersona.slice(0, 4000)
       if (typeof body.useQa === 'boolean') patch.chatUseQa = body.useQa
       saveConfigPatch(patch)
-      if (enabled && !webhookActive) chatChannel.start()
+      if (enabled) chatChannel.start()
       else chatChannel.stop()
       return { enabled }
     },
@@ -9624,7 +9619,7 @@ export async function apply(ctx, config) {
       }
       const cleared = resetAccountBoundData('手动清理旧账号数据')
       try { chatChannel.stop() } catch { /* ignore */ }
-      try { if (liveConfig.chatEnabled && !webhookActive) chatChannel.start() } catch { /* ignore */ }
+      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
       return { cleared }
     },
   }
@@ -12157,7 +12152,7 @@ export async function apply(ctx, config) {
         if (typeof body.useQa === 'boolean') next.chatUseQa = body.useQa
         if (!writeJson(CONFIG_FILE, next)) throw new Error('保存 AI 对话设置失败')
         reloadConfig()
-        if (enabled && !webhookActive) chatChannel.start()
+        if (enabled) chatChannel.start()
         else chatChannel.stop()
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
@@ -12180,7 +12175,7 @@ export async function apply(ctx, config) {
         }
         const cleared = resetAccountBoundData('手动清理旧账号数据')
         try { chatChannel.stop() } catch { /* ignore */ }
-        try { if (liveConfig.chatEnabled && !webhookActive) chatChannel.start() } catch { /* ignore */ }
+        try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
         sendJson(res, 200, { ok: true, cleared, state: snapshot() })
       }),
     }))
