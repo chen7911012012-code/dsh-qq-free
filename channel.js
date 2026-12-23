@@ -158,14 +158,16 @@ export function createChatChannel(deps) {
   function isDuplicateEvent(type, data) {
     // 机器人被拉进/移出群：同一群短时间内重复触发是真实的进出群（例如被移出又拉回），不能去重
     if (type === 'GROUP_ADD_ROBOT' || type === 'GROUP_DEL_ROBOT') return false
-    const key = [
-      type,
-      String(data?.id ?? ''),
-      String(data?.group_openid ?? ''),
-      String(data?.member_openid ?? data?.group_member_openid ?? ''),
-      String(data?.timestamp ?? ''),
-      String(data?.author?.member_openid ?? ''),
-    ].join('|')
+    const key = type === 'GROUP_JOIN_REQUEST'
+      ? `${type}|${String(data?.group_openid ?? '')}|${String(data?.member_openid ?? '')}|${String(data?.join_request_id ?? '')}|${String(data?.apply_at ?? '')}`
+      : [
+        type,
+        String(data?.id ?? ''),
+        String(data?.group_openid ?? ''),
+        String(data?.member_openid ?? data?.group_member_openid ?? ''),
+        String(data?.timestamp ?? ''),
+        String(data?.author?.member_openid ?? ''),
+      ].join('|')
     const now = Date.now()
     const last = recentEventKeys.get(key)
     if (last !== undefined && now - last < 15_000) return true
