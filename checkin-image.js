@@ -1091,6 +1091,7 @@ export async function pickCheckinImage(input = {}) {
       character: picked.entry.character,
       work: picked.entry.work,
       poolFile: picked.entry.file,
+      label: poolContentLabel(picked.entry.file),
       hash: createHash('sha1').update(picked.data).digest('hex'),
     }, cat)
   }
@@ -1129,6 +1130,7 @@ export async function pickCheckinImage(input = {}) {
         contentType: image.contentType,
         character: String(candidate.character ?? ''),
         work: String(candidate.work ?? ''),
+        label: imageContentLabel(`${candidate.title ?? ''} ${candidate.desc ?? ''}`),
         hash,
       }
     }
