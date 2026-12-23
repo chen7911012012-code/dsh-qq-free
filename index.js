@@ -3475,6 +3475,10 @@ export async function apply(ctx, config) {
 
   async function handleMemberAdd(data) {    const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
+    // 该成员已经在验证中且未超时：多半是同一入群事件被平台重推（Webhook 重试），不重复发验证/欢迎
+    if (groupOpenid.length > 0 && memberOpenid.length > 0
+      && state.joinVerifications.some((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid
+        && item.deferred !== true && Number(item.expiresAt) > Date.now())) return
     if (groupOpenid.length > 0) recentOfficialMemberAdds.set(groupOpenid, Date.now())
     await startJoinVerification(data)
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
@@ -4286,6 +4290,8 @@ export async function apply(ctx, config) {
     const key = verificationKey(groupOpenid, memberOpenid)
     const old = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     if (old) {
+      // 已有未超时的在途验证：同一入群事件重推，不重复发送验证消息
+      if (old.deferred !== true && Number(old.expiresAt) > Date.now()) return
       const timer = verificationTimers.get(key)
       if (timer !== undefined) clearTimeout(timer)
       verificationTimers.delete(key)
