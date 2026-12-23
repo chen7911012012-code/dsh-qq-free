@@ -3334,7 +3334,7 @@ export async function apply(ctx, config) {
       if (qa.answer) lines.push(`回答：${qa.answer}`)
     }
     if (entry.riskTips) lines.push(`提示：${entry.riskTips}`)
-    lines.push(`管理员在群里回复「同意 ${name}」或「拒绝 ${name}」处理。`)
+    lines.push(`管理员点击下方按钮，或回复「同意 ${name}」/「拒绝 ${name}」处理。`)
     return lines.join('\n')
   }
 
@@ -5882,7 +5882,7 @@ export async function apply(ctx, config) {
     }
 
     if (!manager) {
-      if (/^(同意|通过|拒绝|不同意|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(text)) {
+      if (/^(同意|通过|拒绝|不同意|拉黑|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(text)) {
         return '只有群主、管理员或代管可以执行这个操作。'
       }
       return null
@@ -5923,8 +5923,9 @@ export async function apply(ctx, config) {
       return mute ? `已禁言 ${targetOpenid} ${minutes} 分钟${operatorNote(data, targetOpenid)}。` : `已解除 ${targetOpenid} 的禁言${operatorNote(data, targetOpenid)}。`
     }
 
-    const match = /^(同意|通过|拒绝|不同意)\s*(\S+)?$/u.exec(text)
+    const match = /^(同意|通过|拒绝|不同意|拉黑)\s*(\S+)?$/u.exec(text)
     if (match === null) return null
+    const block = match[1] === '拉黑'
     const approve = match[1] === '同意' || match[1] === '通过'
     const token = String(match[2] ?? '').trim()
     const pending = state.pendingJoins.filter((entry) => entry.groupOpenid === groupOpenid)
