@@ -321,6 +321,86 @@ export const CHECKIN_CATEGORIES = [
 ]
 const CATEGORY_BY_ID = new Map(CHECKIN_CATEGORIES.map((category) => [category.id, category]))
 const DEFAULT_CATEGORY = CATEGORY_BY_ID.get('anime')
+
+/**
+ * 图片内容小标签：从搜索结果标题 / 描述（或精选池文件名）里提炼出「这张图具体是什么」，
+ * 签到消息里显示成「🍮 今日甜品 · 蛋糕」，让群友知道图里画的是什么。
+ */
+const CONTENT_LABEL_RULES = [
+  [/cake|蛋糕/i, '蛋糕'],
+  [/cupcake|纸杯蛋糕/i, '纸杯蛋糕'],
+  [/macaron|马卡龙/i, '马卡龙'],
+  [/donut|doughnut|甜甜圈/i, '甜甜圈'],
+  [/cookie|饼干/i, '饼干'],
+  [/pudding|布丁/i, '布丁'],
+  [/ice cream|冰淇淋/i, '冰淇淋'],
+  [/chocolate|巧克力/i, '巧克力'],
+  [/strawberry|草莓/i, '草莓'],
+  [/cherry|樱桃/i, '樱桃'],
+  [/matcha|抹茶/i, '抹茶'],
+  [/coffee|latte|espresso|咖啡/i, '咖啡'],
+  [/ramen|noodle|拉面|面条/i, '面'],
+  [/sushi|寿司/i, '寿司'],
+  [/pizza|披萨/i, '披萨'],
+  [/burger|汉堡/i, '汉堡'],
+  [/cat|kitten|猫/i, '猫'],
+  [/dog|puppy|狗/i, '狗'],
+  [/rabbit|bunny|兔/i, '兔子'],
+  [/hamster|仓鼠/i, '仓鼠'],
+  [/bird|鸟/i, '鸟'],
+  [/whale|鲸/i, '鲸鱼'],
+  [/butterfly|蝴蝶/i, '蝴蝶'],
+  [/flower|blossom|sakura|花/i, '花'],
+  [/forest|woods|森林/i, '森林'],
+  [/mountain|山/i, '山'],
+  [/lake|湖/i, '湖'],
+  [/waterfall|瀑布/i, '瀑布'],
+  [/river|河/i, '河'],
+  [/ocean|beach|wave|海边|大海/i, '海'],
+  [/sunset|sunrise|dusk|晚霞|日落/i, '日落'],
+  [/starry|galaxy|milky way|night sky|星空|银河/i, '星空'],
+  [/snow|winter|雪/i, '雪'],
+  [/rain|雨/i, '雨'],
+  [/city|skyline|urban|城市/i, '城市'],
+  [/cyberpunk|neon|赛博/i, '赛博朋克'],
+  [/robot|mecha|机甲/i, '机甲'],
+  [/pixel|像素/i, '像素'],
+  [/watercolor|水彩/i, '水彩'],
+  [/chinese|ink|古风|水墨|国风/i, '国风'],
+  [/autumn|maple|秋/i, '秋叶'],
+  [/plant|leaf|succulent|植物/i, '植物'],
+  [/retro|vintage|复古/i, '复古'],
+  [/aurora|northern lights|极光/i, '极光'],
+  [/moon|月亮/i, '月亮'],
+  [/castle|城堡/i, '城堡'],
+  [/house|cabin|小屋/i, '小屋'],
+  [/bridge|桥/i, '桥'],
+  [/road|street|街/i, '街道'],
+  [/car|汽车/i, '汽车'],
+  [/train|火车/i, '火车'],
+  [/game|gaming|游戏/i, '游戏'],
+]
+
+/** 从标题 / 描述里提炼最多两个内容标签。 */
+function imageContentLabel(text) {
+  const hay = String(text ?? '').toLowerCase()
+  if (hay.length === 0) return ''
+  const labels = []
+  for (const [pattern, label] of CONTENT_LABEL_RULES) {
+    if (labels.includes(label)) continue
+    if (pattern.test(hay)) labels.push(label)
+    if (labels.length >= 2) break
+  }
+  return labels.join(' · ')
+}
+
+/** 精选池文件名 `64-美食-草莓塔.jpg` → 内容标签 `草莓塔`（没有就不加标签）。 */
+function poolContentLabel(file) {
+  const base = String(file ?? '').replace(/\.[a-z0-9]+$/i, '')
+  const parts = base.split('-').filter(Boolean)
+  return parts.length > 2 ? parts.slice(2).join('-') : ''
+}
+
 /** 非二次元分类横图也好看，不再强制竖构图。 */
 const LANDSCAPE_MIN_RATIO = 0.6
 
