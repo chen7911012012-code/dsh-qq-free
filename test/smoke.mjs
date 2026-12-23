@@ -1752,7 +1752,7 @@ if (ws) {
   const chatRecall = sent.slice(beforeWrong).some((item) => item.method === 'DELETE' && item.target.includes('/messages/EV-VERIFY-CHAT'))
   const chatWarnReply = sent.slice(beforeWrong).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-VERIFY-CHAT')
   const noKickYet = !sent.slice(beforeWrong).some((item) => item.target.includes('/batch_remove_members') && JSON.stringify(item.body).includes('VERIFY02'))
-  check('未验证成员发无关消息立即撤回并警告', chatRecall && Boolean(chatWarnReply) && chatWarnReply.body.content.includes('已撤回消息') && noKickYet)
+  check('未验证成员发无关消息立即撤回并警告', chatRecall && Boolean(chatWarnReply) && chatWarnReply.body.content.includes('验证失败，你还剩一次机会') && noKickYet)
   // 第 2 次：验证码错误 → 撤回后踢出
   ws.emit({ op: 0, s: 34, t: 'GROUP_MESSAGE_CREATE', d: { id: 'EV-VERIFY-BAD', content: `<@BOT> ${wrongCode}`, group_openid: GROUP, mentions: [{ bot: true, is_you: true }], author: { member_openid: 'VERIFY02', member_role: 'member' } } })
   await sleep(200)
