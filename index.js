@@ -4553,15 +4553,15 @@ export async function apply(ctx, config) {
       })
       throw error
     }
+    // 验证按钮找不到对应记录时（已处理/群关闭了验证等）也给一句明确回复，避免客户端无反馈
+    if ((result === null || result === undefined || !result.reply) && buttonData.startsWith('vf:')) {
+      result = { reply: '验证已失效或已处理。' }
+    }
     appendLog({
       at: new Date().toISOString(), scope: groupOpenid.length > 0 ? 'group' : 'system', openid: groupOpenid,
       name: '按钮互动', text: `按钮互动结果：${result && result.reply ? String(result.reply).slice(0, 80) : '（无回复）'}`,
       ok: true, kind: 'interaction',
     })
-    // 验证按钮找不到对应记录时（已处理/群关闭了验证等）也给一句明确回复，避免客户端无反馈
-    if ((result === null || result === undefined || !result.reply) && buttonData.startsWith('vf:')) {
-      return { reply: '验证已失效或已处理。' }
-    }
     return result
   }
 
