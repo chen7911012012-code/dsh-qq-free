@@ -1,5 +1,10 @@
 # 更新日志 / Changelog
 
+## 1.97.4
+
+- **修复 Webhook 回调地址 502**：Tailscale Funnel 的 `/qqbot` 前缀被独立应用占用（转发到 18972），插件收不到 `/qqbot/webhook`。插件 Webhook 改为同时接受 `/webhook`，回调地址用 `https://4c717986w5uva9n.tail778c9a.ts.net/webhook`（不带 token）。
+- 本地校验：`op=13` 验证请求能返回正确的 Ed25519 签名（与 QQ 官方示例一致）。
+
 ## 1.97.3
 
 - **新增 QQ 开放平台 Webhook 回调接收**：回调地址 `https://4c717986w5uva9n.tail778c9a.ts.net/qqbot/webhook`（不带 token）。
