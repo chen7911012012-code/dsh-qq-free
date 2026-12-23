@@ -4455,6 +4455,9 @@ export async function apply(ctx, config) {
     if (optionId.length === 0) return null
     const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     if (!entry) {
+      // 超时/处罚之后旧按钮还在群里：有人点它直接回复「验证已超时」
+      const expiredAt = expiredVerifyButtons.get(optionId)
+      if (expiredAt !== undefined && Date.now() - expiredAt < 30 * 60_000) return { reply: '验证已超时。' }
       // 不是自己的验证按钮：如果有人正在验证，提醒一下；否则静默（可能已经验证过）
       const owner = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid
         && (Array.isArray(item.options) ? item.options : []).some((option) => option.id === optionId))
@@ -4464,7 +4467,7 @@ export async function apply(ctx, config) {
     if (entry.method !== 'button') return null
     if (Date.now() > Number(entry.expiresAt)) {
       await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
-      return { reply: `${entry.name || '新成员'} 的验证已超时，请管理员手动处理。` }
+      return { reply: '验证已超时。' }
     }
     const option = (Array.isArray(entry.options) ? entry.options : []).find((item) => item.id === optionId)
     if (option === undefined) {
