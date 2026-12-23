@@ -7345,14 +7345,19 @@ export async function apply(ctx, config) {
         state.webhookActive = true
         persistState()
       }
-      if (first) logger.info(`qq-free webhook: ${kind === 'validated' ? '回调地址验证通过' : '收到平台事件'}（Webhook 模式已启用）`)
+      if (first) {
+        logger.info(`qq-free webhook: ${kind === 'validated' ? '回调地址验证通过' : '收到平台事件'}（Webhook 模式已启用）`)
+        // 已切到 Webhook：停掉 WebSocket 长连接，避免平台把同一事件推两遍（验证消息/欢迎/按钮重复）
+        try { chatChannel.stop() } catch { /* ignore */ }
+      }
     },
     onEvent: ({ type, data, eventId }) => chatChannel.ingestEvent(type, data, eventId),
     logger,
   })
 
   ctx.effect(() => {
-    if (liveConfig.chatEnabled) {
+    // Webhook 模式已在用：不再连 WebSocket（避免双通道重复推同一事件）
+    if (liveConfig.chatEnabled && !webhookActive) {
       try {
         chatChannel.start()
       } catch (error) {
