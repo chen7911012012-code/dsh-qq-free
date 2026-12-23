@@ -3757,6 +3757,8 @@ export async function apply(ctx, config) {
   }
 
   const verificationTimers = new Map()
+  // 已超时/已处罚的验证按钮：之后有人再点这些旧按钮时回复「验证已超时」（30 分钟内有效）
+  const expiredVerifyButtons = new Map()
   /**
    * 名单链接已经放行的人（groupOpenid:memberOpenid → 放行时间）。
    * 入群事件比申请事件晚到，这里留个记号，让入群人机验证直接跳过这个人。
@@ -3872,6 +3874,14 @@ export async function apply(ctx, config) {
   /** 验证失败：按配置踢出本群或禁言自定义时长。 */
   async function penalizeUnverified(entry, reason) {
     if (entry.deferred === true) return
+    // 记下这次验证的按钮，之后有人再点旧按钮时回复「验证已超时」
+    for (const option of Array.isArray(entry.options) ? entry.options : []) {
+      if (option && typeof option.id === 'string' && option.id.length > 0) expiredVerifyButtons.set(option.id, Date.now())
+    }
+    if (expiredVerifyButtons.size > 500) {
+      const now = Date.now()
+      for (const [id, at] of expiredVerifyButtons) if (now - at > 30 * 60_000) expiredVerifyButtons.delete(id)
+    }
     clearVerification(entry)
     const action = joinVerifyFailAction()
     let ok = true
