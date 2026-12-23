@@ -4467,6 +4467,68 @@ export async function apply(ctx, config) {
     }
   }
 
+  /** 点击者是否管理员/群主/代管/主人：先查成员缓存里的 role，没有就查一次群成员详情。 */
+  async function resolveInteractionRole(groupOpenid, memberOpenid) {
+    const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+    if (record && (record.role === 'admin' || record.role === 'owner')) return record.role
+    try {
+      const detail = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`)
+      const role = String(detail?.member_role ?? detail?.role ?? '')
+      if (role.length > 0) return role
+    } catch {
+      // 没有成员详情权限：退回缓存里的 role（可能为空 → member）
+    }
+    return record?.role ?? 'member'
+  }
+
+  /** 入群申请通知上的按钮：同意 / 拒绝 / 拉黑（回调按钮，Webhook 已启用时）。 */
+  async function handleJoinRequestButtonInteraction(data) {
+    const typeNo = Number(data?.type ?? data?.data?.type ?? 0)
+    if (typeNo !== 11) return null
+    const groupOpenid = String(data?.group_openid ?? '')
+    const clicker = String(data?.group_member_openid ?? '')
+    if (groupOpenid.length === 0 || clicker.length === 0) return null
+    const resolved = data?.data?.resolved ?? {}
+    const buttonData = String(resolved.button_data ?? '')
+    const parts = buttonData.split(':')
+    const action = String(parts[1] ?? '')
+    const memberOpenid = String(parts.slice(2).join(':') ?? '')
+    if (!['approve', 'decline', 'block'].includes(action) || memberOpenid.length === 0) return null
+    const role = await resolveInteractionRole(groupOpenid, clicker)
+    if (!isGroupManager(groupOpenid, clicker, role)) {
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群审批',
+        text: `按钮操作被拒绝：${clicker.slice(-6)} 不是管理员/代管`, ok: false, kind: 'join-approval',
+      })
+      return { reply: '只有管理员、群主或代管可以操作入群申请。' }
+    }
+    const entry = state.pendingJoins.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+    if (entry === undefined) return { reply: '该入群申请已处理或不存在。' }
+    const operator = memberDisplayName(state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === clicker)?.name ?? '', clicker)
+    try {
+      await handleGroupAdmin({
+        action: action === 'approve' ? 'approve' : 'decline',
+        groupOpenid,
+        memberOpenid: entry.memberOpenid,
+        joinRequestId: entry.joinRequestId,
+        operator,
+        ...(action === 'block' ? { blacklist: true } : {}),
+      })
+    } catch (error) {
+      return { reply: `处理失败：${error instanceof Error ? error.message : String(error)}` }
+    }
+    const label = action === 'approve' ? '同意' : action === 'block' ? '拉黑' : '拒绝'
+    return { reply: `已${label} ${entry.username || entry.memberOpenid} 的入群申请。` }
+  }
+
+  /** 按钮互动统一入口：入群申请按钮（jr:）走审批，验证按钮（vf:）走入群验证。 */
+  async function handleInteraction(data, context = {}) {
+    const resolved = data?.data?.resolved ?? {}
+    const buttonData = String(resolved.button_data ?? '')
+    if (buttonData.startsWith('jr:')) return handleJoinRequestButtonInteraction(data)
+    return handleVerifyInteraction(data, context)
+  }
+
   /**
    * 处理按钮点击（INTERACTION_CREATE，type=11）：按群 + 点击人找到验证记录，
    * 再用 button_data / button_id 对到 6 个选项里的那一个。点对 → 通过（并解除入群禁言）；
@@ -5950,7 +6012,8 @@ export async function apply(ctx, config) {
     await groupApi('POST', `/v2/groups/${encodeURIComponent(groupOpenid)}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
       op: approve ? 'approve' : 'decline',
       ...(entry.joinRequestId ? { join_request_id: entry.joinRequestId } : {}),
-      ...(approve ? {} : { reject_reason: `管理员 ${operator} 在群内拒绝` }),
+      ...(approve ? {} : { reject_reason: `管理员 ${operator} 在群内${block ? '拉黑' : '拒绝'}` }),
+      ...(block ? { add_to_member_blacklist: true } : {}),
     })
     state.pendingJoins = state.pendingJoins.filter((item) => item !== entry)
     state.lastApproval = {
@@ -5962,16 +6025,17 @@ export async function apply(ctx, config) {
       groupOpenid,
     }
     persistState()
+    const actionLabel = approve ? '通过' : block ? '拉黑' : '拒绝'
     appendLog({
       at: new Date().toISOString(),
       scope: 'group',
       openid: groupOpenid,
       name: '入群审批',
-      text: `${operator} ${approve ? '通过' : '拒绝'} ${entry.username || entry.memberOpenid}`,
+      text: `${operator} ${actionLabel} ${entry.username || entry.memberOpenid}`,
       ok: true,
       kind: 'join-approval',
     })
-    return `已由 ${operator} ${approve ? '通过' : '拒绝'} ${entry.username || entry.memberOpenid} 的入群申请。`
+    return `已由 ${operator} ${actionLabel} ${entry.username || entry.memberOpenid} 的入群申请。`
   }
 
   async function groupApi(method, path, body) {
@@ -7366,7 +7430,7 @@ export async function apply(ctx, config) {
     onSponsor: (data) => handleSponsor(data),
     onMemberActivity: (data) => recordMemberActivity(data),
     onVerifyCode: (data) => handleVerifyCode(data),
-    onInteraction: (data, context) => handleVerifyInteraction(data, context),
+    onInteraction: (data, context) => handleInteraction(data, context),
     getGatewaySession: () => readGatewaySession(),
     saveGatewaySession: (session) => storeGatewaySession(session),
     logger,
