@@ -621,7 +621,7 @@ export async function apply(ctx, config) {
       state.gatewaySession = { sessionId: '', seq: 0, savedAt: '' }
       persistState()
       try { chatChannel.stop() } catch { /* ignore */ }
-      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+      try { if (liveConfig.chatEnabled && !webhookActive) chatChannel.start() } catch { /* ignore */ }
     }
     applyNapCatState()
     // 群管理里的全局功能设置（入群验证 / 今日运势 / 入群欢迎 / 违禁词）改动后，
@@ -2137,9 +2137,15 @@ export async function apply(ctx, config) {
       throw new Error(`今天给这个会话的主动消息已达到上限（${liveConfig.dailyLimit} 条），可在「连接与模型」里调高每日配额`)
     }
     try {
+      // avatar 为空时不带图，只发文字（此时也要支持 keyboard）
+      const bodyContent = avatar.length > 0
+        ? avatarMarkdown(trimmed, avatar)
+        : trimmed.split('\n').map((line) => line.trim()).filter((line) => line.length > 0)
+          .map((line) => line.replace(/[[\]]/g, (char) => (char === '[' ? '［' : '］'))).join('\n\n')
       const body = await postTargetMessage(target, {
         msg_type: 2,
-        markdown: { content: avatarMarkdown(trimmed, avatar), force_verify_image_resource: true },
+        markdown: { content: bodyContent, force_verify_image_resource: true },
+        ...(meta.keyboard ? { keyboard: meta.keyboard } : {}),
       })
       const messageId = body && typeof body.id === 'string' ? body.id : ''
       // 机器人自己发的图文消息也登记官方 id / 引用索引，之后被引用 + 「撤回」时能对上
@@ -3359,6 +3365,37 @@ export async function apply(ctx, config) {
     return entry.avatar || ''
   }
 
+  /** 入群申请通知的按钮：同意 / 拒绝 / 拉黑（和原来的群内「同意 昵称」命令共存）。 */
+  function joinNoticeKeyboard(entry) {
+    const code = joinNoticeCode(entry)
+    const buttons = [
+      { key: 'approve', label: '同意' },
+      { key: 'decline', label: '拒绝' },
+      { key: 'block', label: '拉黑' },
+    ].map((item) => ({
+      id: `jr_${item.key}_${entry.memberOpenid.slice(-8)}`,
+      render_data: { label: item.label, visited_label: item.label, style: 1 },
+      action: webhookActive
+        ? {
+          // 回调按钮：点一下平台推 INTERACTION_CREATE，由 handleInteraction 直接处理
+          type: 1,
+          permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
+          data: `jr:${item.key}:${entry.memberOpenid}`,
+          unsupport_tips: '请升级 QQ 客户端后点击按钮',
+        }
+        : {
+          // 还没走 Webhook 时退回指令按钮：点一下自动发送「同意 <申请号>」走原来的文本命令
+          type: 2,
+          permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
+          data: `${item.label} ${code}`,
+          enter: true,
+          reply: false,
+          unsupport_tips: '请升级 QQ 客户端后点击按钮',
+        },
+    }))
+    return { content: { rows: [{ buttons }] } }
+  }
+
   async function sendJoinNotice(entry) {
     const target = { scope: 'group', openid: entry.groupOpenid, name: '入群申请通知' }
     // 申请人还没入群也能显示 QQ 等级：只要拿到 QQ号，就用资料卡（get_stranger_info）查一次；
@@ -3374,16 +3411,15 @@ export async function apply(ctx, config) {
         persistState()
       }
     }
-    if (avatar.length === 0) {
-      await sendText(target, joinNoticeText(entry), { kind: 'join-notice', ignoreDailyLimit: true })
-      return
-    }
-    // 头像和通知必须在一起：先试一条消息；平台不接受时 sendTextWithAvatar 会改成「文字 + 引用头像」
+    const keyboard = joinNoticeKeyboard(entry)
+    // 头像和通知必须在一起：有头像时先试一条消息；平台不接受时 sendTextWithAvatar 会改成「文字 + 引用头像」。
+    // 无头像时也走这里，把 keyboard 一起发出去。
     const mode = await sendTextWithAvatar(target, joinNoticeText(entry), avatar, {
       kind: 'join-notice',
       ignoreDailyLimit: true,
+      keyboard,
     })
-    if (mode === 'one') logger.info(`qq-free: 入群申请通知已带上头像（同一条消息）`)
+    if (avatar.length > 0 && mode === 'one') logger.info(`qq-free: 入群申请通知已带上头像和按钮（同一条消息）`)
   }
 
   /**
@@ -9119,7 +9155,7 @@ export async function apply(ctx, config) {
       if (typeof body.agentPersona === 'string') patch.chatAgentPersona = body.agentPersona.slice(0, 4000)
       if (typeof body.useQa === 'boolean') patch.chatUseQa = body.useQa
       saveConfigPatch(patch)
-      if (enabled) chatChannel.start()
+      if (enabled && !webhookActive) chatChannel.start()
       else chatChannel.stop()
       return { enabled }
     },
@@ -9523,7 +9559,7 @@ export async function apply(ctx, config) {
       }
       const cleared = resetAccountBoundData('手动清理旧账号数据')
       try { chatChannel.stop() } catch { /* ignore */ }
-      try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+      try { if (liveConfig.chatEnabled && !webhookActive) chatChannel.start() } catch { /* ignore */ }
       return { cleared }
     },
   }
@@ -12056,7 +12092,7 @@ export async function apply(ctx, config) {
         if (typeof body.useQa === 'boolean') next.chatUseQa = body.useQa
         if (!writeJson(CONFIG_FILE, next)) throw new Error('保存 AI 对话设置失败')
         reloadConfig()
-        if (enabled) chatChannel.start()
+        if (enabled && !webhookActive) chatChannel.start()
         else chatChannel.stop()
         sendJson(res, 200, { ok: true, state: snapshot() })
       }),
@@ -12079,7 +12115,7 @@ export async function apply(ctx, config) {
         }
         const cleared = resetAccountBoundData('手动清理旧账号数据')
         try { chatChannel.stop() } catch { /* ignore */ }
-        try { if (liveConfig.chatEnabled) chatChannel.start() } catch { /* ignore */ }
+        try { if (liveConfig.chatEnabled && !webhookActive) chatChannel.start() } catch { /* ignore */ }
         sendJson(res, 200, { ok: true, cleared, state: snapshot() })
       }),
     }))
