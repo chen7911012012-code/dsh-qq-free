@@ -3799,6 +3799,8 @@ export async function apply(ctx, config) {
   const verificationTimers = new Map()
   // 已超时/已处罚的验证按钮：之后有人再点这些旧按钮时回复「验证已超时」（30 分钟内有效）
   const expiredVerifyButtons = new Map()
+  // 已通过验证的旧按钮：通过后再点同一条验证消息里的按钮，回复「验证已通过」（30 分钟内有效）
+  const passedVerifyButtons = new Map()
   /**
    * 名单链接已经放行的人（groupOpenid:memberOpenid → 放行时间）。
    * 入群事件比申请事件晚到，这里留个记号，让入群人机验证直接跳过这个人。
@@ -4556,6 +4558,10 @@ export async function apply(ctx, config) {
       name: '按钮互动', text: `按钮互动结果：${result && result.reply ? String(result.reply).slice(0, 80) : '（无回复）'}`,
       ok: true, kind: 'interaction',
     })
+    // 验证按钮找不到对应记录时（已处理/群关闭了验证等）也给一句明确回复，避免客户端无反馈
+    if ((result === null || result === undefined || !result.reply) && buttonData.startsWith('vf:')) {
+      return { reply: '验证已失效或已处理。' }
+    }
     return result
   }
 
@@ -4586,7 +4592,10 @@ export async function apply(ctx, config) {
       // 超时/处罚之后旧按钮还在群里：有人点它直接回复「验证已超时」
       const expiredAt = expiredVerifyButtons.get(optionId)
       if (expiredAt !== undefined && Date.now() - expiredAt < 30 * 60_000) return { reply: '验证已超时。' }
-      // 不是自己的验证按钮：如果有人正在验证，提醒一下；否则静默（可能已经验证过）
+      // 已经通过验证了，再点同一验证消息里的其他按钮 → 回复「验证已通过」
+      const passedAt = passedVerifyButtons.get(optionId)
+      if (passedAt !== undefined && Date.now() - passedAt < 30 * 60_000) return { reply: '验证已通过。' }
+      // 不是自己的验证按钮：如果有人正在验证，提醒一下；否则返回空（外层会补「验证已失效或已处理」）
       const owner = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid
         && (Array.isArray(item.options) ? item.options : []).some((option) => option.id === optionId))
       if (owner !== undefined) return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
@@ -4603,6 +4612,14 @@ export async function apply(ctx, config) {
     }
     const name = entry.name || '新成员'
     if (option.correct === true) {
+      // 记录本次验证的所有按钮：通过后再点同一条消息里的按钮，回复「验证已通过」
+      for (const item of Array.isArray(entry.options) ? entry.options : []) {
+        if (item && typeof item.id === 'string' && item.id.length > 0) passedVerifyButtons.set(item.id, Date.now())
+      }
+      if (passedVerifyButtons.size > 500) {
+        const nowAt = Date.now()
+        for (const [id, at] of passedVerifyButtons) if (nowAt - at > 30 * 60_000) passedVerifyButtons.delete(id)
+      }
       clearVerification(entry)
       const lifted = await liftJoinMute(entry)
       appendLog({
