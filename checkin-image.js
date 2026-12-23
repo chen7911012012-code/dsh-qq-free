@@ -32,6 +32,8 @@ const MAX_BYTES = 9_000_000
 const MIN_EDGE = 200
 /** 角色图要求更严：短边太小说明是缩略图/截图，看着不精致。 */
 const MIN_EDGE_CHARACTER = 800
+/** 联网搜来的手机壁纸常见 750×1334，短边放到 650 就够清晰（Markdown 里最大只显示 320×420）。 */
+const ONLINE_MIN_EDGE = 650
 /** 横构图塞进竖版卡片会变成一条细线，低于这个宽高比（高/宽）就不要。 */
 const MIN_PORTRAIT_RATIO = 0.95
 /** 太细长的长条图（漫画条、立绘裁切）也不要。 */
@@ -1107,10 +1109,19 @@ export async function pickCheckinImage(input = {}) {
     if (cat.id === 'dog') {
       try { groups.push(await fromDogCeo()) } catch { /* 换下一个图源 */ }
     }
-    try { groups.push(await fromBingQueries(cat.queries ?? [], false, cat.keywords ?? [])) } catch { /* 换下一个图源 */ }
     for (const candidates of groups) {
       const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
-      const found = await tryCandidates(fresh, `online/${cat.id}`, MIN_EDGE_CHARACTER, LANDSCAPE_MIN_RATIO, 6, true)
+      const found = await tryCandidates(fresh, `online/${cat.id}`, ONLINE_MIN_EDGE, LANDSCAPE_MIN_RATIO, 6, true)
+      if (found !== null) return found
+    }
+    // Bing 按分类关键词找：一次试 2 个不同的关键词，结果还要过「标题/来源页属于这个分类」的检查
+    const queryList = shuffle(cat.queries ?? []).slice(0, 2)
+    for (const query of queryList) {
+      if (Date.now() > deadline - 1500) break
+      let candidates = []
+      try { candidates = await fromBingQueries([query], false, cat.keywords ?? []) } catch { candidates = [] }
+      const fresh = shuffle(candidates.filter((item) => isHttpUrl(item.url) && !used.has(item.url)))
+      const found = await tryCandidates(fresh, `online/${cat.id}`, ONLINE_MIN_EDGE, LANDSCAPE_MIN_RATIO, 6, true)
       if (found !== null) return found
     }
     // 分类图源都没找到 → 返回 null，让上层回退到「同分类的精选池」（不会拿不相干的图冒充这个类型）
