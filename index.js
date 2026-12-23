@@ -7983,6 +7983,9 @@ export async function apply(ctx, config) {
     }
   }
 
+  // OneBot 的 group_increase 可能重推（实测 0.4 秒内两次）：按群+QQ 去重，2 分钟内只处理一次
+  const recentOneBotMemberIncreases = new Map()
+
   /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
   async function handleOneBotMemberIncrease(event) {
     rememberOneBotIncrease(event)
@@ -7991,6 +7994,14 @@ export async function apply(ctx, config) {
     const groupId = String(event?.group_id ?? '')
     const userId = String(event?.user_id ?? '')
     if (groupId.length === 0 || userId.length === 0) return
+    const oneBotKey = `${groupId}:${userId}`
+    const oneBotNow = Date.now()
+    const oneBotLast = recentOneBotMemberIncreases.get(oneBotKey)
+    if (oneBotLast !== undefined && oneBotNow - oneBotLast < 120_000) return
+    recentOneBotMemberIncreases.set(oneBotKey, oneBotNow)
+    if (recentOneBotMemberIncreases.size > 500) {
+      for (const [key, at] of recentOneBotMemberIncreases) if (oneBotNow - at > 120_000) recentOneBotMemberIncreases.delete(key)
+    }
     const selfId = String(napcatClient.status().loginUser ?? '')
     // 机器人自己被拉进群：OneBot 侧同样要发「请联系主人开启功能」
     // （官方事件偶尔不下发 GROUP_ADD_ROBOT，靠这条兜底）
