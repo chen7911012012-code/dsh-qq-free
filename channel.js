@@ -156,6 +156,8 @@ export function createChatChannel(deps) {
   const recentEventKeys = new Map()
   const ackedInteractions = new Set()
   function isDuplicateEvent(type, data) {
+    // 机器人被拉进/移出群：同一群短时间内重复触发是真实的进出群（例如被移出又拉回），不能去重
+    if (type === 'GROUP_ADD_ROBOT' || type === 'GROUP_DEL_ROBOT') return false
     const key = [
       type,
       String(data?.id ?? ''),
