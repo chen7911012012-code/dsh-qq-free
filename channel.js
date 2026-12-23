@@ -448,7 +448,7 @@ export function createChatChannel(deps) {
     if (/^(撤回|撤回消息|删除这条|删掉这条)$/.test(value)) return ''
     if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
     // 同意 / 拒绝 属于「入群申请处理」，不是群管理
-    if (/^(同意|通过|拒绝|不同意)/.test(value)) return 'joinRequest'
+    if (/^(同意|通过|拒绝|不同意|拉黑)/.test(value)) return 'joinRequest'
     // 禁言 / 解禁 / 踢人 / 代管 / 引用撤回都归常开的「群管理」
     if (/^(添加代管|取消代管)/.test(value)) return ''
     if (/^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(value)) return ''
@@ -505,7 +505,7 @@ export function createChatChannel(deps) {
       .trim()
       .replace(/^[/／]\s*/, '')
     // 同意 / 拒绝入群申请：带不带昵称都算
-    if (/^(同意|通过|拒绝|不同意)(\s+\S+)?$/.test(text)) return true
+    if (/^(同意|通过|拒绝|不同意|拉黑)(\s+\S+)?$/.test(text)) return true
     // 引用一条消息 + 发「撤回」：不需要 @机器人（群里引用本身就很容易看出来）
     if (isRecallCommandText(text) && hasQuoteMark(data)) return true
     // 禁 / 解 / 踢 / 飞 等快捷管理：允许后面跟时长、分钟单位，@ 已被上面清掉
@@ -932,7 +932,7 @@ export function createChatChannel(deps) {
     // 群信息 / 禁言 / 解禁 / 踢人 / 代管 / 引用撤回都是常开的「群管理」；同意 / 拒绝看「入群申请处理」
     const commandText = stripMentions(data.content).trim().replace(/^[/／]\s*/, '')
     const wantsGroupInfo = /^(群信息|获取群信息|群公告|查看群公告)$/.test(commandText)
-    const wantsJoinApproval = /^(同意|通过|拒绝|不同意)(\s|$)/.test(commandText)
+    const wantsJoinApproval = /^(同意|通过|拒绝|不同意|拉黑)(\s|$)/.test(commandText)
     const wantsModeration = /^(禁|解|踢|飞|禁言|解禁|解除禁言|踢人|踢出|移出)\s*\d*\s*(?:分钟|分)?$/.test(commandText)
     // 引用 + 撤回：文本是「撤回」，且带引用标记。同时也认 @机器人 的写法（兼容之前的行为）
     const wantsQuoteRecall = isRecallCommandText(commandText) && (hasQuoteMark(data) || mentionsBot(data))
