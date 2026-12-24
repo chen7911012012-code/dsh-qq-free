@@ -36,8 +36,14 @@ import { createWebhookHandler } from './webhook.js'
 
 export const name = 'qq-free'
 
-/** 数据目录：优先 profile 目录，其次 ~/.dsh。 */
+/**
+ * 数据目录：优先环境变量 QQ_FREE_DATA_DIR；Windows 上有 D 盘时固定放 D:\dsh-qq-free；
+ * 否则退回 profile 目录 / ~/.dsh（旧行为）。
+ */
 function resolveDataDir() {
+  const custom = process.env.QQ_FREE_DATA_DIR
+  if (typeof custom === 'string' && custom.trim().length > 0) return resolve(custom.trim())
+  if (process.platform === 'win32' && existsSync('D:\\')) return 'D:\\dsh-qq-free'
   const profileDir = process.env.DSH_PROFILE_DIR
   if (typeof profileDir === 'string' && profileDir.trim().length > 0) {
     return join(profileDir.trim(), '.qq-free')
@@ -50,6 +56,69 @@ function resolveDataDir() {
 }
 
 const DATA_DIR = resolveDataDir()
+
+/** 旧版本可能用过的数据目录（一次性迁移到 D 盘 / 自定义目录时用）。 */
+function legacyDataDirs() {
+  const list = []
+  const profileDir = process.env.DSH_PROFILE_DIR
+  if (typeof profileDir === 'string' && profileDir.trim().length > 0) list.push(join(profileDir.trim(), '.qq-free'))
+  const dshHome = process.env.DSH_HOME
+  if (typeof dshHome === 'string' && dshHome.trim().length > 0) list.push(join(dshHome.trim(), 'qq-free'))
+  list.push(join(homedir(), '.dsh', 'qq-free'))
+  return [...new Set(list.map((dir) => resolve(dir)))]
+}
+
+function fileMtime(file) {
+  try { return statSync(file).mtimeMs } catch { return 0 }
+}
+
+/** 把 JSON 里记录的旧数据目录路径改成新目录，避免迁移后图片/文件找不到。 */
+function rewriteDataDirPaths(file, fromDir, toDir) {
+  try {
+    if (!existsSync(file)) return
+    const raw = readFileSync(file, 'utf8')
+    const escapedFrom = JSON.stringify(fromDir).slice(1, -1)
+    const escapedTo = JSON.stringify(toDir).slice(1, -1)
+    let next = raw.split(escapedFrom).join(escapedTo)
+    next = next.split(fromDir).join(toDir)
+    next = next.split(fromDir.replace(/\\/g, '/')).join(toDir.replace(/\\/g, '/'))
+    if (next !== raw) writeFileSync(file, next, 'utf8')
+  } catch {
+    // 路径重写失败不影响启动，最多是历史图片路径打不开
+  }
+}
+
+/**
+ * 一次性迁移：新目录还没有数据时从旧目录复制；旧目录比新目录新（刚切换、旧进程还在写）时也补一次。
+ * 旧目录保留不删，作为备份。
+ */
+function migrateLegacyDataDir() {
+  let best = null
+  for (const dir of legacyDataDirs()) {
+    if (resolve(dir) === resolve(DATA_DIR)) continue
+    const stateFile = join(dir, 'state.json')
+    const configFile = join(dir, 'config.json')
+    if (!existsSync(stateFile) && !existsSync(configFile)) continue
+    const mtime = Math.max(fileMtime(stateFile), fileMtime(configFile))
+    if (best === null || mtime > best.mtime) best = { dir, mtime }
+  }
+  if (best === null) return
+  const targetState = join(DATA_DIR, 'state.json')
+  const targetConfig = join(DATA_DIR, 'config.json')
+  const targetHasData = existsSync(targetState) || existsSync(targetConfig)
+  const targetMtime = Math.max(fileMtime(targetState), fileMtime(targetConfig))
+  if (targetHasData && best.mtime <= targetMtime) return
+  try {
+    mkdirSync(DATA_DIR, { recursive: true })
+    cpSync(best.dir, DATA_DIR, { recursive: true, force: true })
+    rewriteDataDirPaths(join(DATA_DIR, 'state.json'), best.dir, DATA_DIR)
+    rewriteDataDirPaths(join(DATA_DIR, 'config.json'), best.dir, DATA_DIR)
+  } catch {
+    // 复制失败时保持旧目录可用；下次启动再试
+  }
+}
+
+migrateLegacyDataDir()
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
 const PACKAGE_VERSION = (() => {
   try {
@@ -234,6 +303,9 @@ const DEFAULT_CONFIG = {
   ownerOpenid: '',
   joinVerifyEnabled: false,
   joinVerifyGroups: [],
+  // 人机二次验证：第一次验证超时后，成员再点旧验证按钮会重新发验证码；第二次验证失败直接踢出
+  joinVerifySecondEnabled: false,
+  joinVerifySecondGroups: [],
   // 入群验证方式：code=群里 @ 机器人回复图片里的 6 位数字（原有）；button=点击消息里的数字按钮（新）
   joinVerifyMethod: 'code',
   // 新人入群后是否先禁言：none=不禁言（原有）；mute30d=直接禁言 30 天，验证通过自动解禁
@@ -401,6 +473,11 @@ function pickConfig(input) {
     } else if (key === 'joinVerifyGroups') {
       const list = Array.isArray(value) ? value : String(value).split(/[\n,，、\s]+/)
       out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 30)
+    } else if (key === 'joinVerifySecondGroups') {
+      const list = Array.isArray(value) ? value : String(value).split(/[\n,，、\s]+/)
+      out[key] = list.map((item) => String(item).trim()).filter(Boolean).slice(0, 30)
+    } else if (key === 'joinVerifySecondEnabled') {
+      out[key] = value === true || value === 'true'
     } else if (key === 'joinVerifyFailAction') {
       out[key] = value === 'mute' ? 'mute' : 'kick'
     } else if (key === 'joinVerifyMethod') {
@@ -3797,10 +3874,13 @@ export async function apply(ctx, config) {
   }
 
   const verificationTimers = new Map()
-  // 已超时/已处罚的验证按钮：之后有人再点这些旧按钮时回复「验证已超时」（30 分钟内有效）
+  // 已超时/已处罚的验证按钮：记录按钮所属成员；之后有人再点这些旧按钮时回复「验证已超时」（只提示一次），
+  // 再点就检查是否已完成验证，未完成且开启「人机二次验证」时重新发验证码（30 分钟内有效）
   const expiredVerifyButtons = new Map()
   // 已通过验证的旧按钮：通过后再点同一条验证消息里的按钮，回复「验证已通过」（30 分钟内有效）
   const passedVerifyButtons = new Map()
+  // 已通过验证的成员（groupOpenid:memberOpenid → 时间）：旧按钮再点直接无视
+  const passedVerifyMembers = new Map()
   /**
    * 名单链接已经放行的人（groupOpenid:memberOpenid → 放行时间）。
    * 入群事件比申请事件晚到，这里留个记号，让入群人机验证直接跳过这个人。
@@ -3820,6 +3900,20 @@ export async function apply(ctx, config) {
     return `${groupOpenid}:${memberOpenid}`
   }
 
+  /** 记下刚通过验证的成员：之后他再点旧验证按钮，直接无视（不重复发码/不重复提示）。 */
+  function rememberPassedMember(groupOpenid, memberOpenid) {
+    const now = Date.now()
+    for (const [key, at] of passedVerifyMembers) {
+      if (now - at > 30 * 60_000) passedVerifyMembers.delete(key)
+    }
+    passedVerifyMembers.set(verificationKey(groupOpenid, memberOpenid), now)
+  }
+
+  function memberPassedRecently(groupOpenid, memberOpenid) {
+    const at = passedVerifyMembers.get(verificationKey(groupOpenid, memberOpenid))
+    return at !== undefined && Date.now() - at < 30 * 60_000
+  }
+
   // Webhook 回调地址验证通过 / 收到平台事件后置为 true：按钮验证就可以用「回调按钮」（点一下直接回调，不用发消息）。
   // 持久化到 state，重启后不会退回指令按钮（平台只在保存回调地址时验证一次）。
   let webhookActive = state.webhookActive === true
@@ -3832,6 +3926,13 @@ export async function apply(ctx, config) {
   /** 新人入群后是否先禁言 30 天（仅按钮验证方式生效；验证通过自动解禁）。 */
   function joinVerifyMuteOnJoin() {
     return liveConfig.joinVerifyMuteOnJoin === 'mute30d' ? 'mute30d' : 'none'
+  }
+
+  /** 人机二次验证：第一次验证超时后，再点旧验证按钮重新发验证码；第二次验证失败直接踢出。 */
+  function joinVerifySecondEnabled(groupOpenid) {
+    if (liveConfig.joinVerifySecondEnabled !== true) return false
+    const groups = Array.isArray(liveConfig.joinVerifySecondGroups) ? liveConfig.joinVerifySecondGroups : []
+    return groups.includes(groupOpenid) && verifyGroupEnabled(groupOpenid)
   }
 
   /** 入群验证图片先传到平台素材库，用完释放（避免占满 100 张配额）。 */
@@ -3905,27 +4006,44 @@ export async function apply(ctx, config) {
     return Math.max(1, Math.min(43200, Number(liveConfig.joinVerifyMuteMinutes) || 60))
   }
 
-  /** 验证失败的处理文案：按当前选择是「踢出」还是「禁言 N 分钟」。 */
+  /** 验证失败的处理文案：按当前选择是「踢出」还是「禁言 N 分钟」；二次验证失败一律踢出。 */
   function joinVerifyFailureText(entry, reason) {
     const name = entry.name || entry.memberOpenid
     const prefix = String(reason ?? '').trim() || `${name} 未完成人机验证`
-    if (joinVerifyFailAction() === 'mute') return `${prefix}，已禁言 ${joinVerifyMuteMinutes()} 分钟。`
+    const action = entry.second === true ? 'kick' : joinVerifyFailAction()
+    if (action === 'mute') return `${prefix}，已禁言 ${joinVerifyMuteMinutes()} 分钟。`
     return `${prefix}，已被移出群聊。`
   }
 
-  /** 验证失败：按配置踢出本群或禁言自定义时长。 */
+  /** 验证失败：按配置踢出本群或禁言自定义时长；二次验证失败直接踢出。 */
   async function penalizeUnverified(entry, reason) {
     if (entry.deferred === true) return
-    // 记下这次验证的按钮，之后有人再点旧按钮时回复「验证已超时」
+    // 记下这次验证的按钮和所属成员，之后有人再点旧按钮时只提示一次「验证已超时」，
+    // 再点就检查是否完成验证；没完成且开了「人机二次验证」时重新发验证码。
+    const now = Date.now()
+    const expiredRecords = []
     for (const option of Array.isArray(entry.options) ? entry.options : []) {
-      if (option && typeof option.id === 'string' && option.id.length > 0) expiredVerifyButtons.set(option.id, Date.now())
+      if (option && typeof option.id === 'string' && option.id.length > 0) {
+        const record = {
+          at: now,
+          groupOpenid: entry.groupOpenid,
+          memberOpenid: entry.memberOpenid,
+          name: entry.name || '',
+          prompted: false,
+          muted: false,
+          mutedOnJoin: entry.mutedOnJoin === true,
+        }
+        expiredVerifyButtons.set(option.id, record)
+        expiredRecords.push(record)
+      }
     }
     if (expiredVerifyButtons.size > 500) {
-      const now = Date.now()
-      for (const [id, at] of expiredVerifyButtons) if (now - at > 30 * 60_000) expiredVerifyButtons.delete(id)
+      for (const [id, record] of expiredVerifyButtons) {
+        if (now - (Number(record?.at) || 0) > 30 * 60_000) expiredVerifyButtons.delete(id)
+      }
     }
     clearVerification(entry)
-    const action = joinVerifyFailAction()
+    const action = entry.second === true ? 'kick' : joinVerifyFailAction()
     let ok = true
     let detail = ''
     if (action === 'mute') {
@@ -3953,10 +4071,11 @@ export async function apply(ctx, config) {
           detail = detail.length > 0 ? detail : (retryError instanceof Error ? retryError.message : String(retryError))
         }
       }
+      if (ok) for (const record of expiredRecords) record.muted = true
       if (!ok) logger.warn(`qq-free: 验证失败禁言失败 ${detail}`)
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
-        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? `已禁言 ${minutes} 分钟` : `禁言 ${minutes} 分钟失败`}${ok ? '' : `：${detail}`}`,
+        text: `${entry.name || entry.memberOpenid} ${entry.second === true ? '二次验证' : '验证'}失败，${ok ? `已禁言 ${minutes} 分钟` : `禁言 ${minutes} 分钟失败`}${ok ? '' : `：${detail}`}`,
         ok, kind: 'join-verify',
         ...(ok ? {} : { error: detail }),
       })
