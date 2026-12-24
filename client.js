@@ -312,6 +312,8 @@ window.__ModuleLoader__.load({
       const [jvMuteMinutes, setJvMuteMinutes] = useState(60)
       const [jvMethod, setJvMethod] = useState('code')
       const [jvMuteOnJoin, setJvMuteOnJoin] = useState('none')
+      const [jvSecondEnabled, setJvSecondEnabled] = useState(false)
+      const [jvSecondGroups, setJvSecondGroups] = useState([])
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
       const [joinDetectSource, setJoinDetectSource] = useState('official')
@@ -476,6 +478,8 @@ window.__ModuleLoader__.load({
           setJvMuteMinutes(Number(data.joinVerify.muteMinutes) || 60)
           setJvMethod(data.joinVerify.method === 'button' ? 'button' : 'code')
           setJvMuteOnJoin(data.joinVerify.muteOnJoin === 'mute30d' ? 'mute30d' : 'none')
+          setJvSecondEnabled(data.joinVerify.secondEnabled === true)
+          setJvSecondGroups(Array.isArray(data.joinVerify.secondGroups) ? data.joinVerify.secondGroups : [])
         }
         if (napcatEnabled === null && data.napcat) {
           setNapcatEnabled(data.napcat.enabled === true)
@@ -1133,6 +1137,8 @@ window.__ModuleLoader__.load({
           joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number(jvMuteMinutes) || 60)),
           joinVerifyMethod: jvMethod === 'button' ? 'button' : 'code',
           joinVerifyMuteOnJoin: jvMuteOnJoin === 'mute30d' ? 'mute30d' : 'none',
+          joinVerifySecondEnabled: jvSecondEnabled === true,
+          joinVerifySecondGroups: jvSecondGroups,
         }))
         if (result !== null) flash('ok', '入群验证设置已保存。')
       }
@@ -2987,6 +2993,24 @@ window.__ModuleLoader__.load({
                   })
                   : null,
                 jvFailAction === 'mute' ? h('span', { className: 'qqf-hint' }, '分钟') : null),
+              h('label', { className: 'qqf-row' },
+                h('input', {
+                  type: 'checkbox', checked: jvSecondEnabled === true,
+                  onChange: (event) => setJvSecondEnabled(event.target.checked),
+                }),
+                h('span', null, '启用「人机二次验证」'),
+                h('span', { className: 'qqf-hint' }, '第一次验证超时后，成员再点旧验证按钮会 @ 他重新发验证码；第二次验证失败直接踢出本群')),
+              groupTargets.length === 0
+                ? null
+                : h('div', { className: 'qqf-row' },
+                  groupTargets.map((target) => h('label', { key: target.id, className: 'qqf-row' },
+                    h('input', {
+                      type: 'checkbox', checked: jvSecondGroups.includes(target.openid),
+                      onChange: (event) => setJvSecondGroups(event.target.checked
+                        ? [...new Set([...jvSecondGroups, target.openid])]
+                        : jvSecondGroups.filter((item) => item !== target.openid)),
+                    }),
+                    h('span', null, `二次验证生效：${target.name}`)))),
               groupTargets.length === 0
                 ? h('p', { className: 'qqf-empty' }, '先添加群聊目标。')
                 : h('div', { className: 'qqf-row' },
