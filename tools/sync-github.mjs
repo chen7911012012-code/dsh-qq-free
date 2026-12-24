@@ -5,7 +5,7 @@
  * 读取 <数据目录>/config.json 里的 githubOwner / githubRepo / githubToken，默认分支 main。
  * 每个有变化的文件一个 commit；没有变化的文件自动跳过。
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,8 +16,9 @@ const pluginDir = resolve(here, '..')
 
 function dataDirCandidates() {
   const list = []
-  // 运行中的插件优先用 DSH_HOME/qq-free，其次 profile 目录，最后 ~/.dsh/qq-free。
-  // 顺序很重要：profile 目录里可能有一个「空的 config.json」，先读到它就会误报「没有配置 token」。
+  // 新版本数据目录：环境变量 → D 盘 → 旧目录（profile / ~/.dsh）
+  if (process.env.QQ_FREE_DATA_DIR) list.push(process.env.QQ_FREE_DATA_DIR.trim())
+  if (process.platform === 'win32' && existsSync('D:\\')) list.push('D:\\dsh-qq-free')
   if (process.env.DSH_HOME) list.push(join(process.env.DSH_HOME.trim(), 'qq-free'))
   if (process.env.DSH_PROFILE_DIR) list.push(join(process.env.DSH_PROFILE_DIR.trim(), '.qq-free'))
   list.push(join(homedir(), '.dsh', 'qq-free'))
