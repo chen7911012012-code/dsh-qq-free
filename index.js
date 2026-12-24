@@ -3557,21 +3557,26 @@ export async function apply(ctx, config) {
       && state.joinVerifications.some((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid
         && item.deferred !== true && Number(item.expiresAt) > Date.now())) return
     if (groupOpenid.length > 0) recentOfficialMemberAdds.set(groupOpenid, Date.now())
-    await startJoinVerification(data)
+    // 官方入群事件经常不带昵称：先复用本地已知昵称，再补查一次成员详情。
+    // 这样验证消息、日志和后台成员列表都不会只显示「成员+openid尾号」。
+    let joinName = String(data.username ?? data.member_nickname ?? '').trim()
+    if ((joinName.length === 0 || joinName === memberOpenid) && groupOpenid.length > 0 && memberOpenid.length > 0) {
+      const known = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+      joinName = String(known?.name ?? '').trim()
+    }
+    if (joinName.length === 0 && groupOpenid.length > 0 && memberOpenid.length > 0) {
+      try {
+        const detail = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`)
+        joinName = String(detail?.username ?? detail?.nickname ?? '').trim()
+      } catch {
+        // 没有成员详情权限（11253），保持空名；后续发言/OneBot 同步会补全
+      }
+    }
+    await startJoinVerification({ ...data, username: joinName || data.username || '' })
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
       state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
       // 新人入群立即进成员列表，不用等他说话
-      let joinName = String(data.username ?? data.member_nickname ?? '').trim()
-      // 官方入群事件偶尔不带昵称：补查一次成员详情，尽量把名字显示出来（没有权限就用空名，显示成「成员<尾号>」）
-      if (joinName.length === 0) {
-        try {
-          const detail = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`)
-          joinName = String(detail?.username ?? detail?.nickname ?? '').trim()
-        } catch {
-          // 没有成员详情权限，保持空名
-        }
-      }
       rememberMember({
         groupOpenid,
         memberOpenid,
@@ -4708,8 +4713,10 @@ export async function apply(ctx, config) {
       })
       throw error
     }
-    // 验证按钮找不到对应记录时（已处理/群关闭了验证等）也给一句明确回复，避免客户端无反馈
-    if ((result === null || result === undefined || !result.reply) && buttonData.startsWith('vf:')) {
+    // 验证按钮找不到对应记录时（已处理/群关闭了验证等）也给一句明确回复，避免客户端无反馈；
+    // 明确标记 ignore 的（已通过验证/二次验证已重新发码）不回复，避免刷屏。
+    if ((result === null || result === undefined || !result.reply) && buttonData.startsWith('vf:')
+      && !(result && result.ignore === true)) {
       result = { reply: '验证已失效或已处理。' }
     }
     appendLog({
@@ -10056,6 +10063,7 @@ export async function apply(ctx, config) {
         muteMinutes: joinVerifyMuteMinutes(),
         method: joinVerifyMethod(),
         muteOnJoin: joinVerifyMuteOnJoin(),
+        secondEnabled: joinVerifySecondEnabled(groupOpenid),
       },
       cleanup: {
         enabled: liveConfig.inactiveCleanupEnabled === true && cleanupGroups.includes(groupOpenid),
@@ -10346,6 +10354,26 @@ export async function apply(ctx, config) {
     if (action === 'join-verify-save') {
       return requestOrApplyToggle(groupOpenid, 'joinVerify', body.enabled === true)
     }
+    if (action === 'join-verify-second-save') {
+      // 人机二次验证：打开要申请（主网页同意后生效）；关闭立即生效
+      if (body.enabled === true) {
+        assertFeaturesNotAllBlocked(groupOpenid)
+        return {
+          request: createGroupRequest({
+            groupOpenid,
+            kind: 'joinVerifySecond',
+            payload: { enabled: true },
+          }),
+        }
+      }
+      const current = Array.isArray(liveConfig.joinVerifySecondGroups) ? liveConfig.joinVerifySecondGroups : []
+      const groups = current.filter((item) => item !== groupOpenid)
+      saveConfigPatch({
+        joinVerifySecondGroups: groups,
+        joinVerifySecondEnabled: groups.length > 0,
+      })
+      return { ok: true, applied: true }
+    }
     if (action === 'join-verify-fail-save') {
       // 验证失败处理是全局设置：分群网页修改需要提交申请，管理员在面板/主网页同意后生效
       const failAction = body.failAction === 'mute' ? 'mute' : 'kick'
@@ -10464,6 +10492,7 @@ export async function apply(ctx, config) {
     joinWhitelist: '名单链接自动同意入群',
     joinVerifyFail: '修改入群验证失败处理',
     joinVerifySettings: '修改入群验证方式',
+    joinVerifySecond: '打开人机二次验证',
   }
 
   function groupRequestLabel(kind) {
@@ -10499,6 +10528,9 @@ export async function apply(ctx, config) {
     if (request.kind === 'cleanup') return `开启清理 · ${payload.time || '03:00'} · 未发言 ${payload.days || 30} 天`
     if (request.kind === 'joinVerifySettings') {
       return `验证方式：${payload.method === 'button' ? '点击按钮' : '发送数字'} · 新人入群后：${payload.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言'}`
+    }
+    if (request.kind === 'joinVerifySecond') {
+      return '开启人机二次验证（第一次验证超时后，点旧验证按钮重新发验证码；第二次验证失败直接踢出本群）'
     }
     return '开启'
   }
@@ -10628,6 +10660,17 @@ export async function apply(ctx, config) {
       saveConfigPatch({
         joinVerifyMethod: payload.method === 'button' ? 'button' : 'code',
         joinVerifyMuteOnJoin: payload.muteOnJoin === 'mute30d' ? 'mute30d' : 'none',
+      })
+      return
+    }
+    if (request.kind === 'joinVerifySecond') {
+      const current = Array.isArray(liveConfig.joinVerifySecondGroups) ? liveConfig.joinVerifySecondGroups : []
+      const groups = payload.enabled === true
+        ? [...new Set([...current, groupOpenid])]
+        : current.filter((item) => item !== groupOpenid)
+      saveConfigPatch({
+        joinVerifySecondGroups: groups,
+        joinVerifySecondEnabled: groups.length > 0,
       })
       return
     }
@@ -11452,6 +11495,8 @@ export async function apply(ctx, config) {
         muteMinutes: joinVerifyMuteMinutes(),
         method: joinVerifyMethod(),
         muteOnJoin: joinVerifyMuteOnJoin(),
+        secondEnabled: liveConfig.joinVerifySecondEnabled === true,
+        secondGroups: Array.isArray(liveConfig.joinVerifySecondGroups) ? liveConfig.joinVerifySecondGroups : [],
         // 平台是否给了互动事件权限（按钮点击回调）；false 时按钮验证会自动改用发送数字
         interactionAvailable: chatChannel.status?.().interactionAvailable !== false,
         // Webhook 回调地址是否已验证通过（通过后按钮会用回调按钮，不再需要成员发消息）
