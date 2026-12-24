@@ -94,6 +94,8 @@ export function createWebhookHandler({ getConfig, onEvent, onActivity, logger })
         logger?.warn?.(`qq-free webhook: 事件处理失败 ${error instanceof Error ? error.message : String(error)}`)
       })
     }
-    return { status: 200, body: { ok: true } }
+    // HTTP 回调模式必须回 op=12（HTTP Callback ACK）确认收到事件；
+    // 以前回的是 {ok:true}，平台认为回调没确认，按钮点击会弹「请求第三方失败」。
+    return { status: 200, body: { op: 12 } }
   }
 }
