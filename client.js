@@ -2415,6 +2415,8 @@ window.__ModuleLoader__.load({
                       joinAnswer: '打开入群问答自动通过',
         joinLevel: '按 QQ 等级自动同意入群',
                       joinVerifyFail: '修改入群验证失败处理',
+                      joinVerifySettings: '修改入群验证方式',
+                      joinVerifySecond: '打开人机二次验证',
                     }[entry.kind] || '未知申请'
                     const groupTarget = (data.targets || []).find((target) => target.openid === entry.groupOpenid)
                     const groupName = entry.groupName || groupTarget?.name || '未知群'
@@ -2435,7 +2437,11 @@ window.__ModuleLoader__.load({
                             ? `开启清理 · ${entry.payload?.time || '03:00'} · 未发言 ${entry.payload?.days || 30} 天`
                             : entry.kind === 'joinVerifyFail'
                               ? (entry.payload?.failAction === 'mute' ? `验证失败改为禁言 ${entry.payload?.muteMinutes || 60} 分钟` : '验证失败改为踢出本群')
-                            : '开启'
+                              : entry.kind === 'joinVerifySettings'
+                                ? `验证方式改为${entry.payload?.method === 'button' ? '点击按钮' : '发送数字'} · 新人入群后${entry.payload?.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言'}`
+                                : entry.kind === 'joinVerifySecond'
+                                  ? '第一次验证超时后再点旧按钮会重新发验证码，第二次验证失败直接踢出本群'
+                                  : '开启'
                     return h('li', { key: entry.id, className: 'qqf-target' },
                       h('div', { className: 'qqf-target-main' },
                         h('span', { className: 'qqf-target-name' },

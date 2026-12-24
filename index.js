@@ -89,10 +89,17 @@ function rewriteDataDirPaths(file, fromDir, toDir) {
 }
 
 /**
- * 一次性迁移：新目录还没有数据时从旧目录复制；旧目录比新目录新（刚切换、旧进程还在写）时也补一次。
- * 旧目录保留不删，作为备份。
+ * 一次性迁移：把旧目录（~/.dsh/qq-free 等）的数据复制到新目录（D 盘）。
+ *
+ * 只复制配置、状态和图片目录，不复制 backups / cloudflared.exe 这些大块头，
+ * 避免插件启动时同步拷贝几百 MB 把加载卡住；迁移完成后写标记文件，
+ * 之后启动不再重复迁移（旧目录保留作备份）。
  */
 function migrateLegacyDataDir() {
+  const marker = join(DATA_DIR, '.migrated-from-legacy')
+  const targetState = join(DATA_DIR, 'state.json')
+  const targetConfig = join(DATA_DIR, 'config.json')
+  if (existsSync(marker) && (existsSync(targetState) || existsSync(targetConfig))) return
   let best = null
   for (const dir of legacyDataDirs()) {
     if (resolve(dir) === resolve(DATA_DIR)) continue
@@ -103,16 +110,29 @@ function migrateLegacyDataDir() {
     if (best === null || mtime > best.mtime) best = { dir, mtime }
   }
   if (best === null) return
-  const targetState = join(DATA_DIR, 'state.json')
-  const targetConfig = join(DATA_DIR, 'config.json')
   const targetHasData = existsSync(targetState) || existsSync(targetConfig)
   const targetMtime = Math.max(fileMtime(targetState), fileMtime(targetConfig))
-  if (targetHasData && best.mtime <= targetMtime) return
+  if (targetHasData && best.mtime <= targetMtime) {
+    try { writeFileSync(marker, new Date().toISOString(), 'utf8') } catch { /* ignore */ }
+    return
+  }
   try {
     mkdirSync(DATA_DIR, { recursive: true })
-    cpSync(best.dir, DATA_DIR, { recursive: true, force: true })
-    rewriteDataDirPaths(join(DATA_DIR, 'state.json'), best.dir, DATA_DIR)
-    rewriteDataDirPaths(join(DATA_DIR, 'config.json'), best.dir, DATA_DIR)
+    // 核心文件每次迁移都覆盖（旧目录更新时补最新状态）
+    for (const name of ['config.json', 'state.json', 'qa.json']) {
+      const src = join(best.dir, name)
+      if (existsSync(src)) cpSync(src, join(DATA_DIR, name), { force: true })
+    }
+    // 图片/素材目录：目标没有才复制，避免覆盖新目录里已有的内容
+    for (const name of ['checkin', 'fortune', 'verifications', 'checkin-pool', 'updates']) {
+      const src = join(best.dir, name)
+      if (existsSync(src) && !existsSync(join(DATA_DIR, name))) {
+        cpSync(src, join(DATA_DIR, name), { recursive: true, force: true })
+      }
+    }
+    rewriteDataDirPaths(targetState, best.dir, DATA_DIR)
+    rewriteDataDirPaths(targetConfig, best.dir, DATA_DIR)
+    writeFileSync(marker, `${new Date().toISOString()} ${best.dir}`, 'utf8')
   } catch {
     // 复制失败时保持旧目录可用；下次启动再试
   }
@@ -3553,6 +3573,47 @@ export async function apply(ctx, config) {
     return { cleared: before }
   }
 
+  /**
+   * 解析入群成员的真实昵称：
+   * 入群事件自带 → 本地已知 → 官方成员详情（多数机器人没有 11253 权限）→ OneBot 按入群时间匹配。
+   * 都拿不到就返回空串，展示层会回退成「成员+尾号」。
+   */
+  async function resolveJoinMemberName(groupOpenid, memberOpenid, rawName = '') {
+    let name = String(rawName ?? '').trim()
+    if (name === memberOpenid) name = ''
+    if (name.length > 0) return name
+    if (groupOpenid.length === 0 || memberOpenid.length === 0) return ''
+    const known = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+    name = String(known?.name ?? '').trim()
+    if (name.length > 0) return name
+    try {
+      const detail = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`)
+      name = String(detail?.username ?? detail?.nickname ?? '').trim()
+      if (name.length > 0) return name
+    } catch {
+      // 没有成员详情权限（11253）：继续用 OneBot 兜底
+    }
+    if (napcatClient.status().connected === true) {
+      try {
+        const meta = await napcatMemberMeta(groupOpenid, memberOpenid, '')
+        name = String(meta?.name ?? '').trim()
+        if (name.length > 0) {
+          const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+          if (record) {
+            record.name = name.slice(0, 80)
+            if (meta?.qq) record.qq = String(meta.qq)
+            if (Number.isFinite(Number(meta?.level))) record.level = Number(meta.level)
+            if (Number.isFinite(Number(meta?.qqLevel))) record.qqLevel = Number(meta.qqLevel)
+            persistState()
+          }
+        }
+      } catch {
+        // OneBot 没连上或匹配不到：保持空名
+      }
+    }
+    return name
+  }
+
   async function handleMemberAdd(data) {    const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
     // 该成员已经在验证中且未超时：多半是同一入群事件被平台重推（Webhook 重试），不重复发验证/欢迎
@@ -3560,25 +3621,14 @@ export async function apply(ctx, config) {
       && state.joinVerifications.some((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid
         && item.deferred !== true && Number(item.expiresAt) > Date.now())) return
     if (groupOpenid.length > 0) recentOfficialMemberAdds.set(groupOpenid, Date.now())
-    // 官方入群事件经常不带昵称：先复用本地已知昵称，再补查一次成员详情。
-    // 这样验证消息、日志和后台成员列表都不会只显示「成员+openid尾号」。
-    let joinName = String(data.username ?? data.member_nickname ?? '').trim()
-    if ((joinName.length === 0 || joinName === memberOpenid) && groupOpenid.length > 0 && memberOpenid.length > 0) {
-      const known = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
-      joinName = String(known?.name ?? '').trim()
-    }
-    if (joinName.length === 0 && groupOpenid.length > 0 && memberOpenid.length > 0) {
-      try {
-        const detail = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`)
-        joinName = String(detail?.username ?? detail?.nickname ?? '').trim()
-      } catch {
-        // 没有成员详情权限（11253），保持空名；后续发言/OneBot 同步会补全
-      }
-    }
-    await startJoinVerification({ ...data, username: joinName || data.username || '' })
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
       state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
+    }
+    // 官方入群事件经常不带昵称：复用本地已知昵称，再查成员详情，最后用 OneBot 按入群时间匹配。
+    // 这样验证消息、日志和后台成员列表都不会只显示「成员+openid尾号」。
+    const joinName = await resolveJoinMemberName(groupOpenid, memberOpenid, data.username ?? data.member_nickname ?? '')
+    if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       // 新人入群立即进成员列表，不用等他说话
       rememberMember({
         groupOpenid,
@@ -3598,7 +3648,9 @@ export async function apply(ctx, config) {
     } else {
       persistState()
     }
-    await sendWelcome(data)
+    const enriched = { ...data, username: joinName || data.username || '' }
+    await startJoinVerification(enriched)
+    await sendWelcome(enriched)
   }
 
   function isOwnerMember(memberOpenid) {
@@ -3885,6 +3937,9 @@ export async function apply(ctx, config) {
   // 已超时/已处罚的验证按钮：记录按钮所属成员；之后有人再点这些旧按钮时回复「验证已超时」（只提示一次），
   // 再点就检查是否已完成验证，未完成且开启「人机二次验证」时重新发验证码（30 分钟内有效）
   const expiredVerifyButtons = new Map()
+  // 已超时/已处罚的验证（按群+成员）：发送数字方式下，成员再发旧验证码时只提示一次超时，
+  // 再发且开了「人机二次验证」时重新发验证码
+  const expiredVerifyMembers = new Map()
   // 已通过验证的旧按钮：通过后再点同一条验证消息里的按钮，回复「验证已通过」（30 分钟内有效）
   const passedVerifyButtons = new Map()
   // 已通过验证的成员（groupOpenid:memberOpenid → 时间）：旧按钮再点直接无视
@@ -4032,6 +4087,28 @@ export async function apply(ctx, config) {
     const expiredRecords = []
     // 同一条验证消息里的 6 个按钮共享「已提示超时」状态：整条验证只提示一次
     const promptedState = { prompted: false }
+    const oldCodes = new Set()
+    if (entry.code) oldCodes.add(String(entry.code))
+    for (const option of Array.isArray(entry.options) ? entry.options : []) {
+      if (option && option.code) oldCodes.add(String(option.code))
+    }
+    const expiredMemberRecord = {
+      at: now,
+      groupOpenid: entry.groupOpenid,
+      memberOpenid: entry.memberOpenid,
+      name: entry.name || '',
+      promptedState,
+      codes: [...oldCodes],
+      muted: false,
+      mutedOnJoin: entry.mutedOnJoin === true,
+      second: entry.second === true,
+    }
+    expiredVerifyMembers.set(verificationKey(entry.groupOpenid, entry.memberOpenid), expiredMemberRecord)
+    if (expiredVerifyMembers.size > 500) {
+      for (const [key, record] of expiredVerifyMembers) {
+        if (now - (Number(record?.at) || 0) > 30 * 60_000) expiredVerifyMembers.delete(key)
+      }
+    }
     for (const option of Array.isArray(entry.options) ? entry.options : []) {
       if (option && typeof option.id === 'string' && option.id.length > 0) {
         const record = {
@@ -4082,7 +4159,10 @@ export async function apply(ctx, config) {
           detail = detail.length > 0 ? detail : (retryError instanceof Error ? retryError.message : String(retryError))
         }
       }
-      if (ok) for (const record of expiredRecords) record.muted = true
+      if (ok) {
+        for (const record of expiredRecords) record.muted = true
+        expiredMemberRecord.muted = true
+      }
       if (!ok) logger.warn(`qq-free: 验证失败禁言失败 ${detail}`)
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
@@ -4569,8 +4649,42 @@ export async function apply(ctx, config) {
     if (groupOpenid.length === 0 || memberOpenid.length === 0) return null
     if (!verifyGroupEnabled(groupOpenid)) return null
     if (isGroupFeatureBlocked(groupOpenid, 'joinVerify')) return null
+    const text = String(data.content ?? '')
+      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
+      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
+      .replace(/<@!?[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
     const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
-    if (!entry) return null
+    const expiredMember = expiredVerifyMembers.get(verificationKey(groupOpenid, memberOpenid))
+    if (!entry) {
+      // 已经通过验证的人再发旧验证码：无视
+      if (memberPassedRecently(groupOpenid, memberOpenid)) return { handled: true }
+      if (expiredMember !== undefined && Date.now() - (Number(expiredMember.at) || 0) < 30 * 60_000
+        && text.length > 0 && (expiredMember.codes || []).includes(text)) {
+        const promptedState = expiredMember.promptedState ?? expiredMember
+        // 第一次点旧验证码只提示一次「验证已超时」
+        if (promptedState.prompted !== true) {
+          promptedState.prompted = true
+          return { handled: true, reply: '验证已超时。' }
+        }
+        // 第二次验证已经失败过：不再循环发码
+        if (expiredMember.second === true) return { handled: true }
+        if (!joinVerifySecondEnabled(groupOpenid)) return { handled: true }
+        const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+        if (active) return { handled: true }
+        await startJoinVerification(
+          { group_openid: groupOpenid, member_openid: memberOpenid, username: expiredMember.name || '' },
+          {
+            second: true,
+            skipMuteCheck: true,
+            unmute: expiredMember.muted === true || expiredMember.mutedOnJoin === true,
+          },
+        )
+        return { handled: true }
+      }
+      return null
+    }
     if (entry.deferred === true) {
       if (await isGroupAllMuted(groupOpenid)) {
         return { handled: true, reply: '当前群仍在禁言中，禁言结束后再发送消息进行验证。' }
@@ -4587,12 +4701,6 @@ export async function apply(ctx, config) {
       await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
       return { handled: true }
     }
-    const text = String(data.content ?? '')
-      .replace(/<qqbot-at-user\b[^>]*\/?>/gi, '')
-      .replace(/<qqbot-at-everyone\b[^>]*\/?>/gi, '')
-      .replace(/<@!?[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
     if (text === entry.code) {
       const verifiedName = entry.name || '新成员'
       rememberPassedMember(groupOpenid, memberOpenid)
@@ -4600,6 +4708,8 @@ export async function apply(ctx, config) {
       const lifted = await liftJoinMute(entry)
       return { handled: true, reply: lifted ? '验证成功' : `验证成功，但解除入群禁言失败，请管理员手动解禁 ${verifiedName}。` }
     }
+    // 二次验证期间又发了第一次的旧验证码：不算答错，直接无视
+    if (expiredMember !== undefined && (expiredMember.codes || []).includes(text)) return { handled: true }
     // 只要不是正确的验证码，就撤回并记一次失败；失败两次踢出
     const recalled = await recallGroupMessage(groupOpenid, data.id)
     const failures = (Number(entry.failures) || 0) + 1
@@ -4765,10 +4875,13 @@ export async function apply(ctx, config) {
         if (expired.memberOpenid !== memberOpenid) {
           return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
         }
-        if (expired.prompted !== true) {
-          expired.prompted = true
+        const promptedState = expired.promptedState ?? expired
+        if (promptedState.prompted !== true) {
+          promptedState.prompted = true
           return { reply: '验证已超时。' }
         }
+        // 第二次验证已经失败过（踢人失败等情况）：不再循环发码
+        if (expired.second === true) return { ignore: true, reply: '' }
         // 再点：检查是否完成验证；没完成且开了「人机二次验证」→ @ 对方重新发验证码
         if (!joinVerifySecondEnabled(groupOpenid)) return { ignore: true, reply: '' }
         const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
@@ -4800,7 +4913,7 @@ export async function apply(ctx, config) {
     if (entry.method !== 'button') return null
     if (Date.now() > Number(entry.expiresAt)) {
       await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
-      return { reply: '验证已超时。' }
+      return { ignore: true, reply: '' }
     }
     const option = (Array.isArray(entry.options) ? entry.options : []).find((item) => item.id === optionId)
     if (option === undefined) {
