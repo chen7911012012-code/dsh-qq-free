@@ -14,6 +14,8 @@ import { assessCandidate, checkPresentable, imageContentLabel, pickCheckinImage,
 
 const dataRoot = mkdtempSync(join(tmpdir(), 'qq-free-test-'))
 process.env.DSH_PROFILE_DIR = dataRoot
+// 测试必须用临时目录：新版本默认把真实数据放 D 盘，这里强制指回临时目录
+process.env.QQ_FREE_DATA_DIR = join(dataRoot, '.qq-free')
 // 冒烟测试不跑定时成员巡检（会并发调 bot_state 干扰 sent 断言），成员状态由事件用例单独验证
 process.env.QQF_DISABLE_MEMBERSHIP_SWEEP = '1'
 /** 签到精选池目录（人工挑过的图放这里；签到优先从池里抽） */
