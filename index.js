@@ -118,7 +118,10 @@ function migrateLegacyDataDir() {
   }
 }
 
-migrateLegacyDataDir()
+// 只有使用默认数据目录时才自动迁移；显式设置 QQ_FREE_DATA_DIR（测试 / 自定义目录）时不动旧数据。
+if (typeof process.env.QQ_FREE_DATA_DIR !== 'string' || process.env.QQ_FREE_DATA_DIR.trim().length === 0) {
+  migrateLegacyDataDir()
+}
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
 const PACKAGE_VERSION = (() => {
   try {
