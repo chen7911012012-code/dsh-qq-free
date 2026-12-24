@@ -4573,7 +4573,7 @@ export async function apply(ctx, config) {
       return { handled: true }
     }
     if (Date.now() > Number(entry.expiresAt)) {
-      await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 2 分钟内完成验证`)
+      await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
       return { handled: true }
     }
     const text = String(data.content ?? '')
@@ -4584,6 +4584,7 @@ export async function apply(ctx, config) {
       .trim()
     if (text === entry.code) {
       const verifiedName = entry.name || '新成员'
+      rememberPassedMember(groupOpenid, memberOpenid)
       clearVerification(entry)
       const lifted = await liftJoinMute(entry)
       return { handled: true, reply: lifted ? '验证成功' : `验证成功，但解除入群禁言失败，请管理员手动解禁 ${verifiedName}。` }
@@ -4602,9 +4603,10 @@ export async function apply(ctx, config) {
     if (failures >= 2) {
       pauseVerification(entry)
       const name = entry.name || '新成员'
+      const failAction = entry.second === true ? 'kick' : joinVerifyFailAction()
       return {
         handled: true,
-        reply: joinVerifyFailAction() === 'mute'
+        reply: failAction === 'mute'
           ? `验证失败 2 次，正在将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
           : `验证失败 2 次，正在将 ${name} 移出群聊。`,
         // 处罚结果要回写到群里：禁言/踢人失败时管理员才知道得手动处理
@@ -4613,7 +4615,7 @@ export async function apply(ctx, config) {
           if (ok === false) {
             try {
               await sendText({ scope: 'group', openid: entry.groupOpenid, name: '入群验证' },
-                `⚠️ ${name} 的验证失败处理没有执行成功（${joinVerifyFailAction() === 'mute' ? '禁言' : '移出群聊'}），请管理员手动处理。`,
+                `⚠️ ${name} 的验证失败处理没有执行成功（${failAction === 'mute' ? '禁言' : '移出群聊'}），请管理员手动处理。`,
                 { kind: 'join-verify', ignoreDailyLimit: true })
             } catch {
               // ignore
@@ -4742,12 +4744,40 @@ export async function apply(ctx, config) {
     if (optionId.length === 0) return null
     const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     if (!entry) {
-      // 超时/处罚之后旧按钮还在群里：有人点它直接回复「验证已超时」
-      const expiredAt = expiredVerifyButtons.get(optionId)
-      if (expiredAt !== undefined && Date.now() - expiredAt < 30 * 60_000) return { reply: '验证已超时。' }
-      // 已经通过验证了，再点同一验证消息里的其他按钮 → 回复「验证已通过」
+      // 已经通过验证的人再点旧按钮：直接无视
+      if (memberPassedRecently(groupOpenid, memberOpenid)) return { ignore: true, reply: '' }
+      // 超时/处罚之后旧按钮还在群里：第一次点只提示一次「验证已超时」
+      const expired = expiredVerifyButtons.get(optionId)
+      if (expired !== undefined && Date.now() - (Number(expired.at) || 0) < 30 * 60_000) {
+        if (expired.memberOpenid !== memberOpenid) {
+          return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
+        }
+        if (expired.prompted !== true) {
+          expired.prompted = true
+          return { reply: '验证已超时。' }
+        }
+        // 再点：检查是否完成验证；没完成且开了「人机二次验证」→ @ 对方重新发验证码
+        if (!joinVerifySecondEnabled(groupOpenid)) return { ignore: true, reply: '' }
+        const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+        if (active) return { ignore: true, reply: '' }
+        await startJoinVerification(
+          { group_openid: groupOpenid, member_openid: memberOpenid, username: expired.name || '' },
+          {
+            second: true,
+            skipMuteCheck: true,
+            unmute: expired.muted === true || expired.mutedOnJoin === true,
+          },
+        )
+        appendLog({
+          at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+          text: `${expired.name || memberOpenid} 点旧验证按钮，已重新发送验证码（第二次验证）`,
+          ok: true, kind: 'join-verify',
+        })
+        return { ignore: true, reply: '' }
+      }
+      // 已经通过验证了，再点同一验证消息里的其他按钮 → 无视
       const passedAt = passedVerifyButtons.get(optionId)
-      if (passedAt !== undefined && Date.now() - passedAt < 30 * 60_000) return { reply: '验证已通过。' }
+      if (passedAt !== undefined && Date.now() - passedAt < 30 * 60_000) return { ignore: true, reply: '' }
       // 不是自己的验证按钮：如果有人正在验证，提醒一下；否则返回空（外层会补「验证已失效或已处理」）
       const owner = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid
         && (Array.isArray(item.options) ? item.options : []).some((option) => option.id === optionId))
@@ -4773,6 +4803,7 @@ export async function apply(ctx, config) {
         const nowAt = Date.now()
         for (const [id, at] of passedVerifyButtons) if (nowAt - at > 30 * 60_000) passedVerifyButtons.delete(id)
       }
+      rememberPassedMember(groupOpenid, memberOpenid)
       clearVerification(entry)
       const lifted = await liftJoinMute(entry)
       appendLog({
@@ -4794,8 +4825,9 @@ export async function apply(ctx, config) {
       pauseVerification(entry)
       const ok = await penalizeUnverified(entry)
       if (!ok) return { reply: `⚠️ ${name} 的验证失败处理没有执行成功，请管理员手动处理。` }
+      const failAction = entry.second === true ? 'kick' : joinVerifyFailAction()
       return {
-        reply: joinVerifyFailAction() === 'mute'
+        reply: failAction === 'mute'
           ? `${name} 验证失败 2 次，已禁言 ${joinVerifyMuteMinutes()} 分钟。`
           : `${name} 验证失败 2 次，已被移出群聊。`,
       }
