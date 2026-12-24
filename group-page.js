@@ -221,6 +221,11 @@ section{display:none}section.on{display:block}
         <button class="sm" id="verifyFailSave">申请修改失败处理</button>
       </div>
       <p class="muted">验证失败处理是全局设置，分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
+      <div class="row" style="margin-top:8px">
+        <label class="check"><input type="checkbox" id="verifySecondOn"> 人机二次验证（第一次验证超时后，再点旧验证按钮会重新发验证码；第二次验证失败直接踢出本群）</label>
+      </div>
+      <div class="row" style="margin-top:8px"><button class="sm" id="verifySecondSave">申请开启/关闭人机二次验证</button></div>
+      <p class="muted">打开需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭立即生效。</p>
       <div class="row" style="margin-top:8px"><button id="verifyBtn">申请开启/关闭</button><button class="ghost" id="cancelVerifyBtn">全部跳过本次验证</button></div>
       <div class="split" style="margin-top:10px"></div>
       <p class="muted">正在验证的新成员（跳过 = 直接放行，不踢人）：</p>
@@ -438,7 +443,7 @@ function fmtJoinTime(value) {
     ? '违规处罚（违禁词 / 违规链接 / 违规脏话共用）：' + parts.join('，') + '。（次数由 DSH 面板 / 主网页设置，本页只显示）'
     : '违规处罚：未启用处罚（可在 DSH 面板 / 主网页设置违规几次禁言、几次踢出）。';
   const pending = data.pendingRequests || [];
-  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群', joinStar: 'GitHub star 入群审核', joinWhitelist: '名单链接自动同意入群' };
+  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式', joinVerifySecond: '打开人机二次验证', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群', joinStar: 'GitHub star 入群审核', joinWhitelist: '名单链接自动同意入群' };
   const FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
@@ -462,6 +467,7 @@ function fmtJoinTime(value) {
       const p = item.payload || {};
       return '修改验证方式（' + (p.method === 'button' ? '点击按钮' : '发送数字') + ' · 新人入群后' + (p.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言') + '）';
     }
+    if (item.kind === 'joinVerifySecond') return '打开人机二次验证';
     return KIND_LABELS[item.kind] || '功能申请';
   };
   $('pendingRequests').textContent = pending.length > 0
@@ -493,6 +499,7 @@ function fmtJoinTime(value) {
   $('welcomeOn').checked = allBlocked ? false : data.welcome?.enabled === true;
   $('welcomeText').value = data.welcome?.text || '';
   $('verifyOn').checked = allBlocked ? false : data.joinVerify?.enabled === true;
+  if ($('verifySecondOn')) $('verifySecondOn').checked = allBlocked ? false : data.joinVerify?.secondEnabled === true;
   const verifyFailHint = $('verifyFailHint');
   if (verifyFailHint) {
     const failAction = data.joinVerify?.failAction === 'mute' ? 'mute' : 'kick';
@@ -559,7 +566,7 @@ function fmtJoinTime(value) {
   $('cleanupEveryDays').value = data.cleanup?.everyDays || 7;
   $('cleanupMonthDay').value = data.cleanup?.monthDay || 1;
   $('cleanupMaxLevel').value = data.cleanup?.maxLevel ?? 1;
-  for (const id of ['welcomeOn', 'welcomeText', 'welcomeBtn', 'verifyOn', 'verifyBtn', 'cleanupOn', 'cleanupTime', 'cleanupDays', 'cleanupMode', 'cleanupEveryDays', 'cleanupMonthDay', 'cleanupMaxLevel', 'cleanupBtn', 'fortuneOn', 'fortuneSave']) {
+  for (const id of ['welcomeOn', 'welcomeText', 'welcomeBtn', 'verifyOn', 'verifySecondOn', 'verifySecondSave', 'verifyBtn', 'cleanupOn', 'cleanupTime', 'cleanupDays', 'cleanupMode', 'cleanupEveryDays', 'cleanupMonthDay', 'cleanupMaxLevel', 'cleanupBtn', 'fortuneOn', 'fortuneSave']) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
   }
@@ -872,6 +879,7 @@ $('joinWhitelistProbeBtn').onclick = async () => {
   }
 };
 $('verifyBtn').onclick = () => act('join-verify-save', { enabled: $('verifyOn').checked });
+$('verifySecondSave').onclick = () => act('join-verify-second-save', { enabled: $('verifySecondOn').checked });
 $('verifySettingsSave').onclick = () => act('join-verify-settings-save', {
   method: $('verifyMethod').value === 'button' ? 'button' : 'code',
   muteOnJoin: $('verifyMuteOnJoin').value === 'mute30d' ? 'mute30d' : 'none',
