@@ -7,20 +7,25 @@
  * 用法：node tools/check-links.mjs
  * 退出码 0 = 全部一致；1 = 有链接变化（事故，需从备份恢复）。
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const DEFAULT_HOME = join(homedir(), '.dsh', 'qq-free')
-// 真实数据固定在这个目录；环境变量指向的是 DSH profile 根目录，不当数据目录用。
-// 只有当环境变量目录里确实存在 config.json 时才用它（测试场景）。
-let home = DEFAULT_HOME
-if (process.env.DSH_PROFILE_DIR) {
-  try {
-    readFileSync(join(process.env.DSH_PROFILE_DIR, 'config.json'))
-    home = process.env.DSH_PROFILE_DIR
-  } catch {
-    home = DEFAULT_HOME
+function candidates() {
+  const list = []
+  if (process.env.QQ_FREE_DATA_DIR) list.push(process.env.QQ_FREE_DATA_DIR.trim())
+  if (process.platform === 'win32' && existsSync('D:\\')) list.push('D:\\dsh-qq-free')
+  if (process.env.DSH_HOME) list.push(join(process.env.DSH_HOME.trim(), 'qq-free'))
+  if (process.env.DSH_PROFILE_DIR) list.push(join(process.env.DSH_PROFILE_DIR.trim(), '.qq-free'))
+  list.push(join(homedir(), '.dsh', 'qq-free'))
+  return [...new Set(list)]
+}
+// 真实数据固定在新数据目录（D 盘 / 环境变量）；旧目录只作为兜底。
+let home = join(homedir(), '.dsh', 'qq-free')
+for (const dir of candidates()) {
+  if (existsSync(join(dir, 'config.json'))) {
+    home = dir
+    break
   }
 }
 const baselinePath = new URL('../.link-baseline.json', import.meta.url)
