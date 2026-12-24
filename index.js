@@ -4089,7 +4089,7 @@ export async function apply(ctx, config) {
       }
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群验证',
-        text: `${entry.name || entry.memberOpenid} 验证失败，${ok ? '已移出群聊' : `移出群聊失败：${detail}`}`,
+        text: `${entry.name || entry.memberOpenid} ${entry.second === true ? '二次验证' : '验证'}失败，${ok ? '已移出群聊' : `移出群聊失败：${detail}`}`,
         ok, kind: 'join-verify',
         ...(ok ? {} : { error: detail }),
       })
@@ -4115,7 +4115,10 @@ export async function apply(ctx, config) {
     if (existing !== undefined) clearTimeout(existing)
     const delay = Math.max(0, expiresAt - Date.now())
     const timer = setTimeout(() => {
-      safeBackground(penalizeUnverified(entry, `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`), '验证超时处理')
+      const reason = entry.second === true
+        ? `${entry.name || entry.memberOpenid} 第二次验证未在 ${Number(entry.minutes) || 2} 分钟内完成`
+        : `${entry.name || entry.memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`
+      safeBackground(penalizeUnverified(entry, reason), '验证超时处理')
     }, delay)
     timer.unref?.()
     verificationTimers.set(key, timer)
@@ -4272,7 +4275,7 @@ export async function apply(ctx, config) {
     const tip = useCallback
       ? '点击下方与图片里 6 位验证码相同的数字按钮完成验证（不用发消息）。'
       : '点击下方与图片里 6 位验证码相同的数字按钮（点一下会自动发送验证码，不用手动输入）；也可以直接 @机器人 回复图片里的 6 位验证码。'
-    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> 欢迎 ${safeName} 加入本群！请在 ${minutes} 分钟内${tip}${failTip}`
+    const content = `<qqbot-at-user id="${entry.memberOpenid}"/> ${entry.second === true ? '你正在进行第二次验证，如果此次验证失败，将被踢出群聊。' : `欢迎 ${safeName} 加入本群！`}请在 ${minutes} 分钟内${tip}${failTip}`
     const markdown = `![验证码 #320px #128px](${uploaded.url})\n\n${content}`
     const response = await fetch(`${base}/v2/groups/${encodeURIComponent(entry.groupOpenid)}/messages`, {
       method: 'POST',
@@ -4355,6 +4358,25 @@ export async function apply(ctx, config) {
     }
   }
 
+  /** 二次验证前解除第一次验证超时留下的禁言，让成员能发消息/点按钮完成第二次验证。 */
+  async function liftVerificationMute(groupOpenid, memberOpenid) {
+    try {
+      await groupApi('POST', `/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`, {
+        members: [{ op: 'del', member_openid: memberOpenid, mute_expire_at: '' }],
+      })
+      return true
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      logger.warn(`qq-free: 二次验证前解除禁言失败 ${detail}`)
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+        text: `${memberOpenid.slice(-6)} 二次验证前解除禁言失败：${detail}`,
+        ok: false, kind: 'join-verify', error: detail,
+      })
+      return false
+    }
+  }
+
   async function startJoinVerification(data, options = {}) {
     const groupOpenid = String(data.group_openid ?? '')
     const memberOpenid = String(data.member_openid ?? '')
@@ -4363,6 +4385,7 @@ export async function apply(ctx, config) {
     if (isGroupFeatureBlocked(groupOpenid, 'joinVerify')) return
     // 机器人自己被拉群不验证；其他新成员（包括主人/代管/管理员）都进入验证
     if (data.bot === true) return
+    const second = options.second === true
     // 名单链接放行过的人不再做人机验证：名单里是管理员明确放行的人，
     // 再让他输验证码、超时还要被禁言/踢出，等于白名单白写了。
     if (whitelistApprovedMembers.has(verificationKey(groupOpenid, memberOpenid))) {
@@ -4374,7 +4397,13 @@ export async function apply(ctx, config) {
       })
       return
     }
-    const name = String(data.username ?? data.member_nickname ?? '新成员')
+    // 入群事件不带昵称时，尽量复用已经知道的真实昵称，避免后台/验证消息显示「成员+openid尾号」
+    let name = String(data.username ?? data.member_nickname ?? '').trim()
+    if (name.length === 0 || name === memberOpenid) {
+      const known = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+      name = String(known?.name ?? '').trim()
+    }
+    if (name.length === 0) name = '新成员'
     // 按钮验证不需要成员发言，所以群全员禁言时也不用延后；只有「发送数字」才需要等禁言结束。
     // 如果网关已经降级（平台没开通互动事件权限），按钮点击收不到，自动改用发送数字，避免成员被禁言后无路可走。
     const configuredMethod = joinVerifyMethod()
@@ -4446,17 +4475,19 @@ export async function apply(ctx, config) {
       options: verifyOptions,
       mutedOnJoin: false,
       muteExpiresAt: 0,
+      second,
     }
     state.joinVerifications = state.joinVerifications.filter((item) => item.groupOpenid !== groupOpenid || item.memberOpenid !== memberOpenid)
     state.joinVerifications.push(entry)
     persistState()
     scheduleVerification(entry)
+    if (second && options.unmute === true) await liftVerificationMute(groupOpenid, memberOpenid)
     const target = { scope: 'group', openid: groupOpenid, name: '入群验证' }
-    const failTip = joinVerifyFailAction() === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
+    const failTip = (second ? 'kick' : joinVerifyFailAction()) === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
     // 按钮类型：Webhook 已验证/已收到平台事件 → 回调按钮（点一下直接回调，不用发消息，可配合入群禁言）；
     // 否则退回指令按钮（点一下客户端自动发送 @机器人 + 数字，需要成员能发言，不执行入群禁言）。
     const useCallback = webhookActive === true
-    if (method === 'button' && joinVerifyMuteOnJoin() === 'mute30d') {
+    if (!second && method === 'button' && joinVerifyMuteOnJoin() === 'mute30d') {
       if (useCallback) {
         const expireAt = await applyJoinMute(entry)
         if (expireAt.length > 0) {
@@ -4486,8 +4517,11 @@ export async function apply(ctx, config) {
       }
     }
     try {
+      const greeting = second
+        ? '你正在进行第二次验证，如果此次验证失败，将被踢出群聊。'
+        : `欢迎 ${name} 加入本群！`
       await sendText(target,
-        `欢迎 ${name} 加入本群！请在 ${minutes} 分钟内 @机器人 回复图片中的 6 位验证码。${failTip}`,
+        `${greeting}请在 ${minutes} 分钟内 @机器人 回复图片中的 6 位验证码。${failTip}`,
         { mention: memberOpenid, kind: 'join-verify', ignoreDailyLimit: true })
       if (entry.imagePath && existsSync(entry.imagePath)) {
         await sendMedia(target, { type: 1, path: entry.imagePath, kind: 'join-verify', ignoreDailyLimit: true })
