@@ -389,6 +389,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
           <label>禁言分钟<input id="jvFailMinutes" type="number" min="1" max="43200"></label>
         </div>
         <div class="row">
+          <label class="inline"><input type="checkbox" id="jvSecondEnabled"> <span>启用「人机二次验证」</span></label>
+        </div>
+        <div class="muted">人机二次验证生效群（不选 = 全部群；第一次验证超时后，成员再点旧验证按钮会 @ 他重新发验证码，第二次验证失败直接踢出本群）</div>
+        <div class="checks" id="jvSecondGroups"></div>
+        <div class="row">
           <button id="jvFailSave">保存验证设置</button>
           <button class="ghost" id="jvCancel">取消全部待验证</button>
         </div>
@@ -796,7 +801,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
   }
   var REQUEST_KIND_LABELS = {
-    features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式',
+    features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式', joinVerifySecond: '打开人机二次验证',
     cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎',
     manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群',
     joinStar: '开启 GitHub star 审核',
@@ -1594,6 +1599,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       if (document.activeElement !== $('jvFailMinutes')) $('jvFailMinutes').value = Number(state.joinVerify.muteMinutes) || 60
       if (document.activeElement !== $('jvMethod')) $('jvMethod').value = state.joinVerify.method === 'button' ? 'button' : 'code'
       if (document.activeElement !== $('jvMuteOnJoin')) $('jvMuteOnJoin').value = state.joinVerify.muteOnJoin === 'mute30d' ? 'mute30d' : 'none'
+      if ($('jvSecondEnabled') && document.activeElement !== $('jvSecondEnabled')) $('jvSecondEnabled').checked = state.joinVerify.secondEnabled === true
+      if ($('jvSecondGroups')) renderChecks($('jvSecondGroups'), state.joinVerify.secondGroups || [], 'data-jv-second-group')
       $('jvMethodHint').textContent = state.joinVerify.method === 'button'
         ? '按钮方式：6 个不重复的 6 位数字按钮，其中一个是图片里的正确验证码，位置随机；点一下客户端自动发送 @机器人 + 该数字，不走互动回调。'
         : '发送数字：新成员 @机器人 回复图片里的 6 位验证码。两种方式都需要成员能发消息，目前都不会执行「入群直接禁言 30 天」。'
@@ -1916,6 +1923,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (req.kind === 'joinVerifySettings') {
       return '验证方式改为' + (p.method === 'button' ? '点击按钮' : '发送数字') + ' · 新人入群后' + (p.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言')
     }
+    if (req.kind === 'joinVerifySecond') return '开启人机二次验证（第一次验证超时后，点旧验证按钮重新发验证码；第二次验证失败直接踢出本群）'
     return '开启'
   }
 
@@ -2462,6 +2470,8 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       joinVerifyMuteMinutes: Math.max(1, Math.min(43200, Number($('jvFailMinutes').value) || 60)),
       joinVerifyMethod: $('jvMethod').value === 'button' ? 'button' : 'code',
       joinVerifyMuteOnJoin: $('jvMuteOnJoin').value === 'mute30d' ? 'mute30d' : 'none',
+      joinVerifySecondEnabled: $('jvSecondEnabled').checked,
+      joinVerifySecondGroups: readChecks($('jvSecondGroups'), 'data-jv-second-group'),
     }, 'jvNotice', '已保存验证设置')
   }
   $('jvCancel').onclick = function () {
