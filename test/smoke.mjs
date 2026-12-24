@@ -2296,6 +2296,7 @@ const hookEvent = await httpCall(`${remoteBase}/qqbot/webhook`, {
 })
 await sleep(200)
 check('Webhook 事件验签通过并转发到事件处理（按钮互动 ACK）', hookEvent.status === 200
+  && hookEvent.json().op === 12
   && sent.slice(beforeHookEvent).some((item) => item.method === 'PUT' && item.target.endsWith('/interactions/hook-1')))
 
 // NapCat 只读同步：配置保存、未连接时明确报错
