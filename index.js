@@ -4030,6 +4030,8 @@ export async function apply(ctx, config) {
     // 再点就检查是否完成验证；没完成且开了「人机二次验证」时重新发验证码。
     const now = Date.now()
     const expiredRecords = []
+    // 同一条验证消息里的 6 个按钮共享「已提示超时」状态：整条验证只提示一次
+    const promptedState = { prompted: false }
     for (const option of Array.isArray(entry.options) ? entry.options : []) {
       if (option && typeof option.id === 'string' && option.id.length > 0) {
         const record = {
@@ -4037,9 +4039,10 @@ export async function apply(ctx, config) {
           groupOpenid: entry.groupOpenid,
           memberOpenid: entry.memberOpenid,
           name: entry.name || '',
-          prompted: false,
+          promptedState,
           muted: false,
           mutedOnJoin: entry.mutedOnJoin === true,
+          second: entry.second === true,
         }
         expiredVerifyButtons.set(option.id, record)
         expiredRecords.push(record)
