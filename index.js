@@ -3641,6 +3641,19 @@ export async function apply(ctx, config) {
     if (groupOpenid.length > 0 && memberOpenid.length > 0
       && state.joinVerifications.some((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid
         && item.deferred !== true && Number(item.expiresAt) > Date.now())) return
+    // 同一个成员 15 秒内已经处理过入群（官方 Webhook / WebSocket / OneBot 重复推送）：直接跳过，避免重复欢迎/验证
+    if (groupOpenid.length > 0 && memberOpenid.length > 0) {
+      const addKey = `${groupOpenid}:${memberOpenid}`
+      const lastAddAt = Number(recentMemberAddHandled.get(addKey) ?? 0)
+      if (lastAddAt > 0 && Date.now() - lastAddAt < 15_000) {
+        logger.info(`qq-free: 15 秒内已处理过该成员入群，跳过重复事件 ${memberOpenid.slice(-6)}`)
+        return
+      }
+      recentMemberAddHandled.set(addKey, Date.now())
+      if (recentMemberAddHandled.size > 500) {
+        for (const [key, at] of recentMemberAddHandled) if (Date.now() - at > 60_000) recentMemberAddHandled.delete(key)
+      }
+    }
     if (groupOpenid.length > 0) recentOfficialMemberAdds.set(groupOpenid, Date.now())
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
@@ -4068,6 +4081,7 @@ export async function apply(ctx, config) {
       && (target.length === 0 || item.memberOpenid === target))
     for (const entry of entries) {
       clearVerification(entry)
+      recentMemberAddHandled.delete(`${groupOpenid}:${entry.memberOpenid}`)
       appendLog({
         at: new Date().toISOString(),
         scope: 'group',
@@ -8254,6 +8268,8 @@ export async function apply(ctx, config) {
   const recentOneBotIncreases = []
   // 官方入群事件时间（groupOpenid → ms）：官方没推事件时，用 OneBot 兜底触发欢迎
   const recentOfficialMemberAdds = new Map()
+  // 同一次入群可能被官方 Webhook / WebSocket / OneBot 各推一遍：按群+成员去重，15 秒内只处理一次
+  const recentMemberAddHandled = new Map()
   // 每个群最近一次发欢迎的时间：两个来源都触发时只发一条
   const lastWelcomeSentAt = new Map()
   // 按成员去重：官方事件和 OneBot 兜底可能先后触发同一次入群（openid / QQ号 / 昵称任一相同都算同一人）
@@ -10472,6 +10488,7 @@ export async function apply(ctx, config) {
       let count = 0
       for (const entry of [...state.joinVerifications].filter((item) => item.groupOpenid === groupOpenid)) {
         clearVerification(entry)
+        recentMemberAddHandled.delete(`${groupOpenid}:${entry.memberOpenid}`)
         count += 1
       }
       return { cancelled: count }
