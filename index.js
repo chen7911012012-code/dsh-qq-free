@@ -8235,6 +8235,20 @@ export async function apply(ctx, config) {
   const recentOfficialMemberAdds = new Map()
   // 每个群最近一次发欢迎的时间：两个来源都触发时只发一条
   const lastWelcomeSentAt = new Map()
+  // 按成员去重：官方事件和 OneBot 兜底可能先后触发同一次入群（openid / QQ号 / 昵称任一相同都算同一人）
+  const recentWelcomeKeys = new Map()
+  function welcomeDedupKeys(data) {
+    const groupOpenid = String(data?.group_openid ?? '')
+    const keys = []
+    const memberOpenid = String(data?.member_openid ?? '')
+    const qq = String(data?.qq ?? '')
+    const name = String(data?.username ?? data?.member_nickname ?? '').trim().toLowerCase()
+    if (groupOpenid.length === 0) return keys
+    if (memberOpenid.length > 0) keys.push(`${groupOpenid}:m:${memberOpenid}`)
+    if (/^\d{5,}$/.test(qq)) keys.push(`${groupOpenid}:q:${qq}`)
+    if (name.length > 0) keys.push(`${groupOpenid}:n:${name}`)
+    return keys
+  }
   function rememberOneBotIncrease(event) {
     const groupId = String(event?.group_id ?? '')
     const qq = String(event?.user_id ?? '')
