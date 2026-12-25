@@ -88,6 +88,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       <div class="row">
         <span class="badge" id="statusBadge">连接中…</span>
         <button class="ghost" id="refreshBtn">刷新</button>
+        <button class="ghost" id="logsBtn">实时日志</button>
         <button class="ghost" id="logoutBtn">退出</button>
       </div>
       <div class="muted" id="statusText"></div>
@@ -2852,6 +2853,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         setTimeout(loadOnebotLogin, 3000)
       })
       .catch(function (e) { notice($('onebotLoginNotice'), e.message, 'err') })
+  }
+
+  // 机器人实时日志：新窗口打开 /logs?token=...（外网可访问，需要主网页 token）
+  $('logsBtn').onclick = function () {
+    window.open('/logs?token=' + encodeURIComponent(token || ''), '_blank')
   }
 
   ;(async function boot() {

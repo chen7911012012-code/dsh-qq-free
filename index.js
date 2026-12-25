@@ -921,6 +921,10 @@ export async function apply(ctx, config) {
   } else {
     state.pendingJoins = []
   }
+  // 已处理过的入群申请 id（事件推送 + 定时轮询可能重复拿到同一条，按申请 id 去重）
+  state.joinRequestSeenIds = Array.isArray(state.joinRequestSeenIds)
+    ? state.joinRequestSeenIds.filter((item) => typeof item === 'string' && item.length > 0).slice(-1000)
+    : []
   state.chatLog = Array.isArray(state.chatLog) ? state.chatLog.slice(-200) : []
   state.lastApproval = state.lastApproval && typeof state.lastApproval === 'object' ? state.lastApproval : null
   state.members = Array.isArray(state.members)
@@ -1186,6 +1190,10 @@ export async function apply(ctx, config) {
     state.botStates = {}
     state.pendingJoins = []
     state.joinVerifications = []
+    state.verifyFailedMembers = {}
+    state.verifyPassedMembers = {}
+    state.verifyResendAt = {}
+    state.verifyPassedPromptAt = {}
     state.joinAnswers = {}
     state.joinLevelRules = {}
     state.joinStarRules = {}
@@ -3390,6 +3398,12 @@ export async function apply(ctx, config) {
       receivedAt: new Date().toISOString(),
     }
     if (entry.groupOpenid.length === 0 || entry.memberOpenid.length === 0) return
+    // 同一个入群申请只处理一次（事件推送和定时轮询都可能拿到同一条）
+    if (entry.joinRequestId) {
+      if (state.joinRequestSeenIds.includes(entry.joinRequestId)) return
+      state.joinRequestSeenIds.push(entry.joinRequestId)
+      if (state.joinRequestSeenIds.length > 1000) state.joinRequestSeenIds = state.joinRequestSeenIds.slice(-1000)
+    }
     // 先补 QQ号/资料卡等级：等级门槛和入群问答都要用到
     await enrichJoinRequest(entry).catch(() => {})
 
@@ -3518,6 +3532,58 @@ export async function apply(ctx, config) {
     logDecision(`${name} 未通过：${failed.map((item) => item.key).join('、')}，不自动同意，转人工`)
     logger.info(`qq-free: ${name} 未通过 ${failed.map((item) => item.key).join('、')}，转人工`)
     queueJoinRequest(entry)
+  }
+
+  /**
+   * 定时兜底：主动拉一次开了自动审核规则的群的入群申请列表，
+   * 补上平台没推送（webhook 丢失）的入群申请，避免「QQ 等级达标却没自动同意」。
+   */
+  let joinReconcileBusy = false
+  async function reconcileJoinRequests() {
+    if (joinReconcileBusy) return 0
+    joinReconcileBusy = true
+    let handled = 0
+    try {
+      const targets = state.targets.filter((item) => item.scope === 'group' && item.notMember !== true)
+      for (const target of targets) {
+        const groupOpenid = target.openid
+        const autoOn = getJoinLevelRule(groupOpenid) !== null || getJoinAnswerRule(groupOpenid) !== null
+          || getJoinStarRule(groupOpenid) !== null || getJoinWhitelistRule(groupOpenid) !== null
+        // 没开自动规则、但开了「入群申请通知」的群也要补拉：漏推送时申请通知照样要发出来
+        const noticeOn = liveConfig.joinNoticeEnabled === true && !isGroupFeatureBlocked(groupOpenid, 'joinNotice')
+        if (!autoOn && !noticeOn) continue
+        let list = []
+        try {
+          const data = await groupApi('GET', `/v2/groups/${encodeURIComponent(groupOpenid)}/join_request_list?limit=20`)
+          list = Array.isArray(data.list) ? data.list : []
+        } catch {
+          continue
+        }
+        for (const item of list) {
+          const joinRequestId = String(item.join_request_id ?? '')
+          const memberOpenid = String(item.member_openid ?? '')
+          if (memberOpenid.length === 0) continue
+          if (joinRequestId.length > 0 && state.joinRequestSeenIds.includes(joinRequestId)) continue
+          if (state.pendingJoins.some((pending) => pending.groupOpenid === groupOpenid && pending.memberOpenid === memberOpenid)) continue
+          handled += 1
+          logger.info(`qq-free: 补拉入群申请 ${item.username || memberOpenid}（群 ${target.name || groupOpenid.slice(-6)}）`)
+          await recordJoinRequest({
+            group_openid: groupOpenid,
+            member_openid: memberOpenid,
+            union_openid: item.union_openid,
+            join_request_id: joinRequestId,
+            username: item.username,
+            apply_at: item.apply_at,
+            apply_source: item.apply_source,
+            risk_tips: item.risk_tips,
+            verify_info: item.verify_info,
+          }).catch(() => {})
+        }
+      }
+    } finally {
+      joinReconcileBusy = false
+    }
+    return handled
   }
 
   /**
@@ -4363,6 +4429,16 @@ export async function apply(ctx, config) {
     persistState()
     const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     if (!active) {
+      // 提示要在新的验证消息前面：先发提示，再发送验证
+      try {
+        await sendText(
+          { scope: 'group', openid: groupOpenid, name: '入群验证' },
+          '该验证已失效或已处理。检测到未完成入群验证，将重新发送入群验证。',
+          { kind: 'join-verify', ignoreDailyLimit: true },
+        )
+      } catch (error) {
+        logger.warn(`qq-free: 发送重新验证提示失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
       const second = joinVerifySecondEnabled(groupOpenid)
       await startJoinVerification(
         { group_openid: groupOpenid, member_openid: memberOpenid, username: failed?.name || '' },
@@ -4377,6 +4453,8 @@ export async function apply(ctx, config) {
         text: `${failed?.name || memberOpenid} 点旧验证按钮，检测到未完成入群验证，已重新发送入群验证`,
         ok: true, kind: 'join-verify',
       })
+      // 提示已经作为普通消息发在验证消息前面了，这里不再用互动回复重复发一次
+      return { ignore: true, reply: '' }
     }
     return { reply: '该验证已失效或已处理。检测到未完成入群验证，将重新发送入群验证。' }
   }
@@ -5065,8 +5143,9 @@ export async function apply(ctx, config) {
     const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     const expiredMember = expiredVerifyMembers.get(verificationKey(groupOpenid, memberOpenid))
     if (!entry) {
-      // 已经通过验证的人再发旧验证码：无视
-      if (memberPassedRecently(groupOpenid, memberOpenid)) return { handled: true }
+      // 已经通过验证的人再发旧验证码（6 位数字）：无视。
+      // 只吞验证码，不能吞掉签到 / 聊天等正常消息（以前会把通过验证后 30 分钟内的所有消息都静默掉）
+      if (memberPassedRecently(groupOpenid, memberOpenid) && /^\d{6}$/.test(text)) return { handled: true }
       if (expiredMember !== undefined && Date.now() - (Number(expiredMember.at) || 0) < 30 * 60_000
         && text.length > 0 && (expiredMember.codes || []).includes(text)) {
         const promptedState = expiredMember.promptedState ?? expiredMember
@@ -11477,6 +11556,8 @@ export async function apply(ctx, config) {
     },
     // QQ 开放平台 Webhook 回调（/qqbot/webhook，不带 token）：验证回调地址 + 验签 + 事件分发
     webhook: (rawBody, headers) => webhookHandler(rawBody, headers),
+    // 外网实时日志（/logs?token=...）：读取统一日志文件
+    logs: { file: ALL_LOG_FILE },
     logger,
   })
 
@@ -11717,6 +11798,21 @@ export async function apply(ctx, config) {
     // 定时器常驻：主网页/分群网页里随时开关都能立刻生效，不用重启 DSH
     return joinWhitelist.startTimer()
   }, 'qq-free.join-whitelist')
+
+  // 定时兜底：平台没推送（Webhook 回调 502 / 丢失）时主动拉一次入群申请，
+  // 避免「QQ 等级达标却没自动同意」、入群申请通知也没发。
+  ctx.effect(() => {
+    if (process.env.QQF_DISABLE_JOIN_RECONCILE === '1') return () => {}
+    const every = Math.max(15_000, Number(process.env.QQF_JOIN_RECONCILE_MS) || 60_000)
+    const first = setTimeout(() => { safeBackground(reconcileJoinRequests(), '补拉入群申请') }, 8_000)
+    const timer = setInterval(() => { safeBackground(reconcileJoinRequests(), '补拉入群申请') }, every)
+    first.unref?.()
+    timer.unref?.()
+    return () => {
+      clearTimeout(first)
+      clearInterval(timer)
+    }
+  }, 'qq-free.join-reconcile')
 
   const oneBotLogin = createOneBotLogin({ logger })
 

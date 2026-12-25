@@ -9,7 +9,7 @@
 
 import { createServer } from 'node:http'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 
 const MAX_BODY = 10 * 1024 * 1024
@@ -120,7 +120,79 @@ function html(req, res, status, body, cacheable = true) {
 import { REMOTE_PAGE } from './remote-page.js'
 import { renderGroupPage } from './group-page.js'
 
-export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, qaEntries, groupPage, checkinImage, assets, logger, webhook }) {
+// ── 外网实时日志页面（/logs?token=...）：轮询 /logs/data 增量拉取日志文件 ──────
+const LOG_PAGE = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>QQ机器人实时日志</title>
+<link rel="icon" href="data:,">
+<style>
+ :root{color-scheme:dark}
+ *{box-sizing:border-box}
+ body{margin:0;background:#0b0f15;color:#dbe4f0;font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+ header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:#111722ee;border-bottom:1px solid #232c3a;backdrop-filter:blur(6px)}
+ h1{font-size:15px;margin:0;flex:1 1 auto}
+ button{border:0;border-radius:8px;padding:7px 10px;background:#26324a;color:#dbe4f0;font:inherit;cursor:pointer}
+ button.on{background:#2f6b46;color:#d1fae5}
+ a{color:#8fb4ff;text-decoration:none;font-size:12px}
+ #meta{width:100%;color:#7f8ba0;font-size:12px}
+ pre{margin:0;padding:12px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+ #empty{color:#7f8ba0;padding:24px 12px}
+</style></head>
+<body>
+<header>
+  <h1>QQ群管机器人 · 实时日志</h1>
+  <button id="follow" class="on">跟随最新</button>
+  <button id="clear">清空显示</button>
+  <a id="download" href="#">下载完整日志</a>
+  <div id="meta">连接中…</div>
+</header>
+<pre id="log"></pre>
+<div id="empty">暂无日志</div>
+<script>
+(function(){
+  var q = new URLSearchParams(location.search)
+  var token = q.get('token') || ''
+  var logEl = document.getElementById('log')
+  var emptyEl = document.getElementById('empty')
+  var metaEl = document.getElementById('meta')
+  var followBtn = document.getElementById('follow')
+  var follow = true
+  var offset = 0
+  var timer = null
+  document.getElementById('download').href = '/logs/download?token=' + encodeURIComponent(token)
+  function setMeta(text){ metaEl.textContent = text }
+  function append(text){
+    if (!text) return
+    logEl.textContent += text
+    if (logEl.textContent.length > 400000) logEl.textContent = logEl.textContent.slice(-300000)
+    emptyEl.style.display = logEl.textContent.length > 0 ? 'none' : 'block'
+    if (follow) window.scrollTo(0, document.documentElement.scrollHeight)
+  }
+  function load(first){
+    var url = '/logs/data?token=' + encodeURIComponent(token) + (first ? '&tail=300' : '&offset=' + offset)
+    fetch(url, { cache: 'no-store' }).then(function(r){ return r.json() }).then(function(d){
+      if (!d || d.ok !== true) { setMeta('读取失败：' + ((d && d.error) || '未知错误')); return }
+      if (d.reset) { logEl.textContent = ''; offset = 0; load(true); return }
+      offset = d.offset
+      append(d.text || '')
+      setMeta('文件 ' + (d.size || 0) + ' 字节 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' 更新' + (d.updated ? ' · 最后写入 ' + d.updated : ''))
+    }).catch(function(e){ setMeta('读取失败：' + (e && e.message ? e.message : e)) })
+  }
+  followBtn.onclick = function(){ follow = !follow; followBtn.className = follow ? 'on' : ''; if (follow) window.scrollTo(0, document.documentElement.scrollHeight) }
+  document.getElementById('clear').onclick = function(){ logEl.textContent = ''; emptyEl.style.display = 'block' }
+  window.addEventListener('scroll', function(){
+    var nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 60
+    if (!nearBottom) { follow = false; followBtn.className = '' }
+  }, { passive: true })
+  load(true)
+  timer = setInterval(function(){ load(false) }, 1500)
+  window.addEventListener('beforeunload', function(){ clearInterval(timer) })
+})()
+</script>
+</body></html>`
+
+export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMediaTargets, snapshot, api, qaEntries, groupPage, checkinImage, assets, logger, webhook, logs }) {
   let server = null
   let boundPort = null
   let lastError = ''
@@ -161,6 +233,54 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
   // OneBot 扫码登录卡片只关心 LLBot 自己的状态，不需要回传整份状态（那会让每次查询多传 150KB）。
   const LIGHT_API = new Set(['onebotLoginStatus', 'onebotQrcode', 'onebotQuickLogin', 'onebotCancelLogin'])
 
+  /** 读统一日志文件的尾部/增量（每次最多 512KB，避免一次读太大）。 */
+  function readLogChunk({ offset = 0, tail = 0 } = {}) {
+    const file = String(logs?.file ?? '')
+    if (file.length === 0) return { ok: false, error: '日志文件未配置' }
+    let stat
+    try {
+      stat = statSync(file)
+    } catch {
+      return { ok: true, size: 0, offset: 0, text: '', updated: '', reset: false }
+    }
+    const size = stat.size
+    const maxBytes = 512 * 1024
+    let start = 0
+    let reset = false
+    if (tail > 0) {
+      start = Math.max(0, size - Math.min(maxBytes, tail * 200))
+    } else if (offset > size) {
+      // 日志被清空/轮转：从头重新读
+      reset = true
+      start = Math.max(0, size - Math.min(maxBytes, 64 * 1024))
+    } else {
+      start = Math.max(0, Number(offset) || 0)
+      if (size - start > maxBytes) start = size - maxBytes
+    }
+    let text = ''
+    try {
+      const fd = openSync(file, 'r')
+      try {
+        const length = Math.max(0, Math.min(size - start, maxBytes))
+        const buffer = Buffer.alloc(length)
+        if (length > 0) readSync(fd, buffer, 0, length, start)
+        text = buffer.toString('utf8')
+      } finally {
+        closeSync(fd)
+      }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+    return {
+      ok: true,
+      size,
+      offset: size,
+      text,
+      updated: stat.mtime ? new Date(stat.mtime).toLocaleString('zh-CN', { hour12: false }) : '',
+      reset,
+    }
+  }
+
   async function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://localhost')
     // QQ 开放平台 Webhook 回调（不带 token）：平台验证回调地址用 op=13，事件推送要验签。
@@ -177,6 +297,55 @@ export function createRemoteServer({ getConfig, sendTargets, composeLine, sendMe
       } catch (error) {
         logger.warn(`qq-free remote: webhook 处理失败 ${error instanceof Error ? error.message : String(error)}`)
         json(res, 500, { ok: false, error: 'webhook error' })
+      }
+      return
+    }
+    // 机器人实时日志（外网）：/logs 页面、/logs/data 增量数据、/logs/download 下载完整日志，都要 webToken
+    if (url.pathname === '/logs' || url.pathname === '/logs/data' || url.pathname === '/logs/download') {
+      const supplied = String(url.searchParams.get('token') ?? '')
+      if (!tokenMatches(String(getConfig().webToken || ''), supplied)) {
+        json(res, 401, { ok: false, error: 'unauthorized' })
+        return
+      }
+      if (req.method !== 'GET') {
+        json(res, 405, { ok: false, error: 'method not allowed' })
+        return
+      }
+      if (url.pathname === '/logs') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(LOG_PAGE)
+        return
+      }
+      if (url.pathname === '/logs/data') {
+        const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
+        const tail = Math.max(0, Math.min(2000, Number(url.searchParams.get('tail')) || 0))
+        json(res, 200, readLogChunk({ offset, tail }))
+        return
+      }
+      // 下载完整日志（最多最后 2MB）
+      const file = String(logs?.file ?? '')
+      try {
+        const stat = statSync(file)
+        const maxBytes = 2 * 1024 * 1024
+        const start = Math.max(0, stat.size - maxBytes)
+        const fd = openSync(file, 'r')
+        let text = ''
+        try {
+          const length = Math.max(0, Math.min(stat.size - start, maxBytes))
+          const buffer = Buffer.alloc(length)
+          if (length > 0) readSync(fd, buffer, 0, length, start)
+          text = buffer.toString('utf8')
+        } finally {
+          closeSync(fd)
+        }
+        res.writeHead(200, {
+          'content-type': 'text/plain; charset=utf-8',
+          'content-disposition': 'attachment; filename="qq-free.log"',
+          'cache-control': 'no-store',
+        })
+        res.end(text)
+      } catch (error) {
+        json(res, 404, { ok: false, error: error instanceof Error ? error.message : String(error) })
       }
       return
     }

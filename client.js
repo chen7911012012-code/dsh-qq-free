@@ -2011,6 +2011,13 @@ window.__ModuleLoader__.load({
                   data.remote?.publicUrlDetect?.lastError
                     ? `还没有固定公网地址：${data.remote.publicUrlDetect.lastError}`
                     : '还没有固定公网地址，正在识别 Tailscale Funnel…'),
+              data.remote?.publicUrl && data.remote?.token
+                ? h('p', { className: 'qqf-hint' }, '实时日志（单独页面，打开才加载）：',
+                  h('a', {
+                    href: `${String(data.remote.publicUrl).replace(/\/+$/, '')}/logs?token=${encodeURIComponent(String(data.remote.token))}`,
+                    target: '_blank', rel: 'noreferrer',
+                  }, '打开日志页'))
+                : null,
               data.remote?.urls && data.remote.urls.length > 0
                 ? h('div', null,
                   h('p', { className: 'qqf-hint' }, '局域网地址（同一 Wi-Fi 用）：'),
