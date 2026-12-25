@@ -5081,6 +5081,7 @@ export async function apply(ctx, config) {
     if (text === entry.code) {
       const verifiedName = entry.name || '新成员'
       rememberPassedMember(groupOpenid, memberOpenid)
+      recordVerifyPassed(groupOpenid, memberOpenid)
       clearVerification(entry)
       const lifted = await liftJoinMute(entry)
       return { handled: true, reply: lifted ? '验证成功' : `验证成功，但解除入群禁言失败，请管理员手动解禁 ${verifiedName}。` }
@@ -5319,6 +5320,7 @@ export async function apply(ctx, config) {
         for (const [id, at] of passedVerifyButtons) if (nowAt - at > 30 * 60_000) passedVerifyButtons.delete(id)
       }
       rememberPassedMember(groupOpenid, memberOpenid)
+      recordVerifyPassed(groupOpenid, memberOpenid)
       clearVerification(entry)
       const lifted = await liftJoinMute(entry)
       appendLog({
