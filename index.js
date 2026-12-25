@@ -8353,82 +8353,14 @@ export async function apply(ctx, config) {
   // OneBot 的 group_increase 可能重推（实测 0.4 秒内两次）：按群+QQ 去重，2 分钟内只处理一次
   const recentOneBotMemberIncreases = new Map()
 
-  /** OneBot 入群通知：只有来源选 onebot 时才处理（能对上官方 openid 就走官方完整流程）。 */
+  /**
+   * OneBot 入群通知：只记录，用于官方入群事件补全 QQ号/QQ等级/昵称。
+   * 入群事件只由官方事件处理，不再用 OneBot 兜底触发入群/欢迎/开功能提示，避免重复。
+   */
   async function handleOneBotMemberIncrease(event) {
     rememberOneBotIncrease(event)
     // 群成员变动可能意味着 OneBot 登录的 QQ 刚被拉进新群：清掉 60 秒群列表缓存，让「群信息」能立刻匹配到新群号
     napcatGroupsCache = { at: 0, groups: [] }
-    const groupId = String(event?.group_id ?? '')
-    const userId = String(event?.user_id ?? '')
-    if (groupId.length === 0 || userId.length === 0) return
-    const oneBotKey = `${groupId}:${userId}`
-    const oneBotNow = Date.now()
-    const oneBotLast = recentOneBotMemberIncreases.get(oneBotKey)
-    if (oneBotLast !== undefined && oneBotNow - oneBotLast < 120_000) return
-    recentOneBotMemberIncreases.set(oneBotKey, oneBotNow)
-    if (recentOneBotMemberIncreases.size > 500) {
-      for (const [key, at] of recentOneBotMemberIncreases) if (oneBotNow - at > 120_000) recentOneBotMemberIncreases.delete(key)
-    }
-    const selfId = String(napcatClient.status().loginUser ?? '')
-    // 机器人自己被拉进群：OneBot 侧同样要发「请联系主人开启功能」
-    // （官方事件偶尔不下发 GROUP_ADD_ROBOT，靠这条兜底）
-    if (selfId.length > 0 && userId === selfId) {
-      const added = await targetForOneBotGroup(groupId).catch(() => null)
-      if (added !== null) {
-        logger.info(`qq-free: OneBot 检测到机器人被拉进群 ${added.name}`)
-        await sendJoinBanner(added.openid, added.name).catch(() => {})
-      }
-      return
-    }
-    const target = await targetForOneBotGroup(groupId)
-    if (target === null) return
-    // 手动来源切到 OneBot 时一定处理；来源是官方时，只有官方 12 秒内没推入群事件才兜底触发
-    if (joinDetectSource() !== 'onebot') {
-      const officialAt = Number(recentOfficialMemberAdds.get(target.openid) ?? 0)
-      if (Date.now() - officialAt < 12_000) return
-      logger.info(`qq-free: 官方入群事件没到，用 OneBot 兜底触发入群处理（${target.name}）`)
-    }
-    let info = null
-    try { info = await napcatClient.getMemberInfo(groupId, userId) } catch { info = null }
-    const name = String(info?.card ?? '').trim() || String(info?.nickname ?? '').trim()
-    const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
-    const openid = record !== null ? String(record.openid ?? '') : ''
-    if (openid.length > 0) {
-      // 之前认识这个成员（QQ号已绑 openid）：交给官方同一条处理流程（入群验证 / 欢迎 / 成员记录）
-      await handleMemberAdd({
-        group_openid: target.openid,
-        member_openid: openid,
-        username: name || record.name || '',
-        member_role: 'member',
-        timestamp: new Date().toISOString(),
-        fromOneBot: true,
-      })
-      logger.info(`qq-free: OneBot 入群检测（已对上 openid）：${name || userId}`)
-      return
-    }
-    // 全新成员：官方 openid 未知，只能发欢迎文字，不能 @、也不能走入群验证
-    if (isGroupAllBlocked(target.openid) || isGroupFeatureBlocked(target.openid, 'welcome')) return
-    if (getGroupWelcome(target.openid).enabled) {
-      await sendWelcome({
-        group_openid: target.openid,
-        member_openid: '',
-        fromOneBot: true,
-        username: name || '',
-        qq: userId,
-        qqLevel: qqLevelKnown(info?.qq_level) ? Number(info.qq_level) : NaN,
-        level: Number(info?.level),
-        timestamp: new Date().toISOString(),
-      }).catch(() => {})
-    }
-    appendLog({
-      at: new Date().toISOString(),
-      scope: 'group',
-      openid: target.openid,
-      name: target.name || '成员变动',
-      text: `成员进群（OneBot 检测）：${name || userId}（QQ ${userId}）`,
-      ok: true,
-      kind: 'member-add',
-    })
   }
 
   /** OneBot 退群通知：只有来源选 onebot 时才处理（只处理能对上官方 openid 的成员）。 */
