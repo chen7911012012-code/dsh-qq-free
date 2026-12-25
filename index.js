@@ -3654,7 +3654,6 @@ export async function apply(ctx, config) {
         for (const [key, at] of recentMemberAddHandled) if (Date.now() - at > 60_000) recentMemberAddHandled.delete(key)
       }
     }
-    if (groupOpenid.length > 0) recentOfficialMemberAdds.set(groupOpenid, Date.now())
     if (groupOpenid.length > 0 && memberOpenid.length > 0) {
       state.memberJoins[`${groupOpenid}:${memberOpenid}`] = String(data.timestamp ?? new Date().toISOString())
       state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
@@ -7781,8 +7780,8 @@ export async function apply(ctx, config) {
       return generateText({ system, prompt, maxTokens: 600 })
     },
     onReply: (entry) => recordChatReply(entry),
-    onMemberAdd: (data) => { if (joinDetectSource() === 'official') return handleMemberAdd(data) },
-    onMemberRemove: (data) => { if (joinDetectSource() === 'official') handleMemberRemove(data) },
+    onMemberAdd: (data) => handleMemberAdd(data),
+    onMemberRemove: (data) => handleMemberRemove(data),
     onBotRemoved: (data) => {
       // 机器人被移出群：清掉「已发过提示」的记录，下次再进群会重发；
       // 同时标记 notMember，后台不再显示这个群（分群链接保留）
@@ -8259,15 +8258,13 @@ export async function apply(ctx, config) {
   }
 
 
-  // ── 入群检测来源（手动切换，仅主网页/面板可改）────────────────────────────
+  // ── 入群检测来源（固定官方事件；OneBot 只用于补全 QQ号/QQ等级/昵称）──────────
   function joinDetectSource() {
-    return liveConfig.joinDetectSource === 'onebot' ? 'onebot' : 'official'
+    return 'official'
   }
 
-  // 最近的 OneBot 入群通知（即使来源是官方也记录，只用来补官方欢迎的 QQ号/昵称）
+  // 最近的 OneBot 入群通知（只用于官方入群事件补全 QQ号/昵称）
   const recentOneBotIncreases = []
-  // 官方入群事件时间（groupOpenid → ms）：官方没推事件时，用 OneBot 兜底触发欢迎
-  const recentOfficialMemberAdds = new Map()
   // 同一次入群可能被官方 Webhook / WebSocket / OneBot 各推一遍：按群+成员去重，15 秒内只处理一次
   const recentMemberAddHandled = new Map()
   // 每个群最近一次发欢迎的时间：两个来源都触发时只发一条
@@ -8351,7 +8348,6 @@ export async function apply(ctx, config) {
   }
 
   // OneBot 的 group_increase 可能重推（实测 0.4 秒内两次）：按群+QQ 去重，2 分钟内只处理一次
-  const recentOneBotMemberIncreases = new Map()
 
   /**
    * OneBot 入群通知：只记录，用于官方入群事件补全 QQ号/QQ等级/昵称。
@@ -9596,18 +9592,17 @@ export async function apply(ctx, config) {
       return { members: groupMemberList(assertGroupOpenid(body.groupOpenid)) }
     },
     joinDetect(body) {
-      const requested = String(body.source ?? '').trim()
-      if (requested !== 'official' && requested !== 'onebot') throw new Error('入群检测来源只能是 official 或 onebot')
-      saveConfigPatch({ joinDetectSource: requested })
+      // 入群事件固定用官方事件；OneBot 只在检测到入群后补全 QQ号/QQ等级/昵称，不再作为入群检测来源。
+      saveConfigPatch({ joinDetectSource: 'official' })
       appendLog({
         at: new Date().toISOString(),
         scope: 'system',
         name: '入群检测来源',
-        text: requested === 'onebot' ? '已切换为 OneBot 事件（手动）' : '已切换为官方机器人事件（手动）',
+        text: '入群检测固定使用官方机器人事件（OneBot 仅用于补全 QQ号/QQ等级/昵称）',
         ok: true,
         kind: 'config',
       })
-      return { source: requested }
+      return { source: 'official' }
     },
     // ── OneBot 扫码登录 ────────────────────────────────────────────────
     async onebotLoginStatus() {
