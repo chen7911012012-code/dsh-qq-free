@@ -9584,6 +9584,60 @@ export async function apply(ctx, config) {
     return changed
   }
 
+  /** OneBot 群号 → 官方群 openid（先用记住的映射，再按缓存群名匹配）。 */
+  function openidForOneBotGroupId(groupId) {
+    const id = String(groupId ?? '').trim()
+    if (id.length === 0) return ''
+    const mapped = Object.entries(state.napcatGroupMap ?? {}).find(([, gid]) => String(gid) === id)?.[0]
+    if (mapped && state.targets.some((item) => item.scope === 'group' && item.openid === mapped)) return mapped
+    const group = (napcatGroupsCache.groups ?? []).find((item) => String(item?.group_id ?? '') === id)
+    if (group) {
+      const name = normalizeGroupName(group.group_name)
+      const target = state.targets.find((item) => item.scope === 'group' && normalizeGroupName(item.name) === name)
+      if (target) return target.openid
+    }
+    return ''
+  }
+
+  /** 用 OneBot 事件/资料里的最新昵称更新成员记录（改了群名片/QQ 昵称后后台不再显示旧名）。 */
+  function updateMemberNameFromOneBot(groupId, userId, name) {
+    const text = String(name ?? '').trim()
+    const uin = String(userId ?? '').trim()
+    if (text.length === 0 || uin.length === 0) return false
+    const groupOpenid = openidForOneBotGroupId(groupId)
+    if (groupOpenid.length === 0) return false
+    const record = state.members.find((item) => item.groupOpenid === groupOpenid && String(item.qq ?? '') === uin)
+    if (!record || String(record.name ?? '').trim() === text) return false
+    record.name = text.slice(0, 80)
+    persistState()
+    return true
+  }
+
+  /** OneBot 群名变更通知 / 群名片变更通知。 */
+  function handleOneBotNameNotice(event) {
+    try {
+      if (event?.notice_type === 'group_card') {
+        updateMemberNameFromOneBot(event.group_id, event.user_id, event.card_new ?? event.card ?? event.nickname ?? '')
+        return
+      }
+      if (event?.notice_type === 'group_name' || event?.notice_type === 'group_name_change') {
+        const groupId = String(event.group_id ?? '').trim()
+        const nextName = String(event.group_name ?? event.group_name_new ?? event.new_group_name ?? '').trim().slice(0, 60)
+        const groupOpenid = openidForOneBotGroupId(groupId)
+        if (groupOpenid.length === 0 || nextName.length === 0) return
+        const target = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)
+        if (target && target.name !== nextName) {
+          logger.info(`qq-free: 群名已更新 ${target.name || '（空）'} → ${nextName}`)
+          target.name = nextName
+          target.nameResolved = true
+          persistState()
+        }
+      }
+    } catch {
+      // 改名通知失败不影响主流程
+    }
+  }
+
   async function napcatGroups() {
     if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
     const groups = await napcatClient.listGroups()
