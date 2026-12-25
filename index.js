@@ -5303,28 +5303,7 @@ export async function apply(ctx, config) {
       //    两分钟内又失败/又点：不做任何提示（仅保留失败时那条正常处罚提示）
       const failed = verifyFailedRecord(groupOpenid, memberOpenid)
       if (failed !== null) {
-        const lastResend = Number(state.verifyResendAt[verifyKey]) || 0
-        if (Date.now() - lastResend < VERIFY_CLICK_COOLDOWN_MS) return { ignore: true, reply: '' }
-        state.verifyResendAt[verifyKey] = Date.now()
-        persistState()
-        const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
-        if (!active) {
-          const second = joinVerifySecondEnabled(groupOpenid)
-          await startJoinVerification(
-            { group_openid: groupOpenid, member_openid: memberOpenid, username: failed.name || '' },
-            {
-              second,
-              skipMuteCheck: true,
-              unmute: second && (failed.muted === true || failed.mutedOnJoin === true),
-            },
-          )
-          appendLog({
-            at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
-            text: `${failed.name || memberOpenid} 点旧验证按钮，检测到未完成入群验证，已重新发送入群验证`,
-            ok: true, kind: 'join-verify',
-          })
-        }
-        return { reply: '该验证已失效或已处理。检测到未完成入群验证，将重新发送入群验证。' }
+        return resendVerificationForFailedMember(groupOpenid, memberOpenid, failed)
       }
 
       // 其它情况（没有记录的旧按钮）：返回空，由外层补「验证已失效或已处理。」
@@ -5333,6 +5312,8 @@ export async function apply(ctx, config) {
     if (entry.method !== 'button') return null
     if (Date.now() > Number(entry.expiresAt)) {
       await penalizeUnverified(entry, `${entry.name || memberOpenid} 未在 ${Number(entry.minutes) || 2} 分钟内完成验证`)
+      const failed = verifyFailedRecord(groupOpenid, memberOpenid)
+      if (failed !== null) return resendVerificationForFailedMember(groupOpenid, memberOpenid, failed)
       return { ignore: true, reply: '' }
     }
     const option = (Array.isArray(entry.options) ? entry.options : []).find((item) => item.id === optionId)
