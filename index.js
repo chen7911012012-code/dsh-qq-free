@@ -3599,7 +3599,10 @@ export async function apply(ctx, config) {
   }
 
   function joinNoticeCode(entry) {
-    return String(entry.joinRequestId || entry.memberOpenid || '').slice(0, 8).toUpperCase()
+    // 申请号取申请 id / 成员 openid 的后 6 位（同一成员重复申请时申请 id 会变，避免旧按钮误操作新申请）
+    const raw = String(entry.joinRequestId || entry.memberOpenid || entry.pendingId || '')
+      .replace(/[^A-Za-z0-9]/g, '')
+    return raw.slice(-6).toUpperCase() || '申请'
   }
 
   function formatApplyTime(value) {
@@ -3694,6 +3697,9 @@ export async function apply(ctx, config) {
   /** 入群申请通知的按钮：同意 / 拒绝 / 拉黑（和原来的群内「同意 昵称」命令共存）。 */
   function joinNoticeKeyboard(entry) {
     const code = joinNoticeCode(entry)
+    // 按钮定位到这一条具体申请：多人同时申请时点哪条就批哪条；
+    // 没有 pendingId 的历史数据退回 memberOpenid（旧按钮格式仍兼容）。
+    const target = entry.pendingId || entry.memberOpenid
     const buttons = [
       { key: 'approve', label: '同意' },
       { key: 'decline', label: '拒绝' },
@@ -5031,8 +5037,9 @@ export async function apply(ctx, config) {
     const buttonData = String(resolved.button_data ?? '')
     const parts = buttonData.split(':')
     const action = String(parts[1] ?? '')
-    const memberOpenid = String(parts.slice(2).join(':') ?? '')
-    if (!['approve', 'decline', 'block'].includes(action) || memberOpenid.length === 0) return null
+    // 新按钮：data=jr:<动作>:<pendingId>；旧按钮：data=jr:<动作>:<memberOpenid>（按成员取最新一条）
+    const targetToken = String(parts.slice(2).join(':') ?? '')
+    if (!['approve', 'decline', 'block'].includes(action) || targetToken.length === 0) return null
     const role = await resolveInteractionRole(groupOpenid, clicker)
     if (!isGroupManager(groupOpenid, clicker, role)) {
       appendLog({
@@ -5041,18 +5048,20 @@ export async function apply(ctx, config) {
       })
       return { reply: '只有管理员、群主或代管可以操作入群申请。' }
     }
-    const entry = state.pendingJoins.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
-    if (entry === undefined) return { reply: '该入群申请已处理或不存在。' }
+    const entry = findPendingJoin(groupOpenid, targetToken)
+    if (entry === null) return { reply: '该入群申请已处理或不存在。' }
     const operator = memberDisplayName(state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === clicker)?.name ?? '', clicker)
     try {
-      await handleGroupAdmin({
+      const result = await handleGroupAdmin({
         action: action === 'approve' ? 'approve' : 'decline',
         groupOpenid,
         memberOpenid: entry.memberOpenid,
+        pendingId: entry.pendingId,
         joinRequestId: entry.joinRequestId,
         operator,
         ...(action === 'block' ? { blacklist: true } : {}),
       })
+      if (result?.alreadyProcessed === true) return { reply: '该入群申请已在 QQ 处理，已清理本地记录。' }
     } catch (error) {
       return { reply: `处理失败：${error instanceof Error ? error.message : String(error)}` }
     }
