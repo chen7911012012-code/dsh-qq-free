@@ -4351,6 +4351,36 @@ export async function apply(ctx, config) {
     return at > 0 && Date.now() - at < 24 * 60 * 60_000
   }
 
+  /**
+   * 验证失败过的人再点按钮：两分钟一次重新发送入群验证。
+   * @returns {Promise<{ignore?: boolean, reply: string}>} 两分钟内重复点击时返回空回复（不做提示）
+   */
+  async function resendVerificationForFailedMember(groupOpenid, memberOpenid, failed) {
+    const verifyKey = verificationKey(groupOpenid, memberOpenid)
+    const lastResend = Number(state.verifyResendAt[verifyKey]) || 0
+    if (Date.now() - lastResend < VERIFY_CLICK_COOLDOWN_MS) return { ignore: true, reply: '' }
+    state.verifyResendAt[verifyKey] = Date.now()
+    persistState()
+    const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+    if (!active) {
+      const second = joinVerifySecondEnabled(groupOpenid)
+      await startJoinVerification(
+        { group_openid: groupOpenid, member_openid: memberOpenid, username: failed?.name || '' },
+        {
+          second,
+          skipMuteCheck: true,
+          unmute: second && (failed?.muted === true || failed?.mutedOnJoin === true),
+        },
+      )
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+        text: `${failed?.name || memberOpenid} 点旧验证按钮，检测到未完成入群验证，已重新发送入群验证`,
+        ok: true, kind: 'join-verify',
+      })
+    }
+    return { reply: '该验证已失效或已处理。检测到未完成入群验证，将重新发送入群验证。' }
+  }
+
   // Webhook 回调地址验证通过 / 收到平台事件后置为 true：按钮验证就可以用「回调按钮」（点一下直接回调，不用发消息）。
   // 持久化到 state，重启后不会退回指令按钮（平台只在保存回调地址时验证一次）。
   let webhookActive = state.webhookActive === true
