@@ -4290,6 +4290,67 @@ export async function apply(ctx, config) {
     return at !== undefined && Date.now() - at < 30 * 60_000
   }
 
+  /** 验证失败/通过后再点按钮的提示间隔：同一个人两分钟内只提示（或重发）一次。 */
+  const VERIFY_CLICK_COOLDOWN_MS = 2 * 60_000
+
+  /** 记录「这个人验证失败过」：再点旧按钮时用来判断要不要重新发验证。 */
+  function recordVerifyFailed(entry, { muted = false, kicked = false } = {}) {
+    const key = verificationKey(entry.groupOpenid, entry.memberOpenid)
+    const now = Date.now()
+    state.verifyFailedMembers[key] = {
+      at: now,
+      groupOpenid: entry.groupOpenid,
+      memberOpenid: entry.memberOpenid,
+      name: entry.name || '',
+      muted: muted === true,
+      kicked: kicked === true,
+      mutedOnJoin: entry.mutedOnJoin === true,
+      second: entry.second === true,
+    }
+    // 失败后第一次点按钮就要能重发（「首次的入群验证不限时间限制」），不受两分钟限制
+    state.verifyResendAt[key] = 0
+    delete state.verifyPassedMembers[key]
+    delete state.verifyPassedPromptAt[key]
+    if (Object.keys(state.verifyFailedMembers).length > 1000) {
+      const entries = Object.entries(state.verifyFailedMembers).sort((left, right) => (Number(left[1]?.at) || 0) - (Number(right[1]?.at) || 0))
+      for (const [oldKey] of entries.slice(0, entries.length - 1000)) {
+        delete state.verifyFailedMembers[oldKey]
+        delete state.verifyResendAt[oldKey]
+      }
+    }
+    persistState()
+  }
+
+  /** 记录「这个人已经通过验证」：再点旧按钮时提示「验证已失效或已处理。」。 */
+  function recordVerifyPassed(groupOpenid, memberOpenid) {
+    const key = verificationKey(groupOpenid, memberOpenid)
+    state.verifyPassedMembers[key] = Date.now()
+    delete state.verifyFailedMembers[key]
+    delete state.verifyResendAt[key]
+    delete state.verifyPassedPromptAt[key]
+    if (Object.keys(state.verifyPassedMembers).length > 1000) {
+      const entries = Object.entries(state.verifyPassedMembers).sort((left, right) => (Number(left[1]) || 0) - (Number(right[1]) || 0))
+      for (const [oldKey] of entries.slice(0, entries.length - 1000)) delete state.verifyPassedMembers[oldKey]
+    }
+    persistState()
+  }
+
+  /** 这个人是否验证失败过（先看内存里的旧记录，再看持久化记录）。 */
+  function verifyFailedRecord(groupOpenid, memberOpenid) {
+    const key = verificationKey(groupOpenid, memberOpenid)
+    const stored = state.verifyFailedMembers[key]
+    if (stored !== undefined && Date.now() - (Number(stored.at) || 0) < 24 * 60 * 60_000) return stored
+    return null
+  }
+
+  /** 这个人是否已经通过验证（先看内存里的旧记录，再看持久化记录）。 */
+  function verifyPassedRecord(groupOpenid, memberOpenid) {
+    const key = verificationKey(groupOpenid, memberOpenid)
+    if (memberPassedRecently(groupOpenid, memberOpenid)) return true
+    const at = Number(state.verifyPassedMembers[key]) || 0
+    return at > 0 && Date.now() - at < 24 * 60 * 60_000
+  }
+
   // Webhook 回调地址验证通过 / 收到平台事件后置为 true：按钮验证就可以用「回调按钮」（点一下直接回调，不用发消息）。
   // 持久化到 state，重启后不会退回指令按钮（平台只在保存回调地址时验证一次）。
   let webhookActive = state.webhookActive === true
