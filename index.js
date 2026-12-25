@@ -1,4 +1,4 @@
-﻿/**
+/**
  * QQ 官方机器人「自由发言」——Host 半边。
  *
  * 能力：
@@ -916,7 +916,9 @@ export async function apply(ctx, config) {
         seenPending.add(key)
         return true
       })
-      .slice(-200)`n  } else {`n    state.pendingJoins = []
+      .slice(-200)
+  } else {
+    state.pendingJoins = []
   }
   state.chatLog = Array.isArray(state.chatLog) ? state.chatLog.slice(-200) : []
   state.lastApproval = state.lastApproval && typeof state.lastApproval === 'object' ? state.lastApproval : null
@@ -3335,7 +3337,7 @@ export async function apply(ctx, config) {
       && item.memberOpenid === entry.memberOpenid)
     if (existing) Object.assign(existing, entry)
     else state.pendingJoins.push(entry)
-    if (state.pendingJoins.length > 50) state.pendingJoins = state.pendingJoins.slice(-50)
+    if (state.pendingJoins.length > 200) state.pendingJoins = state.pendingJoins.slice(-200)
     persistState()
     const pendingCount = state.pendingJoins.filter((item) => item.groupOpenid === entry.groupOpenid).length
     logger.info(`qq-free: 收到入群申请 ${entry.username || entry.memberOpenid}（当前待处理 ${pendingCount} 条）`)
@@ -7944,7 +7946,7 @@ export async function apply(ctx, config) {
         entry.riskTips = String(item.risk_tips ?? entry.riskTips ?? '')
         entry.verifyMessage = String(item.verify_info?.verify_message ?? entry.verifyMessage ?? '')
       }
-      if (state.pendingJoins.length > 50) state.pendingJoins = state.pendingJoins.slice(-50)
+      if (state.pendingJoins.length > 200) state.pendingJoins = state.pendingJoins.slice(-200)
       persistState()
       return { list }
     }
