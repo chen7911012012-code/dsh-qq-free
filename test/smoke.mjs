@@ -2372,6 +2372,75 @@ check('Webhook 验证通过后入群申请通知用回调按钮（type=1，data=
   JSON.stringify(hookJoinButtons.map((button) => button.action)))
 await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'HOOKJOIN1' })
 
+// ── 入群验证按钮点击规则（Webhook 已激活 → 回调按钮）──────────────────────
+await call('/qq-free/config', 'POST', {
+  joinVerifyEnabled: true, joinVerifyGroups: [GROUP], joinVerifyMethod: 'button',
+  joinVerifyMuteOnJoin: 'none', joinVerifyFailAction: 'mute', joinVerifyMuteMinutes: 43200,
+  joinVerifySecondEnabled: false, joinVerifySecondGroups: [],
+})
+let verifyClickSeq = 0
+const emitVerifyClick = async (memberOpenid, optionId) => {
+  verifyClickSeq += 1
+  const eventId = `INTERACTION_CREATE:verify-${verifyClickSeq}`
+  const before = sent.length
+  ws.emit({
+    op: 0, s: 300 + verifyClickSeq, id: eventId, t: 'INTERACTION_CREATE',
+    d: {
+      id: `verify-${verifyClickSeq}`, type: 11, scene: 'group', chat_type: 1,
+      group_openid: GROUP, group_member_openid: memberOpenid,
+      data: { type: 11, resolved: { button_data: `vf:${optionId}`, button_id: optionId } },
+    },
+  })
+  await sleep(300)
+  const calls = sent.slice(before)
+  return {
+    eventId,
+    ack: calls.find((item) => item.method === 'PUT' && item.target.endsWith(`/interactions/verify-${verifyClickSeq}`)),
+    reply: calls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.event_id === eventId),
+  }
+}
+const beforeCbJoin = sent.length
+ws.emit({ op: 0, s: 297, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYCB1', username: '回调新人', member_role: 'member', timestamp: new Date().toISOString() } })
+await sleep(300)
+const cbEntry = readVerifyEntry('VERIFYCB1')
+const cbMessage = sent.slice(beforeCbJoin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.keyboard?.content?.rows?.length > 0)
+const cbButtons = (cbMessage?.body?.keyboard?.content?.rows || []).flatMap((row) => row.buttons || [])
+check('Webhook 激活时入群验证用回调按钮（type=1，data=vf:<按钮id>）', cbButtons.length === 6
+  && cbButtons.every((button) => button.action?.type === 1 && /^vf:/.test(String(button.action?.data ?? ''))),
+  JSON.stringify(cbButtons.map((button) => button.action)))
+const cbCorrect = (cbEntry?.options || []).find((option) => option.correct === true)
+const cbWrong = (cbEntry?.options || []).find((option) => option.correct !== true)
+const cbPass = await emitVerifyClick('VERIFYCB1', cbCorrect?.id)
+check('回调按钮点对：ACK 互动事件 + 回复验证通过', cbPass.ack?.body?.code === 0 && String(cbPass.reply?.body?.content ?? '').includes('验证通过'),
+  JSON.stringify({ ack: cbPass.ack?.body, reply: cbPass.reply?.body }))
+const cbAfter = await emitVerifyClick('VERIFYCB1', cbWrong?.id)
+check('已完成验证的人再点按钮：提示「验证已失效或已处理。」', cbAfter.reply?.body?.content === '验证已失效或已处理。', JSON.stringify(cbAfter.reply?.body))
+const cbAfter2 = await emitVerifyClick('VERIFYCB1', cbWrong?.id)
+check('已完成验证的人两分钟内再点：不做任何提示', !cbAfter2.reply, JSON.stringify(cbAfter2.reply?.body))
+
+ws.emit({ op: 0, s: 298, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYCB2', username: '失败新人', member_role: 'member', timestamp: new Date().toISOString() } })
+await sleep(300)
+const cb2Entry = readVerifyEntry('VERIFYCB2')
+const cb2Wrongs = (cb2Entry?.options || []).filter((option) => option.correct !== true)
+const cb2Fail1 = await emitVerifyClick('VERIFYCB2', cb2Wrongs[0]?.id)
+check('点错一次：提示还剩一次机会', String(cb2Fail1.reply?.body?.content ?? '').includes('你还剩一次机会'), JSON.stringify(cb2Fail1.reply?.body))
+const cb2Fail2 = await emitVerifyClick('VERIFYCB2', cb2Wrongs[1]?.id)
+check('点错两次：禁言提示带「可在两分钟后重试」',
+  String(cb2Fail2.reply?.body?.content ?? '').includes('已禁言 43200 分钟')
+  && String(cb2Fail2.reply?.body?.content ?? '').includes('可在两分钟后重试'), JSON.stringify(cb2Fail2.reply?.body))
+const beforeCb2Resend = sent.length
+const cb2Retry = await emitVerifyClick('VERIFYCB2', cb2Wrongs[0]?.id)
+check('验证失败的人再点按钮：提示并重新发送入群验证',
+  cb2Retry.reply?.body?.content === '该验证已失效或已处理。检测到未完成入群验证，将重新发送入群验证。'
+  && sent.slice(beforeCb2Resend).some((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.keyboard?.content?.rows?.length > 0),
+  JSON.stringify({ reply: cb2Retry.reply?.body, sent: sent.slice(beforeCb2Resend).map((item) => item.target) }))
+const cb2Retry2 = await emitVerifyClick('VERIFYCB2', cb2Wrongs[0]?.id)
+check('验证失败的人两分钟内再点：不重复提示、不重复发验证', !cb2Retry2.reply, JSON.stringify(cb2Retry2.reply?.body))
+await call('/qq-free/join-verify/cancel', 'POST', {})
+await call('/qq-free/config', 'POST', {
+  joinVerifyEnabled: false, joinVerifyGroups: [], joinVerifyMethod: 'code', joinVerifyMuteOnJoin: 'none', joinVerifyFailAction: 'kick',
+})
+
 // NapCat 只读同步：配置保存、未连接时明确报错
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: true, napcatWsUrl: 'ws://127.0.0.1:3999' })
 check('保存 NapCat 同步设置', result.status === 200
