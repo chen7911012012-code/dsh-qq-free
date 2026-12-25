@@ -316,7 +316,6 @@ window.__ModuleLoader__.load({
       const [jvSecondGroups, setJvSecondGroups] = useState([])
       const [napcatEnabled, setNapcatEnabled] = useState(null)
       const [napcatUrl, setNapcatUrl] = useState('ws://127.0.0.1:3001')
-      const [joinDetectSource, setJoinDetectSource] = useState('official')
       const [permCheckGroup, setPermCheckGroup] = useState('')
       const [permCheckText, setPermCheckText] = useState('')
       const [qaTriggerMode, setQaTriggerMode] = useState('both')
@@ -485,7 +484,6 @@ window.__ModuleLoader__.load({
           setNapcatEnabled(data.napcat.enabled === true)
           setNapcatUrl(String(data.napcat.wsUrl || data.napcat.url || 'ws://127.0.0.1:3001'))
         }
-        if (data.joinDetect) setJoinDetectSource(data.joinDetect.source === 'onebot' ? 'onebot' : 'official')
         if (data.qaTriggerMode) setQaTriggerMode(['keyword', 'at', 'both'].includes(data.qaTriggerMode) ? data.qaTriggerMode : 'both')
         if (cleanupForm === null && data.inactiveCleanup) {
           setCleanupForm({
@@ -1166,12 +1164,6 @@ window.__ModuleLoader__.load({
         const info = result.result ?? result
         setPermCheckText(String(info.text ?? '（没有返回内容）'))
         flash(info.ok === true ? 'ok' : 'error', info.ok === true ? '该群权限正常。' : '发现缺失权限，见下方清单。')
-      }
-
-      async function saveJoinDetect() {        const result = await run('join-detect', () => request('/qq-free/config', {
-          joinDetectSource,
-        }))
-        if (result !== null) flash('ok', '入群检测来源已保存。')
       }
 
       async function syncNapcatNames() {
@@ -3112,27 +3104,10 @@ window.__ModuleLoader__.load({
                   : 'OneBot 未连接。')),
 
             h(Card, {
-              title: '入群检测来源（仅主网页 / 面板可切换）',
+              title: '入群检测来源',
               wide: true,
-              hint: '新成员入群、退群事件从哪边识别：官方机器人事件，或 OneBot 事件。官方机器人不需要管理员权限就能识别新成员入群，推荐用官方；选了哪边就只用哪边，不会自动切换。分群网页不能改。',
-            },
-              h('div', { className: 'qqf-row' },
-                h('select', {
-                  className: 'qqf-select',
-                  value: joinDetectSource,
-                  onChange: (event) => setJoinDetectSource(event.target.value),
-                },
-                  h('option', { value: 'official' }, '官方机器人事件'),
-                  h('option', { value: 'onebot' }, 'OneBot 事件')),
-                h('button', {
-                  className: 'qqf-btn',
-                  disabled: busy !== '',
-                  onClick: () => void saveJoinDetect(),
-                }, busy === 'join-detect' ? '保存中…' : '保存入群检测来源')),
-              h('p', { className: 'qqf-hint' },
-                joinDetectSource === 'official'
-                  ? '当前：官方机器人事件（入群验证需要官方 openid，功能最完整）'
-                  : '当前：OneBot 事件（只有 QQ 号，能识别入群/退群；新成员拿不到官方 openid，入群验证可能不生效）')),
+              hint: '入群/退群事件固定只用官方机器人事件处理；检测到入群后，再用 OneBot 补全 QQ号、QQ等级、昵称。',
+            }),
 
             h(Card, {
               title: '权限完整性自检',
