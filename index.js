@@ -5247,47 +5247,56 @@ export async function apply(ctx, config) {
     if (optionId.length === 0) return null
     const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     if (!entry) {
-      // 已经通过验证的人再点旧按钮：直接无视
-      if (memberPassedRecently(groupOpenid, memberOpenid)) return { ignore: true, reply: '' }
-      // 超时/处罚之后旧按钮还在群里：第一次点只提示一次「验证已超时」
+      const verifyKey = verificationKey(groupOpenid, memberOpenid)
+      // 不是自己的旧按钮：提醒一下（别人正在验证 / 别人超时过的按钮）
       const expired = expiredVerifyButtons.get(optionId)
-      if (expired !== undefined && Date.now() - (Number(expired.at) || 0) < 30 * 60_000) {
-        if (expired.memberOpenid !== memberOpenid) {
-          return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
-        }
-        const promptedState = expired.promptedState ?? expired
-        if (promptedState.prompted !== true) {
-          promptedState.prompted = true
-          return { reply: '验证已超时。' }
-        }
-        // 第二次验证已经失败过（踢人失败等情况）：不再循环发码
-        if (expired.second === true) return { ignore: true, reply: '' }
-        // 再点：检查是否完成验证；没完成且开了「人机二次验证」→ @ 对方重新发验证码
-        if (!joinVerifySecondEnabled(groupOpenid)) return { ignore: true, reply: '' }
-        const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
-        if (active) return { ignore: true, reply: '' }
-        await startJoinVerification(
-          { group_openid: groupOpenid, member_openid: memberOpenid, username: expired.name || '' },
-          {
-            second: true,
-            skipMuteCheck: true,
-            unmute: expired.muted === true || expired.mutedOnJoin === true,
-          },
-        )
-        appendLog({
-          at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
-          text: `${expired.name || memberOpenid} 点旧验证按钮，已重新发送验证码（第二次验证）`,
-          ok: true, kind: 'join-verify',
-        })
-        return { ignore: true, reply: '' }
+      if (expired !== undefined && Date.now() - (Number(expired.at) || 0) < 30 * 60_000 && expired.memberOpenid !== memberOpenid) {
+        return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
       }
-      // 已经通过验证了，再点同一验证消息里的其他按钮 → 无视
-      const passedAt = passedVerifyButtons.get(optionId)
-      if (passedAt !== undefined && Date.now() - passedAt < 30 * 60_000) return { ignore: true, reply: '' }
-      // 不是自己的验证按钮：如果有人正在验证，提醒一下；否则返回空（外层会补「验证已失效或已处理」）
       const owner = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid
         && (Array.isArray(item.options) ? item.options : []).some((option) => option.id === optionId))
-      if (owner !== undefined) return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
+      if (owner !== undefined && owner.memberOpenid !== memberOpenid) {
+        return { reply: '这是别人的验证按钮，请点击自己入群时收到的验证消息。' }
+      }
+
+      // ① 已完成验证的人再点按钮：提示「验证已失效或已处理。」，同一个人两分钟只提示一次
+      if (verifyPassedRecord(groupOpenid, memberOpenid)) {
+        const lastPrompt = Number(state.verifyPassedPromptAt[verifyKey]) || 0
+        if (Date.now() - lastPrompt < VERIFY_CLICK_COOLDOWN_MS) return { ignore: true, reply: '' }
+        state.verifyPassedPromptAt[verifyKey] = Date.now()
+        persistState()
+        return { reply: '验证已失效或已处理。' }
+      }
+
+      // ② 验证失败过的人再点按钮：提示并重新发送一遍入群验证，同一个人两分钟只重发一次；
+      //    两分钟内又失败/又点：不做任何提示（仅保留失败时那条正常处罚提示）
+      const failed = verifyFailedRecord(groupOpenid, memberOpenid)
+      if (failed !== null) {
+        const lastResend = Number(state.verifyResendAt[verifyKey]) || 0
+        if (Date.now() - lastResend < VERIFY_CLICK_COOLDOWN_MS) return { ignore: true, reply: '' }
+        state.verifyResendAt[verifyKey] = Date.now()
+        persistState()
+        const active = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+        if (!active) {
+          const second = joinVerifySecondEnabled(groupOpenid)
+          await startJoinVerification(
+            { group_openid: groupOpenid, member_openid: memberOpenid, username: failed.name || '' },
+            {
+              second,
+              skipMuteCheck: true,
+              unmute: second && (failed.muted === true || failed.mutedOnJoin === true),
+            },
+          )
+          appendLog({
+            at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+            text: `${failed.name || memberOpenid} 点旧验证按钮，检测到未完成入群验证，已重新发送入群验证`,
+            ok: true, kind: 'join-verify',
+          })
+        }
+        return { reply: '该验证已失效或已处理。检测到未完成入群验证，将重新发送入群验证。' }
+      }
+
+      // 其它情况（没有记录的旧按钮）：返回空，由外层补「验证已失效或已处理。」
       return null
     }
     if (entry.method !== 'button') return null
