@@ -6645,26 +6645,35 @@ export async function apply(ctx, config) {
     if (token.length > 0) {
       const upper = token.toUpperCase()
       const lower = token.toLowerCase()
-      const matches = pending.filter((item) => joinNoticeCode(item) === upper
+      const matches = pending.filter((item) => item.pendingId === token || item.joinRequestId === token
+        || joinNoticeCode(item) === upper
         || String(item.memberOpenid).toUpperCase().startsWith(upper)
         || (item.username && String(item.username).toLowerCase().includes(lower)))
       if (matches.length === 0) return `没有找到「${token}」对应的入群申请。`
-      if (matches.length > 1) return `「${token}」匹配到多条入群申请，请用更完整的昵称或用 DSH 面板处理。`
-      entry = matches[0]
-    } else if (pending.length === 1) {
-      entry = pending[0]
+      // 匹配到多条（同一昵称/同一人重复申请）时只处理最新的一条，旧的保持不动
+      entry = sortPendingJoinsNewestFirst(matches)[0]
     } else {
-      const lines = pending.map((item) => `· ${item.username || item.memberOpenid}`)
-      return `有多条待处理申请，请带上昵称回复，例如「同意 ${pending[0].username || pending[0].memberOpenid}」：\n${lines.join('\n')}`
+      // 多个待处理申请时不带参数：只同意最新的一条，旧的继续挂着
+      entry = sortPendingJoinsNewestFirst(pending)[0]
     }
     const operator = String(data.author?.member_nickname ?? data.author?.username ?? data.author?.member_openid ?? '管理员')
-    await groupApi('POST', `/v2/groups/${encodeURIComponent(groupOpenid)}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
-      op: approve ? 'approve' : 'decline',
-      ...(entry.joinRequestId ? { join_request_id: entry.joinRequestId } : {}),
-      ...(approve ? {} : { reject_reason: `管理员 ${operator} 在群内${block ? '拉黑' : '拒绝'}` }),
-      ...(block ? { add_to_member_blacklist: true } : {}),
-    })
-    state.pendingJoins = state.pendingJoins.filter((item) => item !== entry)
+    try {
+      await groupApi('POST', `/v2/groups/${encodeURIComponent(groupOpenid)}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
+        op: approve ? 'approve' : 'decline',
+        ...(entry.joinRequestId ? { join_request_id: entry.joinRequestId } : {}),
+        ...(approve ? {} : { reject_reason: `管理员 ${operator} 在群内${block ? '拉黑' : '拒绝'}` }),
+        ...(block ? { add_to_member_blacklist: true } : {}),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/40103005|已经被处理/.test(message)) {
+        removePendingJoin(entry)
+        persistState()
+        return '这条入群申请已经在 QQ 处理过了，本地待处理记录已清理。'
+      }
+      throw error
+    }
+    removePendingJoin(entry)
     state.lastApproval = {
       at: new Date().toISOString(),
       operator,
@@ -7437,10 +7446,7 @@ export async function apply(ctx, config) {
       }
     }
 
-    // 入群申请处理被关掉时清掉待处理申请
-    if (!has('joinRequest')) {
-      state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
-    }
+    // 入群申请处理被关掉时不再清空待处理申请：未处理的记录要保留，管理员仍可手动处理/重发
     persistState()
   }
 
@@ -7550,9 +7556,8 @@ export async function apply(ctx, config) {
           clearVerification(entry)
         }
       }
-      if (features.includes('joinRequest')) {
-        state.pendingJoins = state.pendingJoins.filter((item) => item.groupOpenid !== groupOpenid)
-      }
+      // 关闭「入群申请处理」只停止后续自动审批，不再自动清掉未处理的入群申请记录
+      // （未处理记录要保留，管理员仍可点旧通知按钮或用「入群待处理」重新发出来处理）
       persistState()
       // 群功能开关是唯一真相：保存后统一把「全局 flag / 全局名单」按各群实际开关重算，
       // 这样群管理那边（入群欢迎 / 人机验证 / 今日运势 / 违禁词的生效群）立刻同步。
