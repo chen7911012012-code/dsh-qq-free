@@ -4307,8 +4307,8 @@ export async function apply(ctx, config) {
       mutedOnJoin: entry.mutedOnJoin === true,
       second: entry.second === true,
     }
-    // 失败后第一次点按钮就要能重发（「首次的入群验证不限时间限制」），不受两分钟限制
-    state.verifyResendAt[key] = 0
+    // 不重置 verifyResendAt：首次失败时它本来就是空的（可立即重发），
+    // 两分钟内再次失败时保留上次重发时间 → 两分钟内不再提示/重发
     delete state.verifyPassedMembers[key]
     delete state.verifyPassedPromptAt[key]
     if (Object.keys(state.verifyFailedMembers).length > 1000) {
