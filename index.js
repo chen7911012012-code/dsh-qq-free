@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QQ 官方机器人「自由发言」——Host 半边。
  *
  * 能力：
@@ -916,9 +916,7 @@ export async function apply(ctx, config) {
         seenPending.add(key)
         return true
       })
-      .slice(-50)
-  } else {
-    state.pendingJoins = []
+      .slice(-200)`n  } else {`n    state.pendingJoins = []
   }
   state.chatLog = Array.isArray(state.chatLog) ? state.chatLog.slice(-200) : []
   state.lastApproval = state.lastApproval && typeof state.lastApproval === 'object' ? state.lastApproval : null
