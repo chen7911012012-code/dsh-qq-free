@@ -4449,7 +4449,7 @@ export async function apply(ctx, config) {
     const name = entry.name || entry.memberOpenid
     const prefix = String(reason ?? '').trim() || `${name} 未完成人机验证`
     const action = entry.second === true ? 'kick' : joinVerifyFailAction()
-    if (action === 'mute') return `${prefix}，已禁言 ${joinVerifyMuteMinutes()} 分钟。`
+    if (action === 'mute') return `${prefix}，已禁言 ${joinVerifyMuteMinutes()} 分钟。可在两分钟后重试`
     return `${prefix}，已被移出群聊。`
   }
 
@@ -4568,6 +4568,8 @@ export async function apply(ctx, config) {
         // ignore
       }
     }
+    // 记下「这个人验证失败过」：他再点旧验证按钮时按规则重新发送验证（两分钟一次）
+    recordVerifyFailed(entry, { muted: action === 'mute' && ok, kicked: action !== 'mute' && ok })
     return ok
   }
 
