@@ -2379,6 +2379,7 @@ await call('/qq-free/config', 'POST', {
   joinVerifySecondEnabled: false, joinVerifySecondGroups: [],
 })
 let verifyClickSeq = 0
+const readVerifyStateNow = () => JSON.parse(readFileSync(join(dataRoot, '.qq-free', 'state.json'), 'utf8'))
 const emitVerifyClick = async (memberOpenid, optionId) => {
   verifyClickSeq += 1
   const eventId = `INTERACTION_CREATE:verify-${verifyClickSeq}`
@@ -2402,7 +2403,7 @@ const emitVerifyClick = async (memberOpenid, optionId) => {
 const beforeCbJoin = sent.length
 ws.emit({ op: 0, s: 297, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYCB1', username: '回调新人', member_role: 'member', timestamp: new Date().toISOString() } })
 await sleep(300)
-const cbEntry = readVerifyEntry('VERIFYCB1')
+const cbEntry = readVerifyStateNow().joinVerifications.find((entry) => entry.memberOpenid === 'VERIFYCB1')
 const cbMessage = sent.slice(beforeCbJoin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.keyboard?.content?.rows?.length > 0)
 const cbButtons = (cbMessage?.body?.keyboard?.content?.rows || []).flatMap((row) => row.buttons || [])
 check('Webhook 激活时入群验证用回调按钮（type=1，data=vf:<按钮id>）', cbButtons.length === 6
@@ -2420,7 +2421,7 @@ check('已完成验证的人两分钟内再点：不做任何提示', !cbAfter2.
 
 ws.emit({ op: 0, s: 298, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'VERIFYCB2', username: '失败新人', member_role: 'member', timestamp: new Date().toISOString() } })
 await sleep(300)
-const cb2Entry = readVerifyEntry('VERIFYCB2')
+const cb2Entry = readVerifyStateNow().joinVerifications.find((entry) => entry.memberOpenid === 'VERIFYCB2')
 const cb2Wrongs = (cb2Entry?.options || []).filter((option) => option.correct !== true)
 const cb2Fail1 = await emitVerifyClick('VERIFYCB2', cb2Wrongs[0]?.id)
 check('点错一次：提示还剩一次机会', String(cb2Fail1.reply?.body?.content ?? '').includes('你还剩一次机会'), JSON.stringify(cb2Fail1.reply?.body))
