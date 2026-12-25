@@ -2844,6 +2844,28 @@ export async function apply(ctx, config) {
     return { enabled: true, minLevel: Math.max(1, Math.min(300, Number(rule.minLevel) || 30)) }
   }
 
+  /**
+   * 保存等级规则后，重新检查该群待处理的入群申请：
+   * 等级达标、且该群没有同时开其它审核条件（问答/star/名单）时自动同意。
+   */
+  async function recheckPendingJoinsByLevel(groupOpenid) {
+    const levelRule = getJoinLevelRule(groupOpenid)
+    if (levelRule === null) return 0
+    if (getJoinAnswerRule(groupOpenid) !== null || getJoinStarRule(groupOpenid) !== null || getJoinWhitelistRule(groupOpenid) !== null) return 0
+    let approved = 0
+    for (const entry of [...state.pendingJoins].filter((item) => item.groupOpenid === groupOpenid)) {
+      if (!qqLevelKnown(entry.qqLevel) || Number(entry.qqLevel) < levelRule.minLevel) continue
+      try {
+        await autoApproveJoinRequest(entry, `QQ 等级达标（Lv ${entry.qqLevel} ≥ ${levelRule.minLevel}）`)
+        approved += 1
+      } catch (error) {
+        logger.warn(`qq-free: 等级达标后自动同意失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (approved > 0) persistState()
+    return approved
+  }
+
   function saveJoinLevelRule({ groupOpenid, enabled, minLevel }) {
     const openid = assertGroupOpenid(groupOpenid)
     const rule = {
@@ -2856,10 +2878,14 @@ export async function apply(ctx, config) {
     return rule
   }
 
-  function handleJoinLevel(body) {
+  async function handleJoinLevel(body) {
     const action = String(body.action ?? 'save')
     if (action === 'save') {
-      return { joinLevel: saveJoinLevelRule({ groupOpenid: body.groupOpenid, enabled: body.enabled, minLevel: body.minLevel }) }
+      const joinLevel = saveJoinLevelRule({ groupOpenid: body.groupOpenid, enabled: body.enabled, minLevel: body.minLevel })
+      const approved = joinLevel.enabled === true
+        ? await recheckPendingJoinsByLevel(String(body.groupOpenid ?? ''))
+        : 0
+      return { joinLevel, approved }
     }
     return { list: state.joinLevelRules }
   }
