@@ -17,7 +17,7 @@
 import { createHash, randomInt } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { homedir, networkInterfaces } from 'node:os'
+import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { avatarMarkdown, createChatChannel } from './channel.js'
@@ -85,8 +85,11 @@ function writeAllLog(level, text) {
  */
 function ensureLogWindow() {
   if (process.platform !== 'win32') return
-  // 测试和显式关闭时不弹窗
-  if (process.env.QQ_FREE_NO_LOG_WINDOW === '1' || process.env.QQ_FREE_DATA_DIR) return
+  // 测试（数据目录在临时目录）和显式关闭时不弹窗
+  if (process.env.QQ_FREE_NO_LOG_WINDOW === '1') return
+  try {
+    if (resolve(DATA_DIR).toLowerCase().startsWith(resolve(tmpdir()).toLowerCase())) return
+  } catch { /* 路径比较失败就继续 */ }
   try {
     const pid = Number(String(readFileSync(LOG_WINDOW_PID, 'utf8')).trim())
     if (Number.isFinite(pid) && pid > 1) {
