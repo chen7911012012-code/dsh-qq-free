@@ -2527,6 +2527,23 @@ if (napcatSocket) {
       && String(oneBotLive.text ?? '').includes('LLOneBot 9.0.13'),
       JSON.stringify(String(oneBotLive.text ?? '').slice(0, 300)))
   }
+  // 群名片改过之后：OneBot 消息事件里的最新名片要同步到后台成员名
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'NAME-CHANGE-1',
+    user_id: 3998645939, time: Math.floor(Date.now() / 1000),
+    sender: { user_id: 3998645939, nickname: '目标', card: '改过的名片', role: 'member' },
+    message: [{ type: 'text', data: { text: '改名测试' } }], raw_message: '改名测试',
+  })
+  await sleep(150)
+  const renamedMember = (await call('/qq-free/state')).body.members.find((item) => item.groupOpenid === GROUP && item.qq === '3998645939')
+  check('OneBot 最新群名片会同步到后台成员名', renamedMember?.name === '改过的名片', JSON.stringify(renamedMember))
+  napcatSocket.emit({
+    post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'NAME-CHANGE-2',
+    user_id: 3998645939, time: Math.floor(Date.now() / 1000),
+    sender: { user_id: 3998645939, nickname: '目标', card: '目标', role: 'member' },
+    message: [{ type: 'text', data: { text: '改回名字' } }], raw_message: '改回名字',
+  })
+  await sleep(150)
   const beforeNapcatInfo = sent.length
   ws.emit({
     op: 0, s: 88, t: 'GROUP_MESSAGE_CREATE',
