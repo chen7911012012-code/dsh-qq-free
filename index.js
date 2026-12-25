@@ -9130,7 +9130,8 @@ export async function apply(ctx, config) {
       const applyMeta = (record, member) => {
         const realName = String(member.card ?? '').trim() || String(member.nickname ?? '').trim()
         let changed = false
-        if (realName.length > 0 && String(record.name ?? '').trim().length === 0) {
+        // 群名片 / QQ 昵称改过之后要同步成最新名字（以前只在空名时才写，改名后后台一直是旧名）
+        if (realName.length > 0 && String(record.name ?? '').trim() !== realName) {
           record.name = realName.slice(0, 80)
           updated += 1
           changed = true
@@ -9534,10 +9535,47 @@ export async function apply(ctx, config) {
    */
   /** OneBot 群列表缓存 60 秒，避免每条消息都拉一次。 */
   let napcatGroupsCache = { at: 0, groups: [] }
+  /** OneBot 群列表里的群名是 QQ 最新名称：同步回后台（只改名字，不动其它设置）。 */
+  function applyOneBotGroupNames(groups) {
+    if (!Array.isArray(groups) || groups.length === 0) return 0
+    let changed = 0
+    const list = groups.filter((group) => group && String(group.group_name ?? '').trim().length > 0)
+    for (const target of state.targets.filter((item) => item.scope === 'group')) {
+      const mappedId = String(state.napcatGroupMap?.[target.openid] ?? '').trim()
+      let group = mappedId.length > 0
+        ? list.find((item) => String(item.group_id ?? '') === mappedId)
+        : null
+      if (!group) {
+        const name = normalizeGroupName(target.name)
+        if (name.length > 0) {
+          group = list.find((item) => normalizeGroupName(item.group_name) === name)
+          if (!group) {
+            const fuzzy = list.filter((item) => {
+              const other = normalizeGroupName(item.group_name)
+              return other.length > 0 && (other.includes(name) || name.includes(other))
+            })
+            if (fuzzy.length === 1) group = fuzzy[0]
+          }
+        }
+      }
+      if (!group) continue
+      const nextName = String(group.group_name).trim().slice(0, 60)
+      if (nextName.length === 0 || nextName === target.name) continue
+      logger.info(`qq-free: 群名已同步 ${target.name || '（空）'} → ${nextName}`)
+      target.name = nextName
+      target.nameResolved = true
+      changed += 1
+    }
+    if (changed > 0) persistState()
+    return changed
+  }
+
   async function napcatGroups() {
     if (Date.now() - napcatGroupsCache.at < 60_000) return napcatGroupsCache.groups
     const groups = await napcatClient.listGroups()
     napcatGroupsCache = { at: Date.now(), groups }
+    // 顺手把后台群名对齐 QQ 最新群名（后台改名/QQ 改名都能追上）
+    try { applyOneBotGroupNames(groups) } catch { /* 改名失败不影响主流程 */ }
     return groups
   }
 
