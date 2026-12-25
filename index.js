@@ -1018,6 +1018,12 @@ export async function apply(ctx, config) {
   state.joinVerifications = Array.isArray(state.joinVerifications)
     ? state.joinVerifications.filter((item) => item && typeof item.groupOpenid === 'string' && typeof item.memberOpenid === 'string').slice(-200)
     : []
+  // 入群验证的「失败/已通过」记录（跨重启保留）：验证失败的人再点按钮 → 重新发验证（两分钟一次）；
+  // 已通过验证的人再点按钮 → 提示「验证已失效或已处理。」（两分钟一次）
+  state.verifyFailedMembers = state.verifyFailedMembers !== null && typeof state.verifyFailedMembers === 'object' ? state.verifyFailedMembers : {}
+  state.verifyPassedMembers = state.verifyPassedMembers !== null && typeof state.verifyPassedMembers === 'object' ? state.verifyPassedMembers : {}
+  state.verifyResendAt = state.verifyResendAt !== null && typeof state.verifyResendAt === 'object' ? state.verifyResendAt : {}
+  state.verifyPassedPromptAt = state.verifyPassedPromptAt !== null && typeof state.verifyPassedPromptAt === 'object' ? state.verifyPassedPromptAt : {}
   state.memberActivity = state.memberActivity !== null && typeof state.memberActivity === 'object' ? state.memberActivity : {}
   // 旧版本在昵称缺失时把 openid 存成了名字：能从活跃记录找回昵称就找回，否则清空，展示时回退成「成员<尾号>」
   for (const member of state.members) {
