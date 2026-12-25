@@ -5106,7 +5106,7 @@ export async function apply(ctx, config) {
       return {
         handled: true,
         reply: failAction === 'mute'
-          ? `验证失败 2 次，正在将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。`
+          ? `验证失败 2 次，正在将 ${name} 禁言 ${joinVerifyMuteMinutes()} 分钟。可在两分钟后重试`
           : `验证失败 2 次，正在将 ${name} 移出群聊。`,
         // 处罚结果要回写到群里：禁言/踢人失败时管理员才知道得手动处理
         afterReply: async () => {
@@ -5345,7 +5345,7 @@ export async function apply(ctx, config) {
       const failAction = entry.second === true ? 'kick' : joinVerifyFailAction()
       return {
         reply: failAction === 'mute'
-          ? `${name} 验证失败 2 次，已禁言 ${joinVerifyMuteMinutes()} 分钟。`
+          ? `${name} 验证失败 2 次，已禁言 ${joinVerifyMuteMinutes()} 分钟。可在两分钟后重试`
           : `${name} 验证失败 2 次，已被移出群聊。`,
       }
     }
