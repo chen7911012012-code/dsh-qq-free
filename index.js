@@ -5276,9 +5276,9 @@ export async function apply(ctx, config) {
       text: `收到按钮点击：成员 ${memberOpenid.slice(-6)}，按钮 ${optionId || '（空）'}`, ok: true, kind: 'join-verify',
     })
     if (optionId.length === 0) return null
+    const verifyKey = verificationKey(groupOpenid, memberOpenid)
     const entry = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
     if (!entry) {
-      const verifyKey = verificationKey(groupOpenid, memberOpenid)
       // 不是自己的旧按钮：提醒一下（别人正在验证 / 别人超时过的按钮）
       const expired = expiredVerifyButtons.get(optionId)
       if (expired !== undefined && Date.now() - (Number(expired.at) || 0) < 30 * 60_000 && expired.memberOpenid !== memberOpenid) {
@@ -5318,6 +5318,11 @@ export async function apply(ctx, config) {
     }
     const option = (Array.isArray(entry.options) ? entry.options : []).find((item) => item.id === optionId)
     if (option === undefined) {
+      // 旧验证消息上的按钮（不属于当前这次验证）：验证失败过的人两分钟内静默，不重复提示
+      const failed = verifyFailedRecord(groupOpenid, memberOpenid)
+      if (failed !== null && Date.now() - (Number(state.verifyResendAt[verifyKey]) || 0) < VERIFY_CLICK_COOLDOWN_MS) {
+        return { ignore: true, reply: '' }
+      }
       return { reply: '这个按钮不属于当前验证，请点击最新验证消息里的数字按钮。' }
     }
     const name = entry.name || '新成员'
