@@ -432,15 +432,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
       <div class="card">
         <div class="card-head"><strong>入群检测来源</strong></div>
-        <div class="muted">新成员入群、退群事件从哪边识别：官方机器人事件，或 OneBot 事件。选了哪边就只用哪边。</div>
-        <div class="row">
-          <select id="joinDetectSource">
-            <option value="official">官方机器人事件</option>
-            <option value="onebot">OneBot 事件</option>
-          </select>
-          <button id="joinDetectSave">保存</button>
-        </div>
-        <div class="notice hidden" id="joinDetectNotice"></div>
+        <div class="muted">入群/退群事件固定只用官方机器人事件处理；检测到入群后，再用 OneBot 补全 QQ号、QQ等级、昵称。</div>
       </div>
 
       <div class="card">
@@ -1640,9 +1632,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
         + (last.error ? ' · ' + last.error : '')
       : '还没有执行过清理'
 
-    // 入群检测来源
-    var jd = (state.joinDetect && state.joinDetect.source) || 'official'
-    if (document.activeElement !== $('joinDetectSource')) $('joinDetectSource').value = jd
+    // 入群检测来源固定为官方机器人事件（OneBot 只用于补全资料）
   }
 
   function skipVerify(groupOpenid, memberOpenid) {
@@ -2501,10 +2491,6 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
       })
       .catch(function (e) { notice($('clNotice'), e.message, 'err') })
       .finally(function () { $('clRun').disabled = false })
-  }
-  $('joinDetectSave').onclick = function () {
-    act('/api/joinDetect', { source: $('joinDetectSource').value }, 'joinDetectNotice',
-      '已保存：' + ($('joinDetectSource').value === 'onebot' ? 'OneBot 事件' : '官方机器人事件'))
   }
   $('permCheckBtn').onclick = function () {
     var groupOpenid = $('permCheckGroup').value
