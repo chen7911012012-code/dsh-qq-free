@@ -2859,7 +2859,19 @@ export async function apply(ctx, config) {
         await autoApproveJoinRequest(entry, `QQ 等级达标（Lv ${entry.qqLevel} ≥ ${levelRule.minLevel}）`)
         approved += 1
       } catch (error) {
-        logger.warn(`qq-free: 等级达标后自动同意失败 ${error instanceof Error ? error.message : String(error)}`)
+        const message = error instanceof Error ? error.message : String(error)
+        if (/40103005|已经被处理/.test(message)) {
+          // 申请已在 QQ 那边被处理（可能是别的管理员批了）：清掉本地待处理，避免一直挂着
+          state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+          appendLog({
+            at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
+            text: `${entry.username || entry.memberOpenid} 的申请已在 QQ 处理，清理本地待处理记录`,
+            ok: true, kind: 'join-approval',
+          })
+          persistState()
+          continue
+        }
+        logger.warn(`qq-free: 等级达标后自动同意失败 ${message}`)
       }
     }
     if (approved > 0) persistState()
@@ -12349,7 +12361,7 @@ export async function apply(ctx, config) {
       handler: route(async (req, res) => {
         if (!requirePost(req, res)) return
         const body = await readJsonBody(req)
-        const result = handleJoinLevel(body)
+        const result = await handleJoinLevel(body)
         sendJson(res, 200, { ok: true, ...result, state: snapshot() })
       }),
     }))
