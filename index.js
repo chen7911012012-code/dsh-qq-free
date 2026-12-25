@@ -3744,6 +3744,9 @@ export async function apply(ctx, config) {
   /** 入群申请通知的按钮：同意 / 拒绝 / 拉黑（和原来的群内「同意 昵称」命令共存）。 */
   function joinNoticeKeyboard(entry) {
     const code = joinNoticeCode(entry)
+    // 按钮定位到这一条具体申请：多人同时申请时点哪条就批哪条；
+    // 没有 pendingId 的历史数据退回 memberOpenid（旧按钮格式仍兼容）。
+    const target = entry.pendingId || entry.memberOpenid
     const buttons = [
       { key: 'approve', label: '同意' },
       { key: 'decline', label: '拒绝' },
@@ -3751,16 +3754,23 @@ export async function apply(ctx, config) {
     ].map((item) => ({
       id: `jr_${item.key}_${entry.memberOpenid.slice(-8)}`,
       render_data: { label: item.label, visited_label: item.label, style: 1 },
-      // 统一用「指令按钮」：点一下客户端自动发送「同意 <申请号>」走文本命令，
-      // 不依赖 QQ 开放平台的互动回调权限（没权限时回调按钮会报「请求第三方失败」）。
-      action: {
-        type: 2,
-        permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
-        data: `${item.label} ${code}`,
-        enter: true,
-        reply: false,
-        unsupport_tips: '请升级 QQ 客户端后点击按钮',
-      },
+      action: webhookActive
+        ? {
+          // 回调按钮：点一下平台推 INTERACTION_CREATE，由 handleInteraction 直接处理
+          type: 1,
+          permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
+          data: `jr:${item.key}:${target}`,
+          unsupport_tips: '请升级 QQ 客户端后点击按钮',
+        }
+        : {
+          // 还没走 Webhook 时退回指令按钮：点一下自动发送「同意 <申请号>」走原来的文本命令
+          type: 2,
+          permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
+          data: `${item.label} ${code}`,
+          enter: true,
+          reply: false,
+          unsupport_tips: '请升级 QQ 客户端后点击按钮',
+        },
     }))
     return { content: { rows: [{ buttons }] } }
   }
@@ -4873,10 +4883,9 @@ export async function apply(ctx, config) {
     if (second && options.unmute === true) await liftVerificationMute(groupOpenid, memberOpenid)
     const target = { scope: 'group', openid: groupOpenid, name: '入群验证' }
     const failTip = (second ? 'kick' : joinVerifyFailAction()) === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
-    // 按钮类型：统一用「指令按钮」——点一下客户端自动发送 @机器人 + 数字。
-    // 回调按钮需要 QQ 开放平台的互动回调权限，没权限/回调不通时点击会提示「请求第三方失败」；
-    // 指令按钮不依赖平台回调，点了就能用（旧的回调按钮处理逻辑保留兼容历史消息）。
-    const useCallback = false
+    // 按钮类型：Webhook 已验证/已收到平台事件 → 回调按钮（点一下直接回调，不用发消息，可配合入群禁言）；
+    // 否则退回指令按钮（点一下客户端自动发送 @机器人 + 数字，需要成员能发言，不执行入群禁言）。
+    const useCallback = webhookActive === true
     if (!second && method === 'button' && joinVerifyMuteOnJoin() === 'mute30d') {
       if (useCallback) {
         const expireAt = await applyJoinMute(entry)
