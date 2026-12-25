@@ -8755,6 +8755,15 @@ export async function apply(ctx, config) {
           napcatEventCache.messages = napcatEventCache.messages.filter((item) => item.at >= cutoff)
         }
         if (napcatEventCache.messages.length > 2000) napcatEventCache.messages.splice(0, napcatEventCache.messages.length - 2000)
+        // 发言人的群名片/昵称如果改过，顺手把后台成员名也更新成最新
+        updateMemberNameFromOneBot(
+          seenGroupId,
+          event.user_id,
+          String(event.sender?.card ?? '').trim() || String(event.sender?.nickname ?? event.sender?.nick ?? '').trim(),
+        )
+      } else if (event?.post_type === 'notice'
+        && (event.notice_type === 'group_card' || event.notice_type === 'group_name' || event.notice_type === 'group_name_change')) {
+        handleOneBotNameNotice(event)
       } else if (event?.post_type === 'notice'
         && (event.notice_type === 'group_recall' || event.notice_type === 'group_msg_recall' || event.notice_type === 'group_message_recall')) {
         safeBackground(handleRecallEvent(event), '撤回消息复述')
@@ -9635,6 +9644,24 @@ export async function apply(ctx, config) {
       }
     } catch {
       // 改名通知失败不影响主流程
+    }
+  }
+
+  let namesSyncBusy = false
+  /** 定时把后台群名 / 成员名对齐 QQ 最新名称（只读 OneBot，不改群）。 */
+  async function refreshNamesFromOneBot() {
+    if (namesSyncBusy || napcatClient.status().connected !== true) return null
+    namesSyncBusy = true
+    try {
+      await napcatGroups() // 群名刷新（缓存过期时拉最新群列表）
+      const result = await syncMemberNamesFromNapCat()
+      if ((result?.updated || 0) > 0) logger.info(`qq-free: 已自动同步群名/成员名 ${result.updated} 条`)
+      return result
+    } catch (error) {
+      logger.warn(`qq-free: 自动同步群名/成员名失败 ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    } finally {
+      namesSyncBusy = false
     }
   }
 
