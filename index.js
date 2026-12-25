@@ -2964,7 +2964,8 @@ export async function apply(ctx, config) {
         const message = error instanceof Error ? error.message : String(error)
         if (/40103005|已经被处理/.test(message)) {
           // 申请已在 QQ 那边被处理（可能是别的管理员批了）：清掉本地待处理，避免一直挂着
-          state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+          state.pendingJoins = state.pendingJoins.filter((item) => item !== entry
+            && !(entry.pendingId && item.pendingId === entry.pendingId))
           appendLog({
             at: new Date().toISOString(), scope: 'group', openid: entry.groupOpenid, name: '入群审批',
             text: `${entry.username || entry.memberOpenid} 的申请已在 QQ 处理，清理本地待处理记录`,
@@ -3285,7 +3286,7 @@ export async function apply(ctx, config) {
       logger.warn(`qq-free: 自动拒绝入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
-    state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+    removePendingJoin(entry)
     state.lastApproval = {
       at: new Date().toISOString(),
       operator: '名单制',
@@ -3309,10 +3310,17 @@ export async function apply(ctx, config) {
   }
 
   function queueJoinRequest(entry) {
-    // 有新的入群申请时，旧的直接作废，只保留这一条
-    state.pendingJoins = [entry]
+    // 多人同时申请时不再把旧申请作废：全部保留，只对「同一群人里的同一个人」去重（留最新一条）。
+    // 每条申请都带新的 pendingId，旧通知上的按钮不会误操作这个人后来的新申请。
+    entry.pendingId = newPendingId()
+    const existing = state.pendingJoins.find((item) => item.groupOpenid === entry.groupOpenid
+      && item.memberOpenid === entry.memberOpenid)
+    if (existing) Object.assign(existing, entry)
+    else state.pendingJoins.push(entry)
+    if (state.pendingJoins.length > 50) state.pendingJoins = state.pendingJoins.slice(-50)
     persistState()
-    logger.info(`qq-free: 收到入群申请 ${entry.username || entry.memberOpenid}（旧申请已作废）`)
+    const pendingCount = state.pendingJoins.filter((item) => item.groupOpenid === entry.groupOpenid).length
+    logger.info(`qq-free: 收到入群申请 ${entry.username || entry.memberOpenid}（当前待处理 ${pendingCount} 条）`)
     if (liveConfig.joinNoticeEnabled && !isGroupFeatureBlocked(entry.groupOpenid, 'joinNotice')) {
       void sendJoinNotice(entry).catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
@@ -3456,7 +3464,8 @@ export async function apply(ctx, config) {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         if (/40103005|已经被处理/.test(message)) {
-          state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+          state.pendingJoins = state.pendingJoins.filter((item) => item !== entry
+            && !(entry.pendingId && item.pendingId === entry.pendingId))
           logDecision(`${name} 的申请已在 QQ 处理，清理本地待处理记录`)
           persistState()
           return
@@ -7821,59 +7830,88 @@ export async function apply(ctx, config) {
     }
 
     if (action === 'list') {
-      const data = await groupApi('GET', `${groupPath}/join_request_list?limit=20`)
+      const data = await groupApi('GET', `${groupPath}/join_request_list?limit=50`)
       const list = Array.isArray(data.list) ? data.list : []
       const now = new Date().toISOString()
-      const current = state.pendingJoins[0] ?? null
-      if (current !== null) {
-        // 只更新当前这一条，其它历史申请视为已作废
-        const match = list.find((item) => String(item.member_openid ?? '') === current.memberOpenid)
-        if (match) {
-          current.joinRequestId = String(match.join_request_id ?? current.joinRequestId)
-          current.username = String(match.username ?? current.username)
-          current.applyAt = String(match.apply_at ?? current.applyAt)
-          current.verifyMessage = String(match.verify_info?.verify_message ?? current.verifyMessage ?? '')
+      for (const item of list) {
+        const memberOpenid = String(item.member_openid ?? '')
+        if (memberOpenid.length === 0) continue
+        const joinRequestId = String(item.join_request_id ?? '')
+        let entry = state.pendingJoins.find((pending) => pending.groupOpenid === groupOpenid
+          && pending.memberOpenid === memberOpenid)
+        if (entry === undefined) {
+          entry = {
+            pendingId: newPendingId(),
+            groupOpenid,
+            memberOpenid,
+            unionOpenid: '',
+            joinRequestId: '',
+            username: '',
+            avatar: '',
+            applyAt: '',
+            applySource: '',
+            riskTips: '',
+            verifyMethod: '',
+            verifyMessage: '',
+            verifyQa: [],
+            receivedAt: now,
+          }
+          state.pendingJoins.push(entry)
         }
-      } else if (list.length > 0) {
-        // 本地没有待处理时，只补最新的一条
-        const latest = [...list].sort((left, right) => String(left.apply_at ?? '').localeCompare(String(right.apply_at ?? ''))).at(-1)
-        state.pendingJoins = [{
-          groupOpenid,
-          memberOpenid: String(latest.member_openid ?? ''),
-          unionOpenid: String(latest.union_openid ?? ''),
-          joinRequestId: String(latest.join_request_id ?? ''),
-          username: String(latest.username ?? ''),
-          avatar: '',
-          applyAt: String(latest.apply_at ?? ''),
-          applySource: String(latest.apply_source ?? ''),
-          riskTips: String(latest.risk_tips ?? ''),
-          verifyMethod: String(latest.verify_info?.method ?? ''),
-          verifyMessage: String(latest.verify_info?.verify_message ?? ''),
-          verifyQa: [],
-          receivedAt: now,
-        }]
+        // 只更新这一条记录；列表里没有的本地待处理申请保持不动（未处理不自动删除）
+        if (joinRequestId.length > 0) entry.joinRequestId = joinRequestId
+        entry.username = String(item.username ?? entry.username ?? '')
+        entry.applyAt = String(item.apply_at ?? entry.applyAt ?? '')
+        entry.unionOpenid = String(item.union_openid ?? entry.unionOpenid ?? '')
+        entry.applySource = String(item.apply_source ?? entry.applySource ?? '')
+        entry.riskTips = String(item.risk_tips ?? entry.riskTips ?? '')
+        entry.verifyMessage = String(item.verify_info?.verify_message ?? entry.verifyMessage ?? '')
       }
+      if (state.pendingJoins.length > 50) state.pendingJoins = state.pendingJoins.slice(-50)
       persistState()
       return { list }
     }
 
     if (action === 'approve' || action === 'decline' || action === 'forget') {
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
+      const selector = String(body.pendingId ?? body.joinRequestId ?? memberOpenid)
+      const entry = findPendingJoin(groupOpenid, selector)
+        ?? state.pendingJoins.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
       if (action === 'forget') {
-        state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
+        if (entry) state.pendingJoins = state.pendingJoins.filter((item) => item !== entry)
+        else state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
         persistState()
         return { forgotten: true }
       }
       const operator = String(body.operator ?? '管理员').trim().slice(0, 60) || '管理员'
+      const joinRequestId = String(body.joinRequestId ?? entry?.joinRequestId ?? '').trim()
       const payload = {
         op: action === 'approve' ? 'approve' : 'decline',
-        ...(body.joinRequestId ? { join_request_id: String(body.joinRequestId) } : {}),
+        ...(joinRequestId ? { join_request_id: joinRequestId } : {}),
         ...(action === 'decline' && body.rejectReason ? { reject_reason: String(body.rejectReason).slice(0, 200) } : {}),
         ...(action === 'decline' && body.blacklist === true ? { add_to_member_blacklist: true } : {}),
       }
-      await groupApi('POST', `${groupPath}/approval_join_request/${encodeURIComponent(memberOpenid)}`, payload)
-      const entry = state.pendingJoins.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
-      state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
+      try {
+        await groupApi('POST', `${groupPath}/approval_join_request/${encodeURIComponent(memberOpenid)}`, payload)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (/40103005|已经被处理/.test(message)) {
+          if (entry) removePendingJoin(entry)
+          persistState()
+          appendLog({
+            at: new Date().toISOString(),
+            scope: 'group',
+            openid: groupOpenid,
+            name: '入群审批',
+            text: `${operator} 处理 ${entry?.username || memberOpenid} 时发现申请已在 QQ 处理，清理本地待处理记录`,
+            ok: true,
+            kind: 'join-approval',
+          })
+          return { approved: false, alreadyProcessed: true, operator }
+        }
+        throw error
+      }
+      if (entry) removePendingJoin(entry)
       state.lastApproval = {
         at: new Date().toISOString(),
         operator,
