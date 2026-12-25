@@ -2585,6 +2585,33 @@ if (napcatSocket) {
   check('申请通知里 QQ 等级 0 显示 Lv 0 而不是未知', zeroApplicantText.includes('QQ等级：Lv 0')
     && zeroApplicantText.includes('QQ号：3666666666'), zeroApplicantText)
 
+  // 情况四（真实线上故障）：官方事件没带昵称、OneBot 的 request_id 是 16 位微秒时间戳 → 也要能按时间对上并自动同意
+  await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, minLevel: 20 })
+  strangerLevels[3777777777] = 40
+  const slowApplyAt = '2026-12-26T01:30:00+08:00'
+  napcatReplies.get_group_system_msg.join_requests.push({
+    request_id: Math.floor(Date.parse(slowApplyAt) / 1000) * 1_000_000,
+    requester_uin: 3777777777,
+    requester_nick: '延迟申请人',
+    group_name: napcatTargetName,
+    group_id: 1107324121,
+    message: '想进群',
+    checked: false,
+  })
+  const beforeSlowApprove = sent.length
+  ws.emit({
+    op: 0, s: 94, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'REQSLOW01', join_request_id: 'JOINREQ-SLOW', username: '', apply_at: slowApplyAt },
+  })
+  await sleep(900)
+  const slowApprove = sent.slice(beforeSlowApprove).find((item) => item.target.includes('/approval_join_request/REQSLOW01'))
+  check('没昵称 + OneBot 微秒 request_id：按时间对上 QQ 号并自动同意',
+    slowApprove?.body?.op === 'approve' && slowApprove?.body?.join_request_id === 'JOINREQ-SLOW',
+    JSON.stringify(sent.slice(beforeSlowApprove).map((item) => ({ t: item.target, b: item.body }))))
+  check('按时间匹配后补上申请人昵称',
+    (await call('/qq-free/state')).body.lastApproval?.memberOpenid === 'REQSLOW01')
+  await call('/qq-free/join-level', 'POST', { action: 'save', groupOpenid: GROUP, enabled: false, minLevel: 20 })
+
   // ── 名单链接自动同意入群（QQ 号名单随时更新，每群一份）────────────────────
   const WL = 'https://list.example.com/qq.txt'
   const wlSave = await call('/qq-free/join-whitelist', 'POST', {
