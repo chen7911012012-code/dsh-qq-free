@@ -92,7 +92,7 @@ section{display:none}section.on{display:block}
     <div class="card"><h2>入群申请</h2><ul class="list" id="joinList"></ul><p class="muted" id="joinEmpty">暂无待处理申请</p></div>
     <div class="card">
       <h2>名单链接自动同意入群（本群独立）</h2>
-      <p class="muted">填一个放 QQ 号的名单链接（内容随时更新都行）。申请人的 QQ 号在名单里就自动同意入群；不在名单里按下面的设置处理。开了多个审核（名单 / 问答 / 等级 / star）时，必须全部通过才会自动同意。这里填的链接只对本群生效。打开与修改都需要申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
+      <p class="muted">填一个放 QQ 号的名单链接（内容随时更新都行）。申请人的 QQ 号在名单里就自动同意入群；不在名单里按下面的设置处理。开了多个审核（名单 / 问答 / 等级 / star）时，必须全部通过才会自动同意。这里填的链接只对本群生效。打开/修改需要申请，管理员在 DSH 面板 / 主网页同意后生效；关闭立即生效（只记录）。</p>
       <label class="check"><input type="checkbox" id="joinWhitelistOn"> 启用本群名单自动同意</label>
       <input id="joinWhitelistUrl" placeholder="名单链接，例如 https://example.com/qq-list.txt" style="margin-top:8px">
       <div class="row" style="margin-top:8px">
@@ -114,7 +114,7 @@ section{display:none}section.on{display:block}
     </div>
     <div class="card">
       <h2>按 QQ 等级自动同意入群（本群）</h2>
-      <p class="muted">申请人 QQ 资料卡等级 ≥ 设置值就自动同意；如果本群同时开了入群问答，还必须答案正确。打开与修改都需要申请，管理员同意后生效。</p>
+      <p class="muted">申请人 QQ 资料卡等级 ≥ 设置值就自动同意；如果本群同时开了入群问答，还必须答案正确。打开/修改需要申请，管理员同意后生效；关闭立即生效（只记录，不需要申请）。</p>
       <label class="check"><input type="checkbox" id="joinLevelOn2"> 启用本群等级自动同意</label>
       <div class="row" style="margin-top:8px">
         <span class="muted">QQ 等级 ≥</span>
@@ -189,7 +189,7 @@ section{display:none}section.on{display:block}
     </div>
     <div class="card">
       <h2>GitHub star 入群审核（本群独立）</h2>
-      <p class="muted">开启后，入群申请里填的 GitHub username 必须真实存在、且给下面这个项目点过 star，才会自动同意入群；没填 / 查无此人 / 没 star 会在群里提示对方。这里填的项目只对本群生效，不会跟别的群混。保存后需要管理员在 DSH 面板 / 主网页同意。</p>
+      <p class="muted">开启后，入群申请里填的 GitHub username 必须真实存在、且给下面这个项目点过 star，才会自动同意入群；没填 / 查无此人 / 没 star 会在群里提示对方。这里填的项目只对本群生效，不会跟别的群混。打开/修改需要管理员在 DSH 面板 / 主网页同意；关闭立即生效（只记录）。</p>
       <label class="check"><input type="checkbox" id="joinStarOn"> 启用本群 star 审核</label>
       <input id="joinStarRepo" placeholder="GitHub 项目链接，例如 https://github.com/owner/repo" style="margin-top:8px">
       <div class="row" style="margin-top:8px"><button id="joinStarSave">保存本群 star 设置</button></div>
@@ -475,7 +475,8 @@ function fmtJoinTime(value) {
     : '分群网页改动申请：无';
   const requestHistory = data.requestHistory || [];
   $('requestHistory').innerHTML = requestHistory.map((entry) => {
-    const status = entry.action === 'approved' ? '已同意' : entry.action === 'rejected' ? '已拒绝' : '待管理员处理';
+    const status = entry.action === 'approved' ? '已同意' : entry.action === 'rejected' ? '已拒绝'
+      : entry.action === 'applied' ? '已生效（无需申请）' : '待管理员处理';
     return '<li class="item"><div><div>' + esc(entry.label || entry.kind) + ' · ' + status + '</div><div class="muted">'
       + esc(new Date(entry.at).toLocaleString('zh-CN', { hour12: false }) + (entry.detail ? ' · ' + entry.detail : '')) + '</div></div></li>';
   }).join('');
@@ -554,7 +555,7 @@ function fmtJoinTime(value) {
       + (joinWhitelist.outside === 'reject' ? '自动拒绝' : '不管')
       + (joinWhitelist.fetchedAt ? ' · 上次拉取 ' + joinWhitelist.fetchedAt : '')
       + (joinWhitelist.error ? ' · 上次错误：' + joinWhitelist.error : '')
-    : (joinWhitelist.url ? '未启用（保存后需要管理员同意）' : '还没有配置本群的名单链接');
+    : (joinWhitelist.url ? '未启用（关闭立即生效，只记录）' : '还没有配置本群的名单链接');
   for (const id of ['joinWhitelistOn', 'joinWhitelistUrl', 'joinWhitelistOutside', 'joinWhitelistSave', 'joinWhitelistRefresh', 'joinWhitelistProbe', 'joinWhitelistProbeBtn']) {
     const el = $(id);
     if (el) el.disabled = allBlocked;
