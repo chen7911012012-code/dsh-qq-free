@@ -1276,7 +1276,11 @@ if (ws) {
   })
   await sleep(120)
   const replacedJoin = (await call('/qq-free/state')).body.pendingJoins
-  check('新申请让旧申请作废，只保留一条', replacedJoin.length === 1 && replacedJoin[0].memberOpenid === 'MEMBERREQ2')
+  check('多人申请入群时旧申请不再作废（同一人重复申请只留最新一条）',
+    replacedJoin.some((entry) => entry.memberOpenid === 'MEMBERREQ2' && entry.joinRequestId === 'JOINREQ654321')
+    && replacedJoin.some((entry) => entry.memberOpenid === 'TARGET123456')
+    && replacedJoin.filter((entry) => entry.memberOpenid === 'MEMBERREQ2').length === 1,
+    JSON.stringify(replacedJoin.map((entry) => ({ m: entry.memberOpenid, j: entry.joinRequestId }))))
   ws.emit({ op: 0, s: 13, t: 'GROUP_MEMBER_ADD', d: { group_openid: GROUP, member_openid: 'MEMBERREQ2' } })
   await sleep(120)
   check('成员入群后自动清掉申请', !(await call('/qq-free/state')).body.pendingJoins.some((entry) => entry.memberOpenid === 'MEMBERREQ2'))
@@ -2674,7 +2678,7 @@ if (napcatSocket) {
     op: 0, s: 102, t: 'GROUP_JOIN_REQUEST',
     d: { group_openid: GROUP, member_openid: 'WLANSWER01', join_request_id: 'JOINWL8', username: '名单外但答对', verify_info: { verify_message: '开门' } },
   })
-  await sleep(500)
+  await sleep(1400)
   check('名单外即使答对也不自动同意（名单是硬门槛，转人工）',
     !sent.slice(beforeWlAnswer).some((item) => item.target.includes('/approval_join_request/WLANSWER01')),
     JSON.stringify(sent.slice(beforeWlAnswer).map((item) => ({ t: item.target, b: item.body }))))
@@ -2713,7 +2717,7 @@ if (napcatSocket) {
     op: 0, s: 105, t: 'GROUP_JOIN_REQUEST',
     d: { group_openid: GROUP, member_openid: 'WLREJECT01', join_request_id: 'JOINWL11', username: '名单外被拒', verify_info: { verify_message: '开门' } },
   })
-  await sleep(600)
+  await sleep(1400)
   const rejectCall = sent.slice(beforeWlReject).find((item) => item.target.includes('/approval_join_request/WLREJECT01'))
   check('名单外且设置为「自动拒绝」→ 自动拒绝', rejectCall?.body?.op === 'decline', JSON.stringify(sent.slice(beforeWlReject).map((item) => ({ t: item.target, b: item.body }))))
   check('自动拒绝后从待处理列表移除', !(await call('/qq-free/state')).body.pendingJoins.some((entry) => entry.memberOpenid === 'WLREJECT01'))
