@@ -937,6 +937,52 @@ if (ws) {
   check('通过入群申请', result.status === 200 && sent.find((item) => item.target.includes('/approval_join_request/MEMBERREQ1'))?.body?.op === 'approve')
   check('审批记录操作人', result.body.operator === '测试管理员' && (await call('/qq-free/state')).body.lastApproval?.operator === '测试管理员')
 
+  // ── 多人同时申请：不再互相作废；「入群待处理」重发全部未处理通知；不带参数「同意」只批最新一条 ──
+  ws.emit({
+    op: 0, s: 30, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'MEMBERKEEP1', join_request_id: 'JOINREQKEEP1', username: '待处理甲', apply_at: '2026-11-25T10:00:00+08:00' },
+  })
+  await sleep(120)
+  ws.emit({
+    op: 0, s: 31, t: 'GROUP_JOIN_REQUEST',
+    d: { group_openid: GROUP, member_openid: 'MEMBERKEEP2', join_request_id: 'JOINREQKEEP2', username: '待处理乙', apply_at: '2026-11-25T10:05:00+08:00' },
+  })
+  await sleep(200)
+  const multiPending = (await call('/qq-free/state')).body.pendingJoins
+  check('多人申请同时保留（旧的未处理申请不再被删除）',
+    multiPending.some((entry) => entry.memberOpenid === 'MEMBERKEEP1')
+    && multiPending.some((entry) => entry.memberOpenid === 'MEMBERKEEP2'),
+    JSON.stringify(multiPending.map((entry) => entry.memberOpenid)))
+  const beforeJoinPending = sent.length
+  ws.emit({
+    op: 0, s: 32, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-JOINPENDING', content: '入群待处理', group_openid: GROUP, mentions: [], author: { member_openid: 'ADMIN1', member_role: 'admin', member_nickname: '管理' } },
+  })
+  await sleep(700)
+  const resentJoinNotices = sent.slice(beforeJoinPending).filter((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)
+    && String(item.body?.markdown?.content ?? item.body?.content ?? '').includes('新入群申请'))
+  const resentReply = sent.slice(beforeJoinPending).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-JOINPENDING')
+  check('「入群待处理」不需要 @机器人，重发所有未处理申请通知（带按钮）',
+    resentJoinNotices.length >= 3
+    && resentJoinNotices.every((item) => (item.body?.keyboard?.content?.rows || []).length > 0)
+    && resentJoinNotices.some((item) => String(item.body?.markdown?.content ?? '').includes('待处理甲'))
+    && resentJoinNotices.some((item) => String(item.body?.markdown?.content ?? '').includes('待处理乙'))
+    && String(resentReply?.body?.content ?? '').includes('已重新发送'),
+    JSON.stringify({ notices: resentJoinNotices.length, reply: resentReply?.body?.content }))
+  const beforeLatestApprove = sent.length
+  ws.emit({
+    op: 0, s: 33, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-APPROVE-LATEST', content: '同意', group_openid: GROUP, mentions: [], author: { member_openid: 'ADMIN1', member_role: 'admin', member_nickname: '管理' } },
+  })
+  await sleep(300)
+  check('不带参数的「同意」只同意最新一条申请，旧申请保持不动',
+    sent.slice(beforeLatestApprove).some((item) => item.target.includes('/approval_join_request/MEMBERKEEP2') && item.body?.op === 'approve')
+    && !sent.slice(beforeLatestApprove).some((item) => item.target.includes('/approval_join_request/MEMBERKEEP1'))
+    && (await call('/qq-free/state')).body.pendingJoins.some((entry) => entry.memberOpenid === 'MEMBERKEEP1'),
+    JSON.stringify(sent.slice(beforeLatestApprove).map((item) => ({ t: item.target, b: item.body }))))
+  await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'MEMBERKEEP1' })
+  await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'MEMBERREQ2' })
+
   // 入群问答自动通过：答案一致直接同意，不一致继续人工
   result = await call('/qq-free/join-answer', 'POST', { action: 'save', groupOpenid: GROUP, enabled: true, question: '入群暗号是什么', answer: '芝麻开门' })
   check('保存入群问答', result.status === 200 && result.body.state.joinAnswers[GROUP]?.answer === '芝麻开门')
