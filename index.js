@@ -2701,7 +2701,18 @@ export async function apply(ctx, config) {
       logger.info('qq-free: 8 秒内已经发过本群欢迎（另一个来源），跳过重复发送')
       return
     }
-    lastWelcomeSentAt.set(groupOpenid, { fromOneBot, at: Date.now() })
+    // 同一成员 30 秒内只发一条欢迎（openid / QQ号 / 昵称任一匹配）
+    const dedupKeys = welcomeDedupKeys(data)
+    const nowWelcome = Date.now()
+    if (dedupKeys.some((key) => nowWelcome - (Number(recentWelcomeKeys.get(key)) || 0) < 30_000)) {
+      logger.info('qq-free: 30 秒内已经给这个成员发过欢迎，跳过重复发送')
+      return
+    }
+    lastWelcomeSentAt.set(groupOpenid, { fromOneBot, at: nowWelcome })
+    for (const key of dedupKeys) recentWelcomeKeys.set(key, nowWelcome)
+    if (recentWelcomeKeys.size > 1000) {
+      for (const [key, at] of recentWelcomeKeys) if (nowWelcome - at > 60_000) recentWelcomeKeys.delete(key)
+    }
     let text = String(welcome.text ?? '').trim()
     if (text.length === 0) return
     text = text
@@ -2733,6 +2744,16 @@ export async function apply(ctx, config) {
     const qqLevel = oneBot?.qqLevel
     const avatar = String(oneBot?.avatar ?? '').trim()
     const displayName = hintName || String(oneBot?.name ?? '').trim()
+    // 官方事件一开始没带昵称/QQ号：补全后再按 QQ号/昵称查一次，避免和 OneBot 兜底发的欢迎重复
+    const resolvedWelcomeKeys = []
+    if (/^\d{5,}$/.test(qq)) resolvedWelcomeKeys.push(`${groupOpenid}:q:${qq}`)
+    if (displayName.length > 0) resolvedWelcomeKeys.push(`${groupOpenid}:n:${displayName.toLowerCase()}`)
+    const newKeys = resolvedWelcomeKeys.filter((key) => !dedupKeys.includes(key))
+    if (newKeys.some((key) => Date.now() - (Number(recentWelcomeKeys.get(key)) || 0) < 30_000)) {
+      logger.info('qq-free: 补全昵称/QQ号后发现 30 秒内已经发过欢迎，跳过重复发送')
+      return
+    }
+    for (const key of newKeys) recentWelcomeKeys.set(key, Date.now())
     // 按用户要求：入群欢迎不 @ 新成员（只发头像 + 资料文字）
     const lines = [text]
     if (displayName.length > 0) lines.push(`昵称：${displayName}`)
@@ -8364,6 +8385,7 @@ export async function apply(ctx, config) {
         username: name || record.name || '',
         member_role: 'member',
         timestamp: new Date().toISOString(),
+        fromOneBot: true,
       })
       logger.info(`qq-free: OneBot 入群检测（已对上 openid）：${name || userId}`)
       return
