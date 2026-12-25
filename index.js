@@ -10605,7 +10605,9 @@ export async function apply(ctx, config) {
           }),
         }
       }
-      return { welcome: saveGroupWelcome({ groupOpenid, enabled: wantsEnable, text: body.text }) }
+      const saved = saveGroupWelcome({ groupOpenid, enabled: wantsEnable, text: body.text })
+      if (wantsEnable !== true) recordGroupChangeApplied(groupOpenid, 'welcome', '关闭入群欢迎')
+      return { welcome: saved }
     }
     if (action === 'join-answer-save') {
       const current = state.joinAnswers[groupOpenid]
@@ -10626,58 +10628,79 @@ export async function apply(ctx, config) {
           }
         }
       }
-      return { joinAnswer: saveJoinAnswer({ groupOpenid, enabled: wantsEnable, question, answer }) }
+      const saved = saveJoinAnswer({ groupOpenid, enabled: wantsEnable, question, answer })
+      if (wantsEnable !== true) recordGroupChangeApplied(groupOpenid, 'joinAnswer', '关闭入群问答自动通过')
+      return { joinAnswer: saved }
     }
     if (action === 'join-level-save') {
-      // 分群网页的打开与修改都走申请，管理员同意后生效
-      assertFeaturesNotAllBlocked(groupOpenid)
-      return {
-        request: createGroupRequest({
-          groupOpenid,
-          kind: 'joinLevel',
-          payload: {
-            enabled: body.enabled === true,
-            minLevel: Math.max(1, Math.min(300, Math.round(Number(body.minLevel) || 30))),
-          },
-        }),
+      const minLevel = Math.max(1, Math.min(300, Math.round(Number(body.minLevel) || 30)))
+      if (body.enabled === true) {
+        // 打开/修改都走申请
+        assertFeaturesNotAllBlocked(groupOpenid)
+        return {
+          request: createGroupRequest({
+            groupOpenid,
+            kind: 'joinLevel',
+            payload: { enabled: true, minLevel },
+          }),
+        }
       }
+      // 关闭功能直接生效，只记录
+      const saved = saveJoinLevelRule({ groupOpenid, enabled: false, minLevel })
+      recordGroupChangeApplied(groupOpenid, 'joinLevel', `关闭按 QQ 等级自动同意入群（Lv ${minLevel}）`)
+      return { joinLevel: saved, applied: true }
     }
     if (action === 'join-star-save') {
-      // 分群网页配「本群要查的 GitHub 项目」：只对本群生效，同样要申请
+      // 分群网页配「本群要查的 GitHub 项目」：打开/修改要申请，关闭直接生效
       const repoUrl = String(body.repoUrl ?? '').trim().slice(0, 200)
       const wantsEnable = body.enabled === true
-      if (wantsEnable && parseRepo(repoUrl) === null) {
-        throw new Error('要开启 star 审核，请填一个合法的 GitHub 项目链接，例如 https://github.com/owner/repo')
+      if (wantsEnable) {
+        if (parseRepo(repoUrl) === null) {
+          throw new Error('要开启 star 审核，请填一个合法的 GitHub 项目链接，例如 https://github.com/owner/repo')
+        }
+        assertFeaturesNotAllBlocked(groupOpenid)
+        return {
+          request: createGroupRequest({
+            groupOpenid,
+            kind: 'joinStar',
+            payload: { enabled: true, repoUrl },
+          }),
+        }
       }
-      assertFeaturesNotAllBlocked(groupOpenid)
-      return {
-        request: createGroupRequest({
-          groupOpenid,
-          kind: 'joinStar',
-          payload: { enabled: wantsEnable, repoUrl },
-        }),
-      }
+      const saved = saveJoinStarRule({ groupOpenid, enabled: false, repoUrl })
+      recordGroupChangeApplied(groupOpenid, 'joinStar', '关闭 GitHub star 入群审核')
+      return { joinStar: saved, applied: true }
     }
     if (action === 'join-whitelist-save') {
-      // 分群网页配「本群要查的名单链接」：只对本群生效，开启同样要申请
+      // 分群网页配「本群要查的名单链接」：打开/修改要申请，关闭直接生效
       const url = String(body.url ?? '').trim().slice(0, 500)
       const wantsEnable = body.enabled === true
-      if (wantsEnable && !/^https?:\/\//i.test(url)) {
-        throw new Error('要开启名单自动同意，请先填一个 http(s) 开头的名单链接')
+      if (wantsEnable) {
+        if (!/^https?:\/\//i.test(url)) {
+          throw new Error('要开启名单自动同意，请先填一个 http(s) 开头的名单链接')
+        }
+        assertFeaturesNotAllBlocked(groupOpenid)
+        return {
+          request: createGroupRequest({
+            groupOpenid,
+            kind: 'joinWhitelist',
+            payload: {
+              enabled: true,
+              url,
+              // 名单外怎么处理：ignore=不管 / reject=自动拒绝
+              outside: body.outside === 'reject' ? 'reject' : 'ignore',
+            },
+          }),
+        }
       }
-      assertFeaturesNotAllBlocked(groupOpenid)
-      return {
-        request: createGroupRequest({
-          groupOpenid,
-          kind: 'joinWhitelist',
-          payload: {
-            enabled: wantsEnable,
-            url,
-            // 名单外怎么处理：ignore=不管 / reject=自动拒绝
-            outside: body.outside === 'reject' ? 'reject' : 'ignore',
-          },
-        }),
-      }
+      const saved = saveJoinWhitelistRule({
+        groupOpenid,
+        enabled: false,
+        url,
+        outside: body.outside === 'reject' ? 'reject' : 'ignore',
+      })
+      recordGroupChangeApplied(groupOpenid, 'joinWhitelist', '关闭名单链接自动同意入群')
+      return { joinWhitelist: saved, applied: true }
     }
     if (action === 'join-whitelist-refresh') {
       // 分群网页「立即刷新名单」：拉一次最新名单，返回识别到多少个 QQ 号
@@ -10757,6 +10780,7 @@ export async function apply(ctx, config) {
         joinVerifySecondGroups: groups,
         joinVerifySecondEnabled: groups.length > 0,
       })
+      recordGroupChangeApplied(groupOpenid, 'joinVerifySecond', '关闭人机二次验证')
       return { ok: true, applied: true }
     }
     if (action === 'join-verify-fail-save') {
@@ -10800,6 +10824,7 @@ export async function apply(ctx, config) {
       } else {
         state.groupManagers = state.groupManagers.filter((item) => !(item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid))
         persistState()
+        recordGroupChangeApplied(groupOpenid, 'manager', `取消代管 ${String(body.name ?? memberOpenid).slice(0, 40)}`)
       }
       return { ok: true }
     }
@@ -10853,6 +10878,7 @@ export async function apply(ctx, config) {
       }
       if (payload.enabled !== true) {
         applyGroupRequest({ groupOpenid, kind: 'cleanup', payload })
+        recordGroupChangeApplied(groupOpenid, 'cleanup', '关闭沉默低等级成员清理')
         return { ok: true, applied: true }
       }
       assertFeaturesNotAllBlocked(groupOpenid)
