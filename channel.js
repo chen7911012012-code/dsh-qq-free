@@ -543,17 +543,22 @@ export function createChatChannel(deps) {
       status.lastInteractionAt = status.lastEventAt
       const interactionId = String(data.id ?? '').trim()
       const interactionType = Number(data.type ?? data.data?.type ?? 0)
-      if (interactionType === 11 && interactionId.length > 0 && !ackedInteractions.has(interactionId)) {
+      if (interactionType === 11 && interactionId.length > 0) {
         // 同一个 interaction_id 只能 ACK 一次，重复 ACK 平台会报错（客户端会提示请求第三方失败）
-        ackedInteractions.add(interactionId)
+        const ackState = ackedInteractions.get(interactionId)
+        if (ackState === 'ok' || ackState === 'pending') return
+        ackedInteractions.set(interactionId, 'pending')
         if (ackedInteractions.size > 500) {
-          const first = ackedInteractions.values().next().value
+          const first = ackedInteractions.keys().next().value
           ackedInteractions.delete(first)
         }
         try {
           await apiRequest(context.token, 'PUT', `/interactions/${encodeURIComponent(interactionId)}`, { code: 0 })
+          ackedInteractions.set(interactionId, 'ok')
           status.lastInteractionAckError = ''
         } catch (error) {
+          // ACK 失败时清掉状态，允许平台重推后再试；业务处理继续，不因为回执失败丢掉这次点击
+          ackedInteractions.delete(interactionId)
           const message = error instanceof Error ? error.message : String(error)
           status.lastInteractionAckError = message
           logger.warn(`qq-free channel: 回应按钮互动失败 ${message}`)
