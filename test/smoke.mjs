@@ -2527,6 +2527,21 @@ if (napcatSocket) {
       && String(oneBotLive.text ?? '').includes('LLOneBot 9.0.13'),
       JSON.stringify(String(oneBotLive.text ?? '').slice(0, 300)))
   }
+  const beforeNapcatInfo = sent.length
+  ws.emit({
+    op: 0, s: 88, t: 'GROUP_MESSAGE_CREATE',
+    d: { id: 'EV-INFO-NAPCAT', content: '<@TARGET123456> 获取信息', group_openid: GROUP, mentions: [{ bot: true, is_you: true }, { member_openid: 'TARGET123456', username: '目标' }], author: { member_openid: 'NORMALUSER1', member_role: 'admin' } },
+  })
+  await sleep(500)
+  const napcatInfoCalls = sent.slice(beforeNapcatInfo)
+  const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT')
+  const napcatInfoMarkdown = String(napcatInfoReply?.body?.markdown?.content ?? '')
+  check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoMarkdown.includes('![头像 #100px #100px](https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640)') && !napcatInfoMarkdown.includes('example.com'), napcatInfoMarkdown)
+  check('NapCat 头像和获取信息在同一条消息里', napcatInfoReply?.body?.msg_type === 2
+    && napcatInfoMarkdown.includes('QQ号：3998645939')
+    && napcatInfoMarkdown.includes('![头像 #100px #100px]'),
+    JSON.stringify({ type: napcatInfoReply?.body?.msg_type, md: napcatInfoMarkdown.slice(0, 120) }))
+
   // 群名片改过之后：OneBot 消息事件里的最新名片要同步到后台成员名
   napcatSocket.emit({
     post_type: 'message', message_type: 'group', group_id: 1107324121, message_id: 'NAME-CHANGE-1',
@@ -2544,20 +2559,6 @@ if (napcatSocket) {
     message: [{ type: 'text', data: { text: '改回名字' } }], raw_message: '改回名字',
   })
   await sleep(150)
-  const beforeNapcatInfo = sent.length
-  ws.emit({
-    op: 0, s: 88, t: 'GROUP_MESSAGE_CREATE',
-    d: { id: 'EV-INFO-NAPCAT', content: '<@TARGET123456> 获取信息', group_openid: GROUP, mentions: [{ bot: true, is_you: true }, { member_openid: 'TARGET123456', username: '目标' }], author: { member_openid: 'NORMALUSER1', member_role: 'admin' } },
-  })
-  await sleep(500)
-  const napcatInfoCalls = sent.slice(beforeNapcatInfo)
-  const napcatInfoReply = napcatInfoCalls.find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`) && item.body?.msg_id === 'EV-INFO-NAPCAT')
-  const napcatInfoMarkdown = String(napcatInfoReply?.body?.markdown?.content ?? '')
-  check('头像用 NapCat 的 QQ 号拼直链（优先于官方头像）', napcatInfoMarkdown.includes('![头像 #100px #100px](https://q1.qlogo.cn/g?b=qq&nk=3998645939&s=640)') && !napcatInfoMarkdown.includes('example.com'), napcatInfoMarkdown)
-  check('NapCat 头像和获取信息在同一条消息里', napcatInfoReply?.body?.msg_type === 2
-    && napcatInfoMarkdown.includes('QQ号：3998645939')
-    && napcatInfoMarkdown.includes('![头像 #100px #100px]'),
-    JSON.stringify({ type: napcatInfoReply?.body?.msg_type, md: napcatInfoMarkdown.slice(0, 120) }))
 
   // 情况一：QQ 号来自本地成员记录（NapCat 申请列表里没有这个人）→ 也要查一次资料卡
   const beforeJoinLevel = sent.length
@@ -4009,6 +4010,21 @@ const permCheck = await call('/qq-free/permission-check', 'POST', { groupOpenid:
 const joinRequestProbe = (permCheck.body?.result?.checks ?? []).find((item) => item.key === 'join-request')
 check('权限自检的入群申请探测使用正确接口', permCheck.status === 200 && joinRequestProbe?.ok === true
   && /待处理 1 条/.test(String(joinRequestProbe?.detail ?? '')), JSON.stringify(joinRequestProbe))
+
+// 群名同步：官方事件带 group_name 时，后台群名要跟着 QQ 最新群名走（改名后不再是旧名）
+const liveWsName = MockWebSocket.instances.at(-1)
+liveWsName.emit({
+  op: 0, s: 96, t: 'GROUP_MESSAGE_CREATE',
+  d: { id: 'EV-NAME-1', content: '普通消息', group_openid: 'NAMEGROUP000001', group_name: '旧群名', mentions: [], author: { member_openid: 'NAMEUSER1', member_role: 'member' } },
+})
+await sleep(150)
+liveWsName.emit({
+  op: 0, s: 97, t: 'GROUP_MESSAGE_CREATE',
+  d: { id: 'EV-NAME-2', content: '普通消息', group_openid: 'NAMEGROUP000001', group_name: '新群名', mentions: [], author: { member_openid: 'NAMEUSER1', member_role: 'member' } },
+})
+await sleep(150)
+const renamedGroup = (await call('/qq-free/state')).body.targets.find((item) => item.openid === 'NAMEGROUP000001')
+check('群改名后后台群名自动同步成 QQ 最新群名', renamedGroup?.name === '新群名', JSON.stringify(renamedGroup))
 
 // 换机器人账号后清理旧数据（面板「切换账号后清理旧数据」按钮走这个接口）
 const beforeResetState = (await call('/qq-free/state')).body
