@@ -99,7 +99,7 @@ function ensureLogWindow() {
   try {
     const script = [
       "param([string]$LogFile = '', [string]$PidFile = '')",
-      "$Host.UI.RawUI.WindowTitle = 'QQ群管机器人 - 实时日志'",
+      "try { $Host.UI.RawUI.WindowTitle = 'QQ群管机器人 - 实时日志' } catch {}",
       'try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}',
       'if ($PidFile) { try { $PID | Out-File -FilePath $PidFile -Encoding ascii -Force } catch {} }',
       "Write-Host ('日志文件：' + $LogFile + '（关掉本窗口不影响机器人）') -ForegroundColor Cyan",
