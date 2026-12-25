@@ -154,20 +154,25 @@ export function createChatChannel(deps) {
   const seen = new Set()
   // 事件去重：Webhook 与 WebSocket 同时推同一事件（或平台重试）时，避免重复触发入群验证/欢迎/按钮 ACK
   const recentEventKeys = new Map()
-  const ackedInteractions = new Set()
+  // 按钮互动 ACK 状态：interactionId → 'pending' | 'ok'（同一个互动事件被 WS 和 Webhook 各推一次时只 ACK 一次）
+  const ackedInteractions = new Map()
   function isDuplicateEvent(type, data) {
     // 机器人被拉进/移出群：同一群短时间内重复触发是真实的进出群（例如被移出又拉回），不能去重
     if (type === 'GROUP_ADD_ROBOT' || type === 'GROUP_DEL_ROBOT') return false
-    const key = type === 'GROUP_JOIN_REQUEST'
-      ? `${type}|${String(data?.group_openid ?? '')}|${String(data?.member_openid ?? '')}|${String(data?.join_request_id ?? '')}|${String(data?.apply_at ?? '')}`
-      : [
-        type,
-        String(data?.id ?? ''),
-        String(data?.group_openid ?? ''),
-        String(data?.member_openid ?? data?.group_member_openid ?? ''),
-        String(data?.timestamp ?? ''),
-        String(data?.author?.member_openid ?? ''),
-      ].join('|')
+    const key = type === 'INTERACTION_CREATE'
+      // 按钮互动只按互动事件 id 去重：WS 和 Webhook 推送的字段可能略有差异（timestamp 等），
+      // 以前按整组字段拼 key，可能去重失败 → 重复 ACK → 客户端提示「请求第三方失败」
+      ? `${type}|${String(data?.id ?? '')}`
+      : type === 'GROUP_JOIN_REQUEST'
+        ? `${type}|${String(data?.group_openid ?? '')}|${String(data?.member_openid ?? '')}|${String(data?.join_request_id ?? '')}|${String(data?.apply_at ?? '')}`
+        : [
+          type,
+          String(data?.id ?? ''),
+          String(data?.group_openid ?? ''),
+          String(data?.member_openid ?? data?.group_member_openid ?? ''),
+          String(data?.timestamp ?? ''),
+          String(data?.author?.member_openid ?? ''),
+        ].join('|')
     const now = Date.now()
     const last = recentEventKeys.get(key)
     // 入群 / 入群申请事件平台可能在 15 秒以后才重推（日志里实测约 17 秒），窗口放宽到 2 分钟；
