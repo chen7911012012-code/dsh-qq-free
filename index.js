@@ -57,6 +57,63 @@ function resolveDataDir() {
 }
 
 const DATA_DIR = resolveDataDir()
+/** 所有日志统一落一份到这里，供独立日志窗口实时查看（不依赖 DSH 控制台）。 */
+const LOG_DIR = join(DATA_DIR, 'logs')
+const ALL_LOG_FILE = join(LOG_DIR, 'qq-free.log')
+const LOG_WINDOW_SCRIPT = join(LOG_DIR, 'show-log-window.ps1')
+const LOG_WINDOW_PID = join(LOG_DIR, 'show-log-window.pid')
+
+function logText(value) {
+  if (typeof value === 'string') return value
+  if (value instanceof Error) return value.stack || value.message
+  try { return JSON.stringify(value) } catch { return String(value) }
+}
+
+/** 写一行到统一日志文件；写失败不影响主流程。 */
+function writeAllLog(level, text) {
+  try {
+    mkdirSync(LOG_DIR, { recursive: true })
+    appendFileSync(ALL_LOG_FILE, `${new Date().toISOString()} [${level}] ${text}\n`, 'utf8')
+  } catch {
+    // 日志窗口是辅助能力，写失败不能影响机器人
+  }
+}
+
+/**
+ * 启动一个独立的日志窗口进程（Windows）。
+ * 窗口只负责 tail 统一日志文件，关掉它不影响机器人；插件重启时会自动补开。
+ */
+function ensureLogWindow() {
+  if (process.platform !== 'win32') return
+  // 测试和显式关闭时不弹窗
+  if (process.env.QQ_FREE_NO_LOG_WINDOW === '1' || process.env.QQ_FREE_DATA_DIR) return
+  try {
+    const pid = Number(String(readFileSync(LOG_WINDOW_PID, 'utf8')).trim())
+    if (Number.isFinite(pid) && pid > 1) {
+      try { process.kill(pid, 0); return } catch { /* 旧窗口已关闭，继续重开 */ }
+    }
+  } catch { /* 还没有 PID 文件 */ }
+  try {
+    const script = [
+      "param([string]$LogFile = '', [string]$PidFile = '')",
+      "$Host.UI.RawUI.WindowTitle = 'QQ群管机器人 - 实时日志'",
+      'try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}',
+      'if ($PidFile) { try { $PID | Out-File -FilePath $PidFile -Encoding ascii -Force } catch {} }',
+      "Write-Host ('日志文件：' + $LogFile + '（关掉本窗口不影响机器人）') -ForegroundColor Cyan",
+      "while (-not (Test-Path -LiteralPath $LogFile)) { Write-Host '等待日志文件创建…'; Start-Sleep -Milliseconds 800 }",
+      'Get-Content -LiteralPath $LogFile -Tail 200 -Encoding UTF8 | ForEach-Object { Write-Host $_ }',
+      'Get-Content -LiteralPath $LogFile -Tail 0 -Wait -Encoding UTF8 | ForEach-Object { Write-Host $_ }',
+    ].join('\n')
+    writeFileSync(LOG_WINDOW_SCRIPT, script, 'utf8')
+    const child = spawn('cmd.exe', [
+      '/c', 'start', '', 'powershell.exe', '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+      '-File', LOG_WINDOW_SCRIPT, '-LogFile', ALL_LOG_FILE, '-PidFile', LOG_WINDOW_PID,
+    ], { detached: true, stdio: 'ignore', windowsHide: false })
+    child.unref()
+  } catch {
+    // 弹窗失败不影响机器人
+  }
+}
 
 /** 旧版本可能用过的数据目录（一次性迁移到 D 盘 / 自定义目录时用）。 */
 function legacyDataDirs() {
@@ -629,8 +686,28 @@ function formatTime(iso) {
 }
 
 export async function apply(ctx, config) {
-  const logger = ctx.logger ?? console
   mkdirSync(DATA_DIR, { recursive: true })
+  mkdirSync(LOG_DIR, { recursive: true })
+  // 把插件里所有 logger 输出复制一份到独立日志文件（DSH 控制台里看不到插件日志）。
+  const baseLogger = ctx.logger ?? console
+  const logger = {
+    info: (...args) => {
+      writeAllLog('INFO', args.map(logText).join(' '))
+      if (typeof baseLogger.info === 'function') baseLogger.info(...args)
+    },
+    warn: (...args) => {
+      writeAllLog('WARN', args.map(logText).join(' '))
+      if (typeof baseLogger.warn === 'function') baseLogger.warn(...args)
+    },
+    error: (...args) => {
+      writeAllLog('ERROR', args.map(logText).join(' '))
+      if (typeof baseLogger.error === 'function') baseLogger.error(...args)
+    },
+    debug: (...args) => {
+      writeAllLog('DEBUG', args.map(logText).join(' '))
+      if (typeof baseLogger.debug === 'function') baseLogger.debug(...args)
+    },
+  }
 
   /** 6 位网页密码：大小写字母 + 数字混排，避免 O/0、I/1 等易混字符。 */
   const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
@@ -824,8 +901,17 @@ export async function apply(ctx, config) {
   state.lastAutoAt = Number(state.lastAutoAt) || 0
   state.lastError = typeof state.lastError === 'string' ? state.lastError : ''
   if (Array.isArray(state.pendingJoins)) {
-    // 同一时间只保留最新一条入群申请，旧申请直接作废
-    state.pendingJoins = state.pendingJoins.filter((entry) => entry && typeof entry === 'object').slice(-1)
+    // 未处理的入群申请全部保留（只按「群 + 申请人」去重，同一人重复申请留最新一条）
+    const seenPending = new Set()
+    state.pendingJoins = state.pendingJoins
+      .filter((entry) => entry && typeof entry === 'object')
+      .filter((entry) => {
+        const key = `${String(entry.groupOpenid ?? '')}|${String(entry.memberOpenid ?? '')}`
+        if (seenPending.has(key)) return false
+        seenPending.add(key)
+        return true
+      })
+      .slice(-50)
   } else {
     state.pendingJoins = []
   }
@@ -1272,6 +1358,10 @@ export async function apply(ctx, config) {
   function appendLog(entry) {
     state.log.push(entry)
     if (state.log.length > MAX_LOG) state.log = state.log.slice(-MAX_LOG)
+    // 事件日志也写进统一日志文件（日志窗口能看到，重启后还在文件里）
+    const at = String(entry.at ?? new Date().toISOString())
+    const head = `[事件] ${entry.name || entry.kind || entry.scope || ''}${entry.ok === false ? '（失败）' : ''}`
+    writeAllLog('EVENT', `${at} ${head} ${entry.text ?? ''}`.trim())
     persistState()
   }
 
