@@ -3712,7 +3712,7 @@ export async function apply(ctx, config) {
           // 回调按钮：点一下平台推 INTERACTION_CREATE，由 handleInteraction 直接处理
           type: 1,
           permission: { type: 2, specify_role_ids: [], specify_user_ids: [] },
-          data: `jr:${item.key}:${entry.memberOpenid}`,
+          data: `jr:${item.key}:${target}`,
           unsupport_tips: '请升级 QQ 客户端后点击按钮',
         }
         : {
@@ -6571,10 +6571,32 @@ export async function apply(ctx, config) {
     }
 
     if (!manager) {
-      if (/^(同意|通过|拒绝|不同意|拉黑|禁言|解禁|解除禁言|踢人|踢出|移出)/.test(text)) {
+      if (/^(同意|通过|拒绝|不同意|拉黑|禁言|解禁|解除禁言|踢人|踢出|移出|入群待处理)/.test(text)) {
         return '只有群主、管理员或代管可以执行这个操作。'
       }
       return null
+    }
+
+    // 管理员发送「入群待处理」（或 @机器人 /入群待处理）：把当前所有没处理的入群申请通知重新发一遍（带按钮）
+    if (text === '入群待处理') {
+      const pending = sortPendingJoinsNewestFirst(state.pendingJoins.filter((item) => item.groupOpenid === groupOpenid)).reverse()
+      if (pending.length === 0) return '当前没有待处理的入群申请。'
+      let resent = 0
+      for (const entry of pending) {
+        try {
+          await sendJoinNotice(entry)
+          resent += 1
+        } catch (error) {
+          logger.warn(`qq-free: 重发入群申请通知失败 ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      appendLog({
+        at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群审批',
+        text: `${operatorLabel(data)} 重新发送待处理入群申请通知 ${resent} 条`, ok: resent > 0, kind: 'join-approval',
+      })
+      return resent > 0
+        ? `已重新发送 ${resent} 条待处理的入群申请通知（每条都带按钮，点对应按钮即可处理）。`
+        : '待处理入群申请通知发送失败，请稍后再试。'
     }
 
     // 群内 @ 成员做禁言 / 解禁 / 踢人（支持「禁@x」「禁@x60」「禁言 @x 60」「禁@x60分钟」）
