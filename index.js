@@ -2983,6 +2983,19 @@ export async function apply(ctx, config) {
     return approved
   }
 
+  /** 等级规则开着时，入群申请转人工后再延迟复查几次：OneBot 稍后才查到 QQ 等级也能自动同意。 */
+  const pendingLevelRecheckTimers = new Map()
+  function schedulePendingJoinRecheck(groupOpenid) {
+    if (getJoinLevelRule(groupOpenid) === null) return
+    const previous = pendingLevelRecheckTimers.get(groupOpenid) ?? []
+    for (const timer of previous) clearTimeout(timer)
+    const timers = [1500, 5000, 12000].map((delay) => setTimeout(() => {
+      void recheckPendingJoinsByLevel(groupOpenid).catch(() => {})
+    }, delay))
+    for (const timer of timers) timer.unref?.()
+    pendingLevelRecheckTimers.set(groupOpenid, timers)
+  }
+
   function saveJoinLevelRule({ groupOpenid, enabled, minLevel }) {
     const openid = assertGroupOpenid(groupOpenid)
     const rule = {
@@ -3331,6 +3344,8 @@ export async function apply(ctx, config) {
         logger.warn(`qq-free: 入群申请通知发送失败: ${message}`)
       })
     }
+    // 等级审核开着：如果这次没拿到 QQ 等级（OneBot 稍后才可用），延迟复查并自动同意
+    schedulePendingJoinRecheck(entry.groupOpenid)
   }
 
   async function recordJoinRequest(data) {
