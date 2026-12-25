@@ -9162,6 +9162,20 @@ export async function apply(ctx, config) {
         matched.add(record.openid)
         applyMeta(record, member)
       }
+      // 已知 QQ 号的成员直接按 QQ 号匹配（最可靠），同步最新群名片/昵称
+      const byQq = new Map()
+      for (const member of members) {
+        const uin = String(member?.user_id ?? '').trim()
+        if (uin.length > 0) byQq.set(uin, member)
+      }
+      for (const record of localRecords) {
+        const uin = String(record.qq ?? '').trim()
+        if (uin.length === 0) continue
+        const member = byQq.get(uin)
+        if (!member) continue
+        matched.add(record.openid)
+        applyMeta(record, member)
+      }
       // 入群时间对不上的（例如 bot 离线期间入群、或本地没记录入群时间），
       // 再用唯一昵称补齐 QQ 号/等级；重名时不写，避免认错人。
       const byName = new Map()
