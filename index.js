@@ -1563,8 +1563,11 @@ export async function apply(ctx, config) {
     markGroupMember(openid)
     const existing = state.targets.find((target) => target.scope === 'group' && target.openid === openid)
     if (existing) {
-      if (groupName && (!existing.name || existing.name.startsWith('QQ 群 '))) {
-        existing.name = String(groupName).slice(0, 60)
+      // 群名以 QQ 最新名称为准：后台改过名、QQ 里又改过名时也要同步回来
+      const incomingName = String(groupName ?? '').trim().slice(0, 60)
+      if (incomingName.length > 0 && incomingName !== existing.name) {
+        logger.info(`qq-free: 群名已更新 ${existing.name || '（空）'} → ${incomingName}`)
+        existing.name = incomingName
         existing.nameResolved = true
       }
       if (defaultBlock === true && !state.groupBlocks.some((item) => item.groupOpenid === openid)) {
