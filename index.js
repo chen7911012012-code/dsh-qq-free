@@ -10909,6 +10909,7 @@ export async function apply(ctx, config) {
   function cancelPendingVerifications() {    let count = 0
     for (const entry of [...state.joinVerifications]) {
       clearVerification(entry)
+      recentMemberAddHandled.delete(`${entry.groupOpenid}:${entry.memberOpenid}`)
       count += 1
     }
     return count
