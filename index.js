@@ -16,6 +16,7 @@
 
 import { createHash, randomInt } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { homedir, networkInterfaces } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -3303,7 +3304,14 @@ export async function apply(ctx, config) {
         persistState()
         return
       } catch (error) {
-        logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${error instanceof Error ? error.message : String(error)}`)
+        const message = error instanceof Error ? error.message : String(error)
+        if (/40103005|已经被处理/.test(message)) {
+          state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+          logDecision(`${name} 的申请已在 QQ 处理，清理本地待处理记录`)
+          persistState()
+          return
+        }
+        logger.warn(`qq-free: 自动通过入群申请失败，转人工 ${message}`)
         queueJoinRequest(entry)
         return
       }
