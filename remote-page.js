@@ -497,7 +497,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
 
       <div class="card">
         <div class="card-head"><strong>分群网页申请</strong></div>
-        <div class="muted">分群网页改「功能开关 / 人机验证 / 沉默清理 / 今日运势」会先提交申请，这里同意后才生效。</div>
+        <div class="muted">分群网页改「功能开关 / 人机验证 / 沉默清理 / 今日运势」：打开/修改会先提交申请，这里同意后才生效；关闭立即生效，只记录。</div>
         <div class="list" id="groupRequestsList"></div>
         <div class="muted" style="margin-top:6px">最近申请记录</div>
         <div class="list" id="groupRequestHistory"></div>
@@ -1738,7 +1738,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     var history = (state.groupRequestHistory || []).slice(0, 12)
     if (history.length === 0) empty(historyList, '还没有申请记录')
     history.forEach(function (evt) {
-      var status = evt.action === 'approved' ? '已同意' : (evt.action === 'rejected' ? '已拒绝' : '待处理')
+      var status = evt.action === 'approved' ? '已同意' : (evt.action === 'rejected' ? '已拒绝' : (evt.action === 'applied' ? '已生效（无需申请）' : '待处理'))
       historyList.appendChild(itemRow((evt.groupName || '未知群') + ' · ' + (evt.label || evt.kind) + ' · ' + status, [
         fmtTime(evt.at) + (evt.detail ? ' · ' + evt.detail : ''),
       ]))
