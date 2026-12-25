@@ -712,6 +712,8 @@ export async function apply(ctx, config) {
     },
   }
 
+  writeAllLog('INFO', `===== QQ群管机器人启动（版本 ${PACKAGE_VERSION}，数据目录 ${DATA_DIR}）=====`)
+
   /** 6 位网页密码：大小写字母 + 数字混排，避免 O/0、I/1 等易混字符。 */
   const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
   function randomPassword(length = 6) {
