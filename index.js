@@ -8391,13 +8391,7 @@ export async function apply(ctx, config) {
       }
       return
     }
-    if (joinDetectSource() !== 'onebot') return
-    const target = await targetForOneBotGroup(groupId)
-    if (target === null) return
-    const record = state.members.find((item) => item.groupOpenid === target.openid && String(item.qq ?? '') === userId) ?? null
-    if (record === null || String(record.openid ?? '').length === 0) return
-    handleMemberRemove({ group_openid: target.openid, member_openid: record.openid, username: record.name })
-    logger.info(`qq-free: OneBot 退群检测：${record.name || userId}`)
+    // 成员退群只由官方事件处理；OneBot 只补资料，不再触发退群处理
   }
 
   /** 从 OneBot 消息段里取出「被引用的那条消息」id（reply 段；数组和 CQ 字符串两种都给）。 */
