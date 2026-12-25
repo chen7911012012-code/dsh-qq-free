@@ -477,7 +477,7 @@ function pickConfig(input) {
       if (!/^wss?:\/\//i.test(url)) continue
       out[key] = url.slice(0, 200)
     } else if (key === 'joinDetectSource') {
-      out[key] = value === 'onebot' ? 'onebot' : 'official'
+      out[key] = 'official'
     } else if (key === 'privateChatEnabled') {
       out[key] = value !== false
     } else if (key === 'webPort') {
@@ -3669,6 +3669,22 @@ export async function apply(ctx, config) {
         username: joinName,
         memberRole: String(data.member_role ?? 'member'),
       })
+      // 检测到入群后，用 OneBot 补全 QQ号 / QQ等级 / 群等级 / 昵称（只读，不改群）
+      if (napcatClient.status().connected === true) {
+        try {
+          const meta = await napcatMemberMeta(groupOpenid, memberOpenid, joinName)
+          const record = state.members.find((item) => item.groupOpenid === groupOpenid && item.openid === memberOpenid)
+          if (record && meta) {
+            if (!record.name && String(meta.name ?? '').trim().length > 0) record.name = String(meta.name).trim().slice(0, 80)
+            if (String(meta.qq ?? '').trim().length > 0) record.qq = String(meta.qq).trim()
+            if (Number.isFinite(Number(meta.level))) record.level = Number(meta.level)
+            if (Number.isFinite(Number(meta.qqLevel))) record.qqLevel = Number(meta.qqLevel)
+            persistState()
+          }
+        } catch {
+          // OneBot 没连上/匹配不到：不影响入群流程
+        }
+      }
       appendLog({
         at: new Date().toISOString(),
         scope: 'group',
