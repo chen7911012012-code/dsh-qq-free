@@ -4873,9 +4873,10 @@ export async function apply(ctx, config) {
     if (second && options.unmute === true) await liftVerificationMute(groupOpenid, memberOpenid)
     const target = { scope: 'group', openid: groupOpenid, name: '入群验证' }
     const failTip = (second ? 'kick' : joinVerifyFailAction()) === 'mute' ? '超时或回复错误会被禁言' : '超时或回复错误会被移出群聊'
-    // 按钮类型：Webhook 已验证/已收到平台事件 → 回调按钮（点一下直接回调，不用发消息，可配合入群禁言）；
-    // 否则退回指令按钮（点一下客户端自动发送 @机器人 + 数字，需要成员能发言，不执行入群禁言）。
-    const useCallback = webhookActive === true
+    // 按钮类型：统一用「指令按钮」——点一下客户端自动发送 @机器人 + 数字。
+    // 回调按钮需要 QQ 开放平台的互动回调权限，没权限/回调不通时点击会提示「请求第三方失败」；
+    // 指令按钮不依赖平台回调，点了就能用（旧的回调按钮处理逻辑保留兼容历史消息）。
+    const useCallback = false
     if (!second && method === 'button' && joinVerifyMuteOnJoin() === 'mute30d') {
       if (useCallback) {
         const expireAt = await applyJoinMute(entry)
