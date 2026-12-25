@@ -9649,10 +9649,8 @@ export async function apply(ctx, config) {
           if (Number.isFinite(level)) record.level = level
           // 0 也是有效等级（新号/活跃天数不足）
           if (Number.isFinite(qqLevel) && qqLevel >= 0) record.qqLevel = qqLevel
-          if (String(record.name ?? '').trim().length === 0) {
-            const name = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
-            if (name.length > 0) record.name = name.slice(0, 80)
-          }
+          const name = String(info.card ?? '').trim() || String(info.nickname ?? '').trim()
+          if (name.length > 0 && String(record.name ?? '').trim() !== name) record.name = name.slice(0, 80)
         }
       }
     } catch {
