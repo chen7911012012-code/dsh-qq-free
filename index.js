@@ -2956,6 +2956,8 @@ export async function apply(ctx, config) {
     if (getJoinAnswerRule(groupOpenid) !== null || getJoinStarRule(groupOpenid) !== null || getJoinWhitelistRule(groupOpenid) !== null) return 0
     let approved = 0
     for (const entry of [...state.pendingJoins].filter((item) => item.groupOpenid === groupOpenid)) {
+      // 第一次没拿到 QQ号/等级时再补一次（OneBot 刚连上、申请列表晚几秒才出现都能补上）
+      if (!qqLevelKnown(entry.qqLevel)) await enrichJoinRequest(entry).catch(() => {})
       if (!qqLevelKnown(entry.qqLevel) || Number(entry.qqLevel) < levelRule.minLevel) continue
       try {
         await autoApproveJoinRequest(entry, `QQ 等级达标（Lv ${entry.qqLevel} ≥ ${levelRule.minLevel}）`)
