@@ -10520,12 +10520,15 @@ export async function apply(ctx, config) {
     }
     if (action === 'join-approve') {
       const memberOpenid = assertMemberOpenid(body.memberOpenid)
-      const pending = state.pendingJoins.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+      const selector = String(body.pendingId ?? body.joinRequestId ?? memberOpenid)
+      const pending = findPendingJoin(groupOpenid, selector)
+        ?? state.pendingJoins.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
       if (!pending) throw new Error('没有这条待处理申请')
       return handleGroupAdmin({
         action: body.approve === true ? 'approve' : 'decline',
         groupOpenid,
-        memberOpenid,
+        memberOpenid: pending.memberOpenid,
+        pendingId: pending.pendingId,
         joinRequestId: pending.joinRequestId,
         operator: '分群网页',
       })
@@ -10560,21 +10563,24 @@ export async function apply(ctx, config) {
       const currentBlocked = new Set(currentAll ? GROUP_FEATURES : (Array.isArray(block.features) ? block.features : []))
       const desiredBlocked = new Set(requestedAll ? GROUP_FEATURES : requestedBlocked)
       if (requestedAll) {
-        // 打开「全部屏蔽」＝关闭所有功能，直接生效
+        // 打开「全部屏蔽」＝关闭所有功能，直接生效，只记录
         handleGroupBlocks({ action: 'save', groupOpenid, all: true, features: [] })
+        recordGroupChangeApplied(groupOpenid, 'features', '关闭全部功能')
         return { ok: true, applied: true }
       }
       const newlyBlocked = [...desiredBlocked].filter((item) => !currentBlocked.has(item))
       const newlyEnabled = [...currentBlocked].filter((item) => !desiredBlocked.has(item))
       let applied = false
       if (newlyBlocked.length > 0) {
-        // 关闭功能（新增屏蔽）立即生效
+        // 关闭功能（新增屏蔽）立即生效，只记录
         handleGroupBlocks({
           action: 'save',
           groupOpenid,
           all: false,
           features: [...new Set([...currentBlocked, ...newlyBlocked])],
         })
+        recordGroupChangeApplied(groupOpenid, 'features',
+          `关闭功能：${newlyBlocked.map((key) => GROUP_FEATURE_NAMES[key] || key).join('、')}`)
         applied = true
       }
       if (newlyEnabled.length > 0) {
@@ -10931,13 +10937,53 @@ export async function apply(ctx, config) {
     if (state.groupRequestHistory.length > 300) state.groupRequestHistory = state.groupRequestHistory.slice(-300)
   }
 
-  /** 打开某类功能 → 生成申请；关闭 → 直接生效。 */
+  /** 关闭类操作直接生效：不生成申请，只写申请历史 + 运行日志（用户要求：只记录）。 */
+  function recordGroupChangeApplied(groupOpenid, kind, detail) {
+    const groupName = state.targets.find((item) => item.scope === 'group' && item.openid === groupOpenid)?.name || ''
+    state.groupRequestHistory.push({
+      id: `apply-${Date.now().toString(36)}-${randomInt(1000, 9999).toString(36)}`,
+      requestId: '',
+      groupOpenid,
+      groupName,
+      kind,
+      label: groupRequestLabel(kind),
+      detail: String(detail).slice(0, 500),
+      action: 'applied',
+      at: new Date().toISOString(),
+      requestedAt: '',
+    })
+    if (state.groupRequestHistory.length > 300) state.groupRequestHistory = state.groupRequestHistory.slice(-300)
+    appendLog({
+      at: new Date().toISOString(), scope: 'group', openid: groupOpenid,
+      name: groupName || '分群网页',
+      text: `${detail}（直接生效，无需申请）`, ok: true, kind: 'group-request',
+    })
+  }
+
+  const GROUP_SETTING_NAMES = {
+    features: '群功能开关',
+    welcome: '入群欢迎',
+    joinAnswer: '入群问答自动通过',
+    joinLevel: '按 QQ 等级自动同意入群',
+    joinStar: 'GitHub star 入群审核',
+    joinWhitelist: '名单链接自动同意入群',
+    joinVerify: '入群人机验证',
+    joinVerifySecond: '人机二次验证',
+    joinVerifyFail: '入群验证失败处理',
+    joinVerifySettings: '入群验证方式',
+    cleanup: '沉默低等级成员清理',
+    fortune: '今日运势',
+    manager: '代管',
+  }
+
+  /** 打开某类功能 → 生成申请；关闭 → 直接生效并记录。 */
   function requestOrApplyToggle(groupOpenid, kind, enabled) {
     if (enabled === true) {
       assertFeaturesNotAllBlocked(groupOpenid)
       return { request: createGroupRequest({ groupOpenid, kind, payload: { enabled: true } }) }
     }
     applyGroupRequest({ groupOpenid, kind, payload: { enabled: false } })
+    recordGroupChangeApplied(groupOpenid, kind, `关闭${GROUP_SETTING_NAMES[kind] || groupRequestLabel(kind)}`)
     return { ok: true, applied: true }
   }
 
