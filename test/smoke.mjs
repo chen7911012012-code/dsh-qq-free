@@ -824,7 +824,7 @@ if (ws) {
   check('入群申请通知显示 QQ等级/本群等级/QQ号，不显示 openid', joinMarkdown.includes('QQ等级：') && joinMarkdown.includes('本群等级：') && joinMarkdown.includes('QQ号：') && !joinMarkdown.includes('成员 openid：') && !joinMarkdown.includes('群 openid：'), joinMarkdown)
   check('通知不再出现 <@...> 或申请号', !joinMarkdown.includes('<@') && !joinMarkdown.includes('申请号'), joinMarkdown)
   const joinButtons = (joinNotice?.body?.keyboard?.content?.rows || []).flatMap((row) => row.buttons || [])
-  check('入群申请通知按钮用指令按钮（不依赖互动回调，避免「请求第三方失败」）',
+  check('入群申请通知按钮：还没走 Webhook 时退回指令按钮（不依赖互动回调）',
     joinButtons.length === 3
     && joinButtons.every((button) => button.action?.type === 2 && button.action?.enter === true
       && /^(同意|拒绝|拉黑) \S+$/.test(String(button.action?.data ?? ''))),
@@ -2354,6 +2354,23 @@ await sleep(200)
 check('Webhook 事件验签通过并转发到事件处理（按钮互动 ACK）', hookEvent.status === 200
   && hookEvent.json().op === 12
   && sent.slice(beforeHookEvent).some((item) => item.method === 'PUT' && item.target.endsWith('/interactions/hook-1')))
+
+// Webhook 验证通过后：入群申请通知 / 入群验证都用回调按钮（type=1，点一下平台推 INTERACTION_CREATE）
+const beforeHookJoin = sent.length
+ws.emit({
+  op: 0, s: 95, t: 'GROUP_JOIN_REQUEST',
+  d: { group_openid: GROUP, member_openid: 'HOOKJOIN1', join_request_id: 'JOINHOOK1', username: '回调按钮测试' },
+})
+await sleep(500)
+const hookJoinMsg = sent.slice(beforeHookJoin).find((item) => item.target.endsWith(`/v2/groups/${GROUP}/messages`)
+  && String(item.body?.markdown?.content ?? item.body?.content ?? '').includes('回调按钮测试'))
+const hookJoinButtons = (hookJoinMsg?.body?.keyboard?.content?.rows || []).flatMap((row) => row.buttons || [])
+check('Webhook 验证通过后入群申请通知用回调按钮（type=1，data=jr:<动作>:<申请记录>）',
+  hookJoinButtons.length === 3
+  && hookJoinButtons.every((button) => button.action?.type === 1
+    && /^jr:(approve|decline|block):.+$/.test(String(button.action?.data ?? ''))),
+  JSON.stringify(hookJoinButtons.map((button) => button.action)))
+await call('/qq-free/group-admin', 'POST', { action: 'forget', groupOpenid: GROUP, memberOpenid: 'HOOKJOIN1' })
 
 // NapCat 只读同步：配置保存、未连接时明确报错
 result = await call('/qq-free/config', 'POST', { napcatSyncEnabled: true, napcatWsUrl: 'ws://127.0.0.1:3999' })
