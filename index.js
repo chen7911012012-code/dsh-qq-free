@@ -3532,65 +3532,86 @@ export async function apply(ctx, config) {
       if (Number.isFinite(Number(known.level))) entry.level = Number(known.level)
       if (qqLevelKnown(known.qqLevel)) entry.qqLevel = Number(known.qqLevel)
     }
-    if (napcatClient.status().connected === true) {
+    const needQq = !/^\d{5,}$/.test(String(entry.qq ?? ''))
+    if (needQq && napcatClient.status().connected === true) {
       try {
-        const requests = await napcatClient.listJoinRequests()
-        const targetName = normalizeGroupName(state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)?.name)
+        const target = state.targets.find((item) => item.scope === 'group' && item.openid === entry.groupOpenid)
+        // 官方群名和 OneBot 群名可能不一样（例如后台把群名改成简写 TRAE），优先用已记住的 QQ 群号来过滤
+        const groups = await napcatGroups().catch(() => [])
+        const groupId = target ? napcatGroupIdFor(target, groups, state.napcatGroupMap ?? {}) : ''
+        const targetName = normalizeGroupName(target?.name)
+        const inThisGroup = (item) => {
+          if (groupId.length > 0) return String(item?.group_id ?? '') === groupId
+          if (targetName.length === 0) return true
+          const other = normalizeGroupName(item?.group_name)
+          return other === targetName || (other.length > 0 && (other.includes(targetName) || targetName.includes(other)))
+        }
         const applicant = normalizeGroupName(entry.username)
+        const applicantLoose = normalizeNameLoose(entry.username)
         const matchNames = (item) => [normalizeGroupName(item.requester_nick), normalizeGroupName(item.invitor_nick)]
         const requesterUin = (item) => String(item?.requester_uin ?? item?.invitor_uin ?? item?.user_id ?? '').trim()
-        // 同一个昵称可能有多条历史申请，取最新那条（request_id 越大越新）
-        const newest = (list) => list.reduce((best, item) => (Number(item?.request_id ?? 0) >= Number(best?.request_id ?? 0) ? item : best), null)
+        // request_id 有的是毫秒、有的是微秒（NapCat 实测 16 位微秒），统一换算成秒
+        const requestSeconds = (item) => {
+          const raw = Number(item?.request_id)
+          if (!Number.isFinite(raw) || raw <= 0) return 0
+          if (raw >= 1e15) return Math.floor(raw / 1e6)
+          if (raw >= 1e12) return Math.floor(raw / 1000)
+          if (raw >= 1e9) return Math.floor(raw)
+          return 0
+        }
+        const applySeconds = joinTimeSeconds(entry.applyAt || entry.receivedAt)
+        const distance = (item) => {
+          const seconds = requestSeconds(item)
+          if (seconds <= 0 || applySeconds <= 0) return Number.POSITIVE_INFINITY
+          return Math.abs(seconds - applySeconds)
+        }
+        // 同一昵称可能有多条历史申请：优先取时间最接近本次申请的那条，其次取 request_id 最大的
+        const pick = (list) => {
+          if (list.length === 0) return null
+          const near = [...list].sort((left, right) => distance(left) - distance(right))[0]
+          if (Number.isFinite(distance(near)) && distance(near) <= 600) return near
+          return list.reduce((best, item) => (Number(item?.request_id ?? 0) >= Number(best?.request_id ?? 0) ? item : best), null)
+        }
         let match = null
-        if (applicant.length > 0) {
-          const sameGroup = requests.filter((item) => matchNames(item).includes(applicant)
-            && (targetName.length === 0 || normalizeGroupName(item.group_name) === targetName))
-          match = sameGroup.length > 0 ? newest(sameGroup) : null
-          if (match === null) {
-            // 群名对不上时，只有「昵称命中且 QQ号唯一」才用，避免拿到别人的等级
-            const loose = requests.filter((item) => matchNames(item).includes(applicant))
-            const uins = [...new Set(loose.map(requesterUin).filter((value) => /^\d{5,}$/.test(value)))]
-            if (uins.length === 1) match = newest(loose.filter((item) => requesterUin(item) === uins[0]))
-          }
-          if (match === null) {
-            // 再放宽一点：忽略表情/空格/大小写差异再匹配一次（官方昵称和 QQ 昵称常有一两个符号差异）
-            const looseKey = normalizeNameLoose(entry.username)
-            if (looseKey.length > 0) {
-              const loose = requests.filter((item) => [
+        let requests = []
+        for (let attempt = 0; attempt < 2 && match === null; attempt += 1) {
+          if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 700))
+          requests = await napcatClient.listJoinRequests()
+          const scoped = requests.filter(inThisGroup)
+          if (applicant.length > 0) {
+            // 1) 同群 + 昵称精确命中
+            match = pick(scoped.filter((item) => matchNames(item).includes(applicant)))
+            // 2) 同群 + 宽松昵称（忽略表情/符号差异）
+            if (match === null && applicantLoose.length > 0) {
+              match = pick(scoped.filter((item) => [
                 normalizeNameLoose(item.requester_nick),
                 normalizeNameLoose(item.invitor_nick),
-              ].includes(looseKey)
-                && (targetName.length === 0 || normalizeGroupName(item.group_name) === targetName))
-              const uins = [...new Set(loose.map(requesterUin).filter((value) => /^\d{5,}$/.test(value)))]
-              if (uins.length === 1) match = newest(loose.filter((item) => requesterUin(item) === uins[0]))
+              ].includes(applicantLoose)))
             }
           }
-        }
-        // 昵称是空白/不可见字符（归一化后为空）或昵称没对上时：用「申请时间」对申请列表里的
-        // request_id（毫秒时间戳）定位同群、时间最接近的那条，避免昵称空白就永远拿不到 QQ号。
-        if (match === null) {
-          const applySeconds = joinTimeSeconds(entry.applyAt || entry.receivedAt)
-          if (applySeconds > 0) {
-            const timed = requests.filter((item) => {
-              if (targetName.length > 0 && normalizeGroupName(item.group_name) !== targetName) return false
-              const requestMs = Number(item.request_id)
-              if (!Number.isFinite(requestMs) || requestMs < 1e12) return false
-              return Math.abs(Math.floor(requestMs / 1000) - applySeconds) <= 180
-            })
-            const uins = [...new Set(timed.map(requesterUin).filter((value) => /^\d{5,}$/.test(value)))]
-            if (uins.length === 1) match = newest(timed.filter((item) => requesterUin(item) === uins[0]))
+          // 3) 昵称为空/对不上：用申请时间对 request_id，同群、时间最接近的那条
+          if (match === null && applySeconds > 0) {
+            const timed = scoped.filter((item) => distance(item) <= 180)
+            if (timed.length > 0) match = timed.sort((left, right) => distance(left) - distance(right))[0]
+          }
+          // 4) 最后兜底：用 OneBot 实时推送的入群申请事件（同昵称、QQ 唯一）
+          if (match === null && applicant.length > 0) {
+            const eventMatch = [...napcatEventCache.requests].reverse().find((item) => /^\d{5,}$/.test(item.userId)
+              && normalizeGroupName(item.nickname) === applicant)
+            if (eventMatch) match = { requester_uin: eventMatch.userId, requester_nick: eventMatch.nickname }
           }
         }
-        let joinQq = match ? requesterUin(match) : ''
-        if (!/^\d{5,}$/.test(joinQq) && applicant.length > 0) {
-          // 申请列表里没有时，用 OneBot 实时推送的入群申请事件补 QQ 号
-          const eventMatch = [...napcatEventCache.requests].reverse().find((item) => /^\d{5,}$/.test(item.userId)
-            && normalizeGroupName(item.nickname) === applicant)
-          if (eventMatch) joinQq = eventMatch.userId
+        if (match) {
+          const joinQq = requesterUin(match)
+          if (/^\d{5,}$/.test(joinQq)) entry.qq = joinQq
+          if (!entry.username) entry.username = String(match.requester_nick ?? match.invitor_nick ?? '').trim()
         }
-        if (/^\d{5,}$/.test(joinQq)) entry.qq = joinQq
-      } catch {
-        // 申请列表拿不到时继续用本地记录里的 QQ号
+        if (!/^\d{5,}$/.test(String(entry.qq ?? '')) && entry.enrichWarned !== true) {
+          entry.enrichWarned = true
+          logger.warn(`qq-free: 入群申请没匹配到 QQ号（群 ${target?.name || entry.groupOpenid.slice(-6)}，昵称 "${entry.username || '空'}"，候选 ${requests.length} 条）`)
+        }
+      } catch (error) {
+        logger.warn(`qq-free: 入群申请补全 QQ号失败 ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     // QQ号 不管是本地记录来的还是 OneBot 来的，都查一次资料卡等级（能查资料卡就能看到，未入群也显示）
