@@ -823,6 +823,12 @@ if (ws) {
   check('通知含申请时间与验证答案', joinMarkdown.includes('申请时间') && joinMarkdown.includes('回答：想交流'), joinMarkdown)
   check('入群申请通知显示 QQ等级/本群等级/QQ号，不显示 openid', joinMarkdown.includes('QQ等级：') && joinMarkdown.includes('本群等级：') && joinMarkdown.includes('QQ号：') && !joinMarkdown.includes('成员 openid：') && !joinMarkdown.includes('群 openid：'), joinMarkdown)
   check('通知不再出现 <@...> 或申请号', !joinMarkdown.includes('<@') && !joinMarkdown.includes('申请号'), joinMarkdown)
+  const joinButtons = (joinNotice?.body?.keyboard?.content?.rows || []).flatMap((row) => row.buttons || [])
+  check('入群申请通知按钮用指令按钮（不依赖互动回调，避免「请求第三方失败」）',
+    joinButtons.length === 3
+    && joinButtons.every((button) => button.action?.type === 2 && button.action?.enter === true
+      && /^(同意|拒绝|拉黑) \S+$/.test(String(button.action?.data ?? ''))),
+    JSON.stringify(joinButtons.map((button) => button.action)))
   check('入群申请已记录', (await call('/qq-free/state')).body.pendingJoins.length === 1)
 
   // 平台不支持图文合并时：文字、头像只能分开，但头像必须引用那条文字
