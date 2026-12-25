@@ -1337,6 +1337,17 @@ export async function apply(ctx, config) {
     return check
   }
 
+  // 日志文件第一次创建时，把最近的事件日志补进去，日志窗口不会一片空白
+  try {
+    if (!existsSync(ALL_LOG_FILE) || statSync(ALL_LOG_FILE).size === 0) {
+      appendFileSync(ALL_LOG_FILE, `===== ${new Date().toISOString()} QQ群管机器人日志启动 =====\n`, 'utf8')
+      for (const entry of state.log.slice(-50)) {
+        writeAllLog('事件', `${entry.at || ''} [事件] ${entry.name || entry.kind || entry.scope || ''}${entry.ok === false ? '（失败）' : ''} ${entry.text ?? ''}`.trim())
+      }
+    }
+  } catch { /* 补历史日志失败不影响启动 */ }
+  ensureLogWindow()
+
   await runStartupVerification()
 
   // 只保留今天的配额计数
@@ -3181,13 +3192,62 @@ export async function apply(ctx, config) {
     return candidates.some((value) => normalizeAnswer(value) === expected)
   }
 
+  // ── 待处理入群申请（多条并存）───────────────────────────────────────────
+  /** 每条待处理申请一个独立 pendingId：按钮/命令按它定位，不会误处理同一个人后来的新申请。 */
+  function newPendingId() {
+    return `p-${Date.now().toString(36)}-${randomInt(10000, 99999).toString(36)}`
+  }
+
+  function pendingJoinTime(entry) {
+    const values = [entry.receivedAt, entry.applyAt, entry.joinRequestId]
+    for (const value of values) {
+      if (value === undefined || value === null || value === '') continue
+      const text = String(value)
+      if (/^\d+$/.test(text)) {
+        const number = Number(text)
+        if (Number.isFinite(number) && number > 0) return number > 1e12 ? number : number * 1000
+      }
+      const parsed = Date.parse(text)
+      if (Number.isFinite(parsed) && parsed > 0) return parsed
+    }
+    return 0
+  }
+
+  /** 最新的排前面。 */
+  function sortPendingJoinsNewestFirst(list) {
+    return [...list].sort((left, right) => pendingJoinTime(right) - pendingJoinTime(left))
+  }
+
+  /** 按 pendingId / joinRequestId / 申请号（后 6 位）/ 申请人 openid 找到对应待处理申请。 */
+  function findPendingJoin(groupOpenid, selector) {
+    const token = String(selector ?? '').trim()
+    if (token.length === 0) return null
+    const list = state.pendingJoins.filter((item) => item.groupOpenid === groupOpenid)
+    const exact = list.find((item) => (item.pendingId && item.pendingId === token)
+      || (item.joinRequestId && item.joinRequestId === token))
+    if (exact) return exact
+    const upper = token.toUpperCase()
+    // 没带 token 时（旧按钮只带 memberOpenid）优先取这个人最新的一条
+    const matched = list.filter((item) => String(item.memberOpenid ?? '').toUpperCase() === upper
+      || joinNoticeCode(item) === upper)
+    return matched.length > 0 ? sortPendingJoinsNewestFirst(matched)[0] : null
+  }
+
+  function removePendingJoin(entry) {
+    if (!entry) return
+    state.pendingJoins = state.pendingJoins.filter((item) => item !== entry
+      && !(entry.pendingId && item.pendingId === entry.pendingId)
+      && !(entry.joinRequestId && item.joinRequestId === entry.joinRequestId
+        && item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+  }
+
   async function autoApproveJoinRequest(entry, reason = '入群问答答案正确') {
     const groupPath = `/v2/groups/${encodeURIComponent(entry.groupOpenid)}`
     await groupApi('POST', `${groupPath}/approval_join_request/${encodeURIComponent(entry.memberOpenid)}`, {
       op: 'approve',
       ...(entry.joinRequestId ? { join_request_id: entry.joinRequestId } : {}),
     })
-    state.pendingJoins = state.pendingJoins.filter((item) => !(item.groupOpenid === entry.groupOpenid && item.memberOpenid === entry.memberOpenid))
+    removePendingJoin(entry)
     state.lastApproval = {
       at: new Date().toISOString(),
       operator: '自动验证',
