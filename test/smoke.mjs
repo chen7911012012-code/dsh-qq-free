@@ -3685,6 +3685,17 @@ check('同意后等级自动同意生效', gpJoinLevelApprove.status === 200
   && gpJoinLevelApprove.body.state.joinLevelRules[GROUP]?.enabled === true
   && gpJoinLevelApprove.body.state.joinLevelRules[GROUP]?.minLevel === 22)
 check('分群网页有等级自动同意设置', (await httpCall(`${remoteBase}/g/${encodeURIComponent(groupToken)}`)).text.includes('id="joinLevelOn"'))
+// 关闭功能：直接生效，只记录，不生成申请
+const gpJoinLevelOff = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: { action: 'join-level-save', enabled: false, minLevel: 22 },
+})
+const gpJoinLevelOffState = await call('/qq-free/state')
+check('分群网页关闭等级自动同意直接生效（不生成申请，只记录）',
+  gpJoinLevelOff.status === 200 && !gpJoinLevelOff.json().request && gpJoinLevelOff.json().applied === true
+  && gpJoinLevelOffState.body.joinLevelRules[GROUP]?.enabled === false
+  && (gpJoinLevelOffState.body.groupRequestHistory || []).some((entry) => entry.kind === 'joinLevel' && entry.action === 'applied'),
+  JSON.stringify(gpJoinLevelOff.body))
 
 // 分群网页：名单链接自动同意入群，打开同样要申请，管理员同意后生效
 const gpWlSave = await httpCall(`${remoteBase}/gapi/action?token=${encodeURIComponent(groupToken)}`, {
