@@ -453,6 +453,8 @@ export function createChatChannel(deps) {
     if (/^(群信息|获取群信息|群公告|查看群公告)$/.test(value)) return ''
     // 状态：常开能力，不受任何群功能开关影响
     if (/^状态$/.test(value)) return ''
+    // 入群待处理：管理员可随时查询并重发未处理申请（常开，不需要 @）
+    if (/^入群待处理$/.test(value)) return ''
     if (/^(撤回|撤回消息|删除这条|删掉这条)$/.test(value)) return ''
     if (/^(运势|今日运势|老黄历)/.test(value)) return 'fortune'
     // 同意 / 拒绝 属于「入群申请处理」，不是群管理
@@ -512,6 +514,8 @@ export function createChatChannel(deps) {
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/^[/／]\s*/, '')
+    // 入群待处理：管理员可随时查询并重发未处理申请（不需要 @机器人）
+    if (/^入群待处理$/.test(text)) return true
     // 同意 / 拒绝入群申请：带不带昵称都算
     if (/^(同意|通过|拒绝|不同意|拉黑)(\s+\S+)?$/.test(text)) return true
     // 引用一条消息 + 发「撤回」：不需要 @机器人（群里引用本身就很容易看出来）
@@ -948,11 +952,13 @@ export function createChatChannel(deps) {
     // 引用 + 撤回：文本是「撤回」，且带引用标记。同时也认 @机器人 的写法（兼容之前的行为）
     const wantsQuoteRecall = isRecallCommandText(commandText) && (hasQuoteMark(data) || mentionsBot(data))
     const wantsManagerConfig = /^(添加代管|取消代管|代管列表)$/.test(commandText)
+    // 入群待处理：常开，管理员随时可以重发未处理申请通知（不需要 @机器人）
+    const wantsJoinPending = /^入群待处理$/.test(commandText)
     // 状态：常开能力，不需要任何权限、不受群功能开关影响
     const wantsStatus = /^状态$/.test(commandText)
     const featureBlocked = (feature) => typeof onGroupFeatureBlocked === 'function' && onGroupFeatureBlocked(openid, feature)
     // 「群管理」现在常开：这里按功能放行，别再被旧的 commands 开关挡住
-    const allowByFeature = wantsGroupInfo || wantsModeration || wantsQuoteRecall || wantsManagerConfig || wantsStatus
+    const allowByFeature = wantsGroupInfo || wantsModeration || wantsQuoteRecall || wantsManagerConfig || wantsStatus || wantsJoinPending
       || (wantsJoinApproval && !featureBlocked('joinRequest'))
     if (scope === 'group' && typeof onGroupCommand === 'function' && allowByFeature) {
       let commandReply = null
