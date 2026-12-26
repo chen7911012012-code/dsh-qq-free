@@ -390,10 +390,11 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
           <label>禁言分钟<input id="jvFailMinutes" type="number" min="1" max="43200"></label>
         </div>
         <div class="row">
-          <label class="inline"><input type="checkbox" id="jvSecondEnabled"> <span>启用「人机二次验证」</span></label>
+          <label class="inline"><input type="checkbox" id="jvSecondEnabled"> <span>允许进行多次验证</span></label>
         </div>
-        <div class="muted">人机二次验证生效群（不选 = 全部群；第一次验证超时后，成员再点旧验证按钮会 @ 他重新发验证码，第二次验证失败直接踢出本群）</div>
+        <div class="muted">允许多次验证生效群（不选 = 不启用，只对勾选的群生效；验证失败/超时后，成员再点旧验证按钮会重新发验证码，可多次重复；每次失败按该群「验证失败处理」执行）</div>
         <div class="checks" id="jvSecondGroups"></div>
+        <div class="muted">分群网页单独改过验证方式 / 失败处理的群，以该群自己的设置为准，不受这里的全局默认影响。</div>
         <div class="row">
           <button id="jvFailSave">保存验证设置</button>
           <button class="ghost" id="jvCancel">取消全部待验证</button>
@@ -794,7 +795,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     contentFilter: '自动撤回违规内容', recall: '撤回复述', checkin: '签到',
   }
   var REQUEST_KIND_LABELS = {
-    features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式', joinVerifySecond: '打开人机二次验证',
+    features: '打开功能', joinVerify: '打开入群人机验证', joinVerifyFail: '修改本群入群验证失败处理', joinVerifySettings: '修改本群入群验证方式', joinVerifySecond: '打开允许多次验证',
     cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎',
     manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群',
     joinStar: '开启 GitHub star 审核',
@@ -1914,7 +1915,7 @@ export const REMOTE_PAGE = String.raw`<!doctype html>
     if (req.kind === 'joinVerifySettings') {
       return '验证方式改为' + (p.method === 'button' ? '点击按钮' : '发送数字') + ' · 新人入群后' + (p.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言')
     }
-    if (req.kind === 'joinVerifySecond') return '开启人机二次验证（第一次验证超时后，点旧验证按钮重新发验证码；第二次验证失败直接踢出本群）'
+    if (req.kind === 'joinVerifySecond') return '开启允许多次验证（验证失败/超时后，点旧验证按钮重新发验证码，可多次重复；每次失败按本群失败处理执行）'
     return '开启'
   }
 

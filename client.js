@@ -2413,9 +2413,9 @@ window.__ModuleLoader__.load({
                       manager: '添加代管',
                       joinAnswer: '打开入群问答自动通过',
         joinLevel: '按 QQ 等级自动同意入群',
-                      joinVerifyFail: '修改入群验证失败处理',
-                      joinVerifySettings: '修改入群验证方式',
-                      joinVerifySecond: '打开人机二次验证',
+                      joinVerifyFail: '修改本群入群验证失败处理',
+                      joinVerifySettings: '修改本群入群验证方式',
+                      joinVerifySecond: '打开允许多次验证',
                     }[entry.kind] || '未知申请'
                     const groupTarget = (data.targets || []).find((target) => target.openid === entry.groupOpenid)
                     const groupName = entry.groupName || groupTarget?.name || '未知群'
@@ -2439,7 +2439,7 @@ window.__ModuleLoader__.load({
                               : entry.kind === 'joinVerifySettings'
                                 ? `验证方式改为${entry.payload?.method === 'button' ? '点击按钮' : '发送数字'} · 新人入群后${entry.payload?.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言'}`
                                 : entry.kind === 'joinVerifySecond'
-                                  ? '第一次验证超时后再点旧按钮会重新发验证码，第二次验证失败直接踢出本群'
+                                  ? '验证失败/超时后，点旧验证按钮重新发验证码，可多次重复；每次失败按本群失败处理执行'
                                   : '开启'
                     return h('li', { key: entry.id, className: 'qqf-target' },
                       h('div', { className: 'qqf-target-main' },
@@ -2952,7 +2952,7 @@ window.__ModuleLoader__.load({
             h(Card, {
               title: '入群人机验证',
               wide: true,
-              hint: '只在勾选的群生效：新成员入群后 @他 发送验证。可选「发送数字」（原方式：2 分钟内 @机器人 回复图片里的 6 位验证码）或「点击按钮」（一条消息同时带图片、文字和 6 个随机数字按钮，点一下会自动发送那个数字、不用手动输入）；超时或失败按下面的「验证失败处理」执行。',
+              hint: '只在勾选的群生效：新成员入群后 @他 发送验证。可选「发送数字」（原方式：2 分钟内 @机器人 回复图片里的 6 位验证码）或「点击按钮」（一条消息同时带图片、文字和 6 个随机数字按钮，点一下会自动发送那个数字、不用手动输入）；超时或失败按下面的「验证失败处理」执行。分群网页单独改过验证方式 / 失败处理的群，以该群自己的设置为准。',
             },
               h('label', { className: 'qqf-row' },
                 h('input', {
@@ -3003,8 +3003,8 @@ window.__ModuleLoader__.load({
                   type: 'checkbox', checked: jvSecondEnabled === true,
                   onChange: (event) => setJvSecondEnabled(event.target.checked),
                 }),
-                h('span', null, '启用「人机二次验证」'),
-                h('span', { className: 'qqf-hint' }, '第一次验证超时后，成员再点旧验证按钮会 @ 他重新发验证码；第二次验证失败直接踢出本群')),
+                h('span', null, '允许进行多次验证'),
+                h('span', { className: 'qqf-hint' }, '验证失败/超时后，成员再点旧验证按钮会重新发验证码，可多次重复；每次失败按当前验证失败处理执行（不再固定第二次失败踢出）。需勾选下面的生效群才会生效')),
               groupTargets.length === 0
                 ? null
                 : h('div', { className: 'qqf-row' },
@@ -3015,7 +3015,7 @@ window.__ModuleLoader__.load({
                         ? [...new Set([...jvSecondGroups, target.openid])]
                         : jvSecondGroups.filter((item) => item !== target.openid)),
                     }),
-                    h('span', null, `二次验证生效：${target.name}`)))),
+                    h('span', null, `多次验证生效：${target.name}`)))),
               groupTargets.length === 0
                 ? h('p', { className: 'qqf-empty' }, '先添加群聊目标。')
                 : h('div', { className: 'qqf-row' },

@@ -197,7 +197,7 @@ section{display:none}section.on{display:block}
     </div>
     <div class="card">
       <h2>入群人机验证</h2>
-      <p class="muted">打开功能需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭功能立即生效。</p>
+      <p class="muted">这里的设置只对本群生效：打开/修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭立即生效。</p>
       <label class="check"><input type="checkbox" id="verifyOn"> 在本群启用图片验证码验证</label>
       <p class="muted" id="verifyFailHint"></p>
       <div class="row" style="margin-top:8px">
@@ -209,23 +209,23 @@ section{display:none}section.on{display:block}
           <option value="none">新人入群后：不禁言</option>
           <option value="mute30d">新人入群后：直接禁言 30 天</option>
         </select>
-        <button class="sm" id="verifySettingsSave">申请修改验证方式</button>
+        <button class="sm" id="verifySettingsSave">申请修改本群验证方式</button>
       </div>
-      <p class="muted">验证方式和入群禁言是全局设置：分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。点击按钮和发送数字都需要成员能发消息，目前都不会执行「入群直接禁言 30 天」。</p>
+      <p class="muted">验证方式和入群禁言只改本群：分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。点击按钮和发送数字都需要成员能发消息，目前都不会执行「入群直接禁言 30 天」。</p>
       <div class="row" style="margin-top:8px">
         <select id="verifyFailAction" style="max-width:180px">
           <option value="kick">1. 踢出本群</option>
           <option value="mute">2. 禁言（自定义时长）</option>
         </select>
         <input id="verifyFailMinutes" type="number" min="1" max="43200" style="max-width:100px">
-        <button class="sm" id="verifyFailSave">申请修改失败处理</button>
+        <button class="sm" id="verifyFailSave">申请修改本群失败处理</button>
       </div>
-      <p class="muted">验证失败处理是全局设置，分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
+      <p class="muted">验证失败处理只改本群：分群网页修改需要提交申请，管理员在 DSH 面板 / 主网页同意后生效。</p>
       <div class="row" style="margin-top:8px">
-        <label class="check"><input type="checkbox" id="verifySecondOn"> 人机二次验证（第一次验证超时后，再点旧验证按钮会重新发验证码；第二次验证失败直接踢出本群）</label>
+        <label class="check"><input type="checkbox" id="verifySecondOn"> 允许进行多次验证</label>
       </div>
-      <div class="row" style="margin-top:8px"><button class="sm" id="verifySecondSave">申请开启/关闭人机二次验证</button></div>
-      <p class="muted">打开需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭立即生效。</p>
+      <div class="row" style="margin-top:8px"><button class="sm" id="verifySecondSave">申请开启/关闭允许多次验证</button></div>
+      <p class="muted">只对本群生效。打开需要提交申请，管理员在 DSH 面板 / 主网页同意后生效；关闭立即生效。验证失败/超时后，成员再点旧验证按钮会重新发验证码，可多次重复；每次失败按本群「验证失败处理」执行。</p>
       <div class="row" style="margin-top:8px"><button id="verifyBtn">申请开启/关闭</button><button class="ghost" id="cancelVerifyBtn">全部跳过本次验证</button></div>
       <div class="split" style="margin-top:10px"></div>
       <p class="muted">正在验证的新成员（跳过 = 直接放行，不踢人）：</p>
@@ -443,7 +443,7 @@ function fmtJoinTime(value) {
     ? '违规处罚（违禁词 / 违规链接 / 违规脏话共用）：' + parts.join('，') + '。（次数由 DSH 面板 / 主网页设置，本页只显示）'
     : '违规处罚：未启用处罚（可在 DSH 面板 / 主网页设置违规几次禁言、几次踢出）。';
   const pending = data.pendingRequests || [];
-  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改入群验证失败处理', joinVerifySettings: '修改入群验证方式', joinVerifySecond: '打开人机二次验证', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群', joinStar: 'GitHub star 入群审核', joinWhitelist: '名单链接自动同意入群' };
+  const KIND_LABELS = { features: '打开功能', joinVerify: '打开人机验证', joinVerifyFail: '修改本群验证失败处理', joinVerifySettings: '修改本群验证方式', joinVerifySecond: '打开允许多次验证', cleanup: '打开沉默清理', fortune: '打开今日运势', welcome: '打开入群欢迎', manager: '添加代管', joinAnswer: '打开入群问答自动通过', joinLevel: '按 QQ 等级自动同意入群', joinStar: 'GitHub star 入群审核', joinWhitelist: '名单链接自动同意入群' };
   const FEATURE_NAMES = {
     chat: 'AI 聊天', auto: '自主发言', welcome: '入群欢迎', joinNotice: '入群申请通知',
     joinRequest: '入群申请处理', joinVerify: '入群人机验证', fortune: '今日运势',
@@ -467,7 +467,7 @@ function fmtJoinTime(value) {
       const p = item.payload || {};
       return '修改验证方式（' + (p.method === 'button' ? '点击按钮' : '发送数字') + ' · 新人入群后' + (p.muteOnJoin === 'mute30d' ? '直接禁言 30 天' : '不禁言') + '）';
     }
-    if (item.kind === 'joinVerifySecond') return '打开人机二次验证';
+    if (item.kind === 'joinVerifySecond') return '开启允许多次验证';
     return KIND_LABELS[item.kind] || '功能申请';
   };
   $('pendingRequests').textContent = pending.length > 0
