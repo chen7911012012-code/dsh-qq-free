@@ -152,32 +152,29 @@ export function createChatChannel(deps) {
   }
 
   const seen = new Set()
-  // 事件去重：Webhook 与 WebSocket 同时推同一事件（或平台重试）时，避免重复触发入群验证/欢迎/按钮 ACK
+  // 事件去重：Webhook 与 WebSocket 同时推同一事件（或平台重试）时，避免重复触发入群验证/欢迎
+  // 按钮互动（INTERACTION_CREATE）不在这里去重，单独走 ackedInteractions / processedInteractions。
   const recentEventKeys = new Map()
   // 按钮互动 ACK 状态：interactionId → 'pending' | 'ok'（同一个互动事件被 WS 和 Webhook 各推一次时只 ACK 一次）
   const ackedInteractions = new Map()
   function isDuplicateEvent(type, data) {
     // 机器人被拉进/移出群：同一群短时间内重复触发是真实的进出群（例如被移出又拉回），不能去重
     if (type === 'GROUP_ADD_ROBOT' || type === 'GROUP_DEL_ROBOT') return false
-    const key = type === 'INTERACTION_CREATE'
-      // 按钮互动只按互动事件 id 去重：WS 和 Webhook 推送的字段可能略有差异（timestamp 等），
-      // 以前按整组字段拼 key，可能去重失败 → 重复 ACK → 客户端提示「请求第三方失败」
-      ? `${type}|${String(data?.id ?? '')}`
-      : type === 'GROUP_JOIN_REQUEST'
-        ? `${type}|${String(data?.group_openid ?? '')}|${String(data?.member_openid ?? '')}|${String(data?.join_request_id ?? '')}|${String(data?.apply_at ?? '')}`
-        : [
-          type,
-          String(data?.id ?? ''),
-          String(data?.group_openid ?? ''),
-          String(data?.member_openid ?? data?.group_member_openid ?? ''),
-          String(data?.timestamp ?? ''),
-          String(data?.author?.member_openid ?? ''),
-        ].join('|')
+    const key = type === 'GROUP_JOIN_REQUEST'
+      ? `${type}|${String(data?.group_openid ?? '')}|${String(data?.member_openid ?? '')}|${String(data?.join_request_id ?? '')}|${String(data?.apply_at ?? '')}`
+      : [
+        type,
+        String(data?.id ?? ''),
+        String(data?.group_openid ?? ''),
+        String(data?.member_openid ?? data?.group_member_openid ?? ''),
+        String(data?.timestamp ?? ''),
+        String(data?.author?.member_openid ?? ''),
+      ].join('|')
     const now = Date.now()
     const last = recentEventKeys.get(key)
     // 入群 / 入群申请事件平台可能在 15 秒以后才重推（日志里实测约 17 秒），窗口放宽到 2 分钟；
     // key 里带 timestamp / 申请 id，所以同一成员之后真正的新一次入群不会被误去重。
-    const ttl = type === 'INTERACTION_CREATE' ? 60_000 : 120_000
+    const ttl = 120_000
     if (last !== undefined && now - last < ttl) return true
     recentEventKeys.set(key, now)
     if (recentEventKeys.size > 800) {
@@ -253,7 +250,7 @@ export function createChatChannel(deps) {
     }, delay)
   }
 
-  async function apiRequest(token, method, path, body) {
+  async function apiRequest(token, method, path, body, timeoutMs = 20_000) {
     const base = String(getConfig().apiBase || 'https://api.sgroup.qq.com').replace(/\/+$/, '')
     const response = await fetch(`${base}${path}`, {
       method,
@@ -263,7 +260,7 @@ export function createChatChannel(deps) {
         'user-agent': 'dsh-qq-free/1.2',
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(Number(timeoutMs) > 0 ? Number(timeoutMs) : 20_000),
     })
     const text = await response.text()
     let parsed = null
@@ -532,71 +529,99 @@ export function createChatChannel(deps) {
     return mentions.some((mention) => mention && mention.is_you !== true && mention.member_openid)
   }
 
-  async function handleDispatch(type, data, context = {}) {
-    if (data === null || typeof data !== 'object') return
-    // 同一事件被 Webhook 和 WebSocket 各推一次（或平台重试）时只处理一次
-    if (isDuplicateEvent(type, data)) return
-    // 按钮点击（INTERACTION_CREATE）：先 ACK（否则客户端一直转圈），再把按钮数据交给主模块校验。
-    // 回复按钮回调要用事件外层完整 id 当 event_id（INTERACTION_CREATE:…），不能用 msg_id。
-    if (type === 'INTERACTION_CREATE') {
-      status.lastEventAt = new Date().toISOString()
-      status.lastInteractionAt = status.lastEventAt
-      const interactionId = String(data.id ?? '').trim()
-      const interactionType = Number(data.type ?? data.data?.type ?? 0)
-      if (interactionType === 11 && interactionId.length > 0) {
-        // 同一个 interaction_id 只能 ACK 一次，重复 ACK 平台会报错（客户端会提示请求第三方失败）
-        const ackState = ackedInteractions.get(interactionId)
-        if (ackState === 'ok' || ackState === 'pending') return
+  // 已处理过的互动 id：ACK 失败后平台重推时只补 ACK，不重复执行按钮业务（避免重复禁言/重复回复）
+  const processedInteractions = new Set()
+  function markInteractionProcessed(interactionId) {
+    if (interactionId.length === 0) return
+    processedInteractions.add(interactionId)
+    if (processedInteractions.size > 500) {
+      const first = processedInteractions.values().next().value
+      processedInteractions.delete(first)
+    }
+  }
+
+  /**
+   * 按钮点击（INTERACTION_CREATE）：先 ACK（否则客户端一直转圈），再把按钮数据交给主模块校验。
+   * 回复按钮回调要用事件外层完整 id 当 event_id（INTERACTION_CREATE:…），不能用 msg_id。
+   *
+   * 去重只认 interaction id：
+   * - ACK 进行中（pending）→ 忽略重复推送，避免重复 ACK 被平台拒绝；
+   * - ACK 失败 → 清掉 pending 并继续业务；平台重推时重新 ACK，但业务不再重复执行；
+   * - 不能走通用事件去重表：它会在 ACK 之前记 key，ACK 失败后重推会被丢掉，平台等不到 ACK
+   *   就提示「请求第三方失败」。
+   */
+  async function handleInteractionCreate(data, context = {}) {
+    status.lastEventAt = new Date().toISOString()
+    status.lastInteractionAt = status.lastEventAt
+    const interactionId = String(data.id ?? '').trim()
+    const interactionType = Number(data.type ?? data.data?.type ?? 0)
+    if (interactionType === 11 && interactionId.length > 0) {
+      const ackState = ackedInteractions.get(interactionId)
+      if (ackState === 'pending') return
+      if (ackState !== 'ok') {
         ackedInteractions.set(interactionId, 'pending')
         if (ackedInteractions.size > 500) {
           const first = ackedInteractions.keys().next().value
           ackedInteractions.delete(first)
         }
         try {
-          await apiRequest(context.token, 'PUT', `/interactions/${encodeURIComponent(interactionId)}`, { code: 0 })
+          // 平台要求 3 秒内 ACK：超时设短一点，失败就放开让平台重推再试
+          await apiRequest(context.token, 'PUT', `/interactions/${encodeURIComponent(interactionId)}`, { code: 0 }, 2_500)
           ackedInteractions.set(interactionId, 'ok')
           status.lastInteractionAckError = ''
         } catch (error) {
-          // ACK 失败时清掉状态，允许平台重推后再试；业务处理继续，不因为回执失败丢掉这次点击
           ackedInteractions.delete(interactionId)
           const message = error instanceof Error ? error.message : String(error)
           status.lastInteractionAckError = message
           logger.warn(`qq-free channel: 回应按钮互动失败 ${message}`)
         }
       }
-      if (interactionType !== 11) return
-      let result = null
-      try {
-        result = await onInteraction?.(data, { eventId: String(context.eventId ?? '').trim() })
-      } catch (error) {
-        logger.warn(`qq-free channel: 处理按钮点击失败 ${error instanceof Error ? error.message : String(error)}`)
-      }
-      const reply = result !== null && typeof result === 'object' ? String(result.reply ?? '').trim() : ''
-      const eventId = String(context.eventId ?? '').trim()
-      if (reply.length === 0 || eventId.length === 0) return
-      const groupOpenid = String(data.group_openid ?? '')
-      const userOpenid = String(data.user_openid ?? '')
-      const scope = groupOpenid.length > 0 ? 'group' : (userOpenid.length > 0 ? 'c2c' : '')
-      const openid = scope === 'group' ? groupOpenid : userOpenid
-      if (scope.length === 0 || openid.length === 0) return
-      try {
-        const path = scope === 'c2c'
-          ? `/v2/users/${encodeURIComponent(openid)}/messages`
-          : `/v2/groups/${encodeURIComponent(openid)}/messages`
-        await apiRequest(context.token, 'POST', path, {
-          content: reply.slice(0, 1500),
-          msg_type: 0,
-          event_id: eventId,
-          msg_seq: 1,
-        })
-        status.lastInteractionReplyError = ''
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        status.lastInteractionReplyError = message
-        logger.warn(`qq-free channel: 回复按钮互动失败 ${message}`)
-      }
+      // 业务已经执行过（上一次 ACK 失败、这次只是重推）：补完 ACK 就结束，不再执行第二遍
+      if (processedInteractions.has(interactionId)) return
+      markInteractionProcessed(interactionId)
+    }
+    if (interactionType !== 11) return
+    let result = null
+    try {
+      result = await onInteraction?.(data, { eventId: String(context.eventId ?? '').trim() })
+    } catch (error) {
+      logger.warn(`qq-free channel: 处理按钮点击失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const reply = result !== null && typeof result === 'object' ? String(result.reply ?? '').trim() : ''
+    const eventId = String(context.eventId ?? '').trim()
+    if (reply.length === 0 || eventId.length === 0) return
+    const groupOpenid = String(data.group_openid ?? '')
+    const userOpenid = String(data.user_openid ?? '')
+    const scope = groupOpenid.length > 0 ? 'group' : (userOpenid.length > 0 ? 'c2c' : '')
+    const openid = scope === 'group' ? groupOpenid : userOpenid
+    if (scope.length === 0 || openid.length === 0) return
+    try {
+      const path = scope === 'c2c'
+        ? `/v2/users/${encodeURIComponent(openid)}/messages`
+        : `/v2/groups/${encodeURIComponent(openid)}/messages`
+      await apiRequest(context.token, 'POST', path, {
+        content: reply.slice(0, 1500),
+        msg_type: 0,
+        event_id: eventId,
+        msg_seq: 1,
+      })
+      status.lastInteractionReplyError = ''
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      status.lastInteractionReplyError = message
+      logger.warn(`qq-free channel: 回复按钮互动失败 ${message}`)
+    }
+  }
+
+  async function handleDispatch(type, data, context = {}) {
+    if (data === null || typeof data !== 'object') return
+    // 按钮互动单独走 interaction 去重/ACK 逻辑，不能进通用事件去重表（否则 ACK 失败后重推被丢）
+    if (type === 'INTERACTION_CREATE') {
+      await handleInteractionCreate(data, context)
       return
     }
+    // 同一事件被 Webhook 和 WebSocket 各推一次（或平台重试）时只处理一次
+    if (isDuplicateEvent(type, data)) return
     // 这条消息的引用索引（REFIDX_…）：所有被动回复都拿它去画引用气泡
     const refIdx = messageRefIndex(data)
     if (type === 'GROUP_ADD_ROBOT') {

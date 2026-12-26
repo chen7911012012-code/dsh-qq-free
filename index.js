@@ -4559,6 +4559,28 @@ export async function apply(ctx, config) {
     timer.unref?.()
   }
 
+  /** 每个成员最近一次入群验证消息 id：重发新验证时撤回旧消息，避免成员点到已经失效的旧按钮。 */
+  const lastVerifyMessageIds = new Map()
+  async function rememberVerifyMessages(entry, messageIds) {
+    const key = verificationKey(entry.groupOpenid, entry.memberOpenid)
+    const ids = (Array.isArray(messageIds) ? messageIds : [messageIds])
+      .map((id) => String(id ?? ''))
+      .filter((id) => id.length > 0)
+    const previous = lastVerifyMessageIds.get(key)
+    if (ids.length > 0) {
+      lastVerifyMessageIds.set(key, { messageIds: ids, at: Date.now() })
+      if (lastVerifyMessageIds.size > 500) {
+        const oldest = lastVerifyMessageIds.keys().next().value
+        lastVerifyMessageIds.delete(oldest)
+      }
+    }
+    if (previous === undefined || Date.now() - (Number(previous.at) || 0) > 30 * 60_000) return
+    for (const id of previous.messageIds || []) {
+      if (ids.includes(id)) continue
+      await recallGroupMessage(entry.groupOpenid, id, '撤回旧入群验证消息')
+    }
+  }
+
   function clearVerification(entry) {
     const key = verificationKey(entry.groupOpenid, entry.memberOpenid)
     const timer = verificationTimers.get(key)
@@ -5115,6 +5137,8 @@ export async function apply(ctx, config) {
       imagePath,
       minutes,
       expiresAt: Date.now() + minutes * 60_000,
+      // 验证消息真正发出后才写入（0 = 还没发出去）：在这之前发的消息只撤回、不计入本次「超过 5 次」
+      createdAtMs: 0,
       method,
       // 按钮方式：6 个不重复的 6 位数字，其中一个是正确验证码（位置随机且不与上次重复）
       options: verifyOptions,
@@ -5162,7 +5186,11 @@ export async function apply(ctx, config) {
     }
     if (method === 'button') {
       try {
-        await sendVerifyButtonMessage(entry, minutes, failTip, useCallback)
+        const sentVerify = await sendVerifyButtonMessage(entry, minutes, failTip, useCallback)
+        entry.verifyMessageId = String(sentVerify?.messageId ?? '')
+        await rememberVerifyMessages(entry, entry.verifyMessageId)
+        entry.createdAtMs = Date.now()
+        persistState()
         appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证', text: `已向 ${name} 发送按钮验证消息（${useCallback ? '回调按钮' : '指令按钮'}，图片+文字+6个按钮，${minutes} 分钟）`, ok: true, kind: 'join-verify' })
         return
       } catch (error) {
@@ -5177,14 +5205,21 @@ export async function apply(ctx, config) {
       const greeting = second
         ? '请重新完成入群验证。'
         : `欢迎 ${name} 加入本群！`
-      await sendText(target,
+      const greetingSent = await sendText(target,
         `${greeting}请在 ${minutes} 分钟内 @机器人 回复图片中的 6 位验证码。${failTip}`,
         { mention: memberOpenid, kind: 'join-verify', ignoreDailyLimit: true })
+      let imageMessageId = ''
       if (entry.imagePath && existsSync(entry.imagePath)) {
-        await sendMedia(target, { type: 1, path: entry.imagePath, kind: 'join-verify', ignoreDailyLimit: true })
+        const imageSent = await sendMedia(target, { type: 1, path: entry.imagePath, kind: 'join-verify', ignoreDailyLimit: true })
+        imageMessageId = String(imageSent?.messageId ?? '')
       } else {
-        await sendText(target, `验证码：${code}`, { kind: 'join-verify', ignoreDailyLimit: true })
+        const codeSent = await sendText(target, `验证码：${code}`, { kind: 'join-verify', ignoreDailyLimit: true })
+        imageMessageId = String(codeSent?.messageId ?? '')
       }
+      entry.verifyMessageId = String(greetingSent?.messageId ?? '')
+      await rememberVerifyMessages(entry, [entry.verifyMessageId, imageMessageId])
+      entry.createdAtMs = Date.now()
+      persistState()
       appendLog({ at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证', text: `已向 ${name} 发送图片验证码（${minutes} 分钟）`, ok: true, kind: 'join-verify' })
     } catch (error) {
       logger.warn(`qq-free: 发送入群验证码失败 ${error instanceof Error ? error.message : String(error)}`)
@@ -5209,6 +5244,20 @@ export async function apply(ctx, config) {
     }
   }
 
+  // 同一个未验证成员的消息按到达顺序串行处理：多条消息同时到达时，只有第一条能命中
+  // 「超过 5 次」，避免第 6/7/8 条各自 await 禁言接口后重复禁言、重复重发验证消息。
+  const unverifiedMessageChains = new Map()
+  function queueUnverifiedMemberTask(key, task) {
+    const previous = unverifiedMessageChains.get(key) ?? Promise.resolve()
+    const run = previous.catch(() => {}).then(task)
+    const tail = run.catch(() => {})
+    unverifiedMessageChains.set(key, tail)
+    void tail.finally(() => {
+      if (unverifiedMessageChains.get(key) === tail) unverifiedMessageChains.delete(key)
+    })
+    return run
+  }
+
   /**
    * 不禁言的群里，未完成验证的成员发普通消息（不是在回复验证码）：
    * 撤回消息；只提示一次「请完成验证。」，之后只撤回；超过 5 次就禁言 30 天并重新发送一遍入群验证。
@@ -5216,41 +5265,52 @@ export async function apply(ctx, config) {
   async function handleUnverifiedMemberMessage(entry, data) {
     const groupOpenid = entry.groupOpenid
     const memberOpenid = entry.memberOpenid
-    const name = entry.name || memberOpenid
+    const key = verificationKey(groupOpenid, memberOpenid)
+    // 记录消息到达时间：排队期间如果已经重发过验证，这条旧消息只撤回，不计入新一轮次数
+    const arrivedAt = Date.now()
     const recalled = await recallGroupMessage(groupOpenid, data?.id)
-    const count = (Number(entry.unverifiedMessages) || 0) + 1
-    entry.unverifiedMessages = count
-    persistState()
-    appendLog({
-      at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
-      text: `${name} 未完成验证发消息第 ${count} 次${recalled ? '（已撤回）' : '（撤回失败）'}`,
-      ok: true, kind: 'join-verify',
-    })
-    if (count > 5) {
-      const expireAt = await applyJoinMute(entry, '未完成验证发言超过 5 次，禁言 30 天')
-      clearVerification(entry)
-      await startJoinVerification(
-        { group_openid: groupOpenid, member_openid: memberOpenid, username: entry.name || '' },
-        {
-          second: true,
-          skipMuteCheck: true,
-          mutedOnJoin: expireAt.length > 0,
-          muteExpiresAt: expireAt.length > 0 ? (Date.parse(expireAt) || 0) : 0,
-        },
-      )
+    return queueUnverifiedMemberTask(key, async () => {
+      // 前面的消息可能已经触发「超过 5 次」并替换了验证记录，这里必须重新取当前记录
+      const current = state.joinVerifications.find((item) => item.groupOpenid === groupOpenid && item.memberOpenid === memberOpenid)
+      if (!current) return { handled: true }
+      // 验证消息还没发出去，或这条消息是在最新一次验证发出之前发的（排队期间已重发验证）：只撤回，不计入新一轮
+      const sentAtMs = Number(current.createdAtMs) || 0
+      if (sentAtMs === 0 || arrivedAt < sentAtMs) return { handled: true }
+      const name = current.name || memberOpenid
+      const count = (Number(current.unverifiedMessages) || 0) + 1
+      current.unverifiedMessages = count
+      persistState()
       appendLog({
         at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
-        text: `${name} 未完成验证发言超过 5 次，${expireAt.length > 0 ? '已禁言 30 天并重新发送入群验证' : '禁言 30 天失败，仍重新发送入群验证'}`,
-        ok: expireAt.length > 0, kind: 'join-verify',
+        text: `${name} 未完成验证发消息第 ${count} 次${recalled ? '（已撤回）' : '（撤回失败）'}`,
+        ok: true, kind: 'join-verify',
       })
+      if (count > 5) {
+        const expireAt = await applyJoinMute(current, '未完成验证发言超过 5 次，禁言 30 天')
+        clearVerification(current)
+        await startJoinVerification(
+          { group_openid: groupOpenid, member_openid: memberOpenid, username: current.name || '' },
+          {
+            second: true,
+            skipMuteCheck: true,
+            mutedOnJoin: expireAt.length > 0,
+            muteExpiresAt: expireAt.length > 0 ? (Date.parse(expireAt) || 0) : 0,
+          },
+        )
+        appendLog({
+          at: new Date().toISOString(), scope: 'group', openid: groupOpenid, name: '入群验证',
+          text: `${name} 未完成验证发言超过 5 次，${expireAt.length > 0 ? '已禁言 30 天并重新发送入群验证' : '禁言 30 天失败，仍重新发送入群验证'}`,
+          ok: expireAt.length > 0, kind: 'join-verify',
+        })
+        return { handled: true }
+      }
+      if (current.unverifiedPrompted !== true) {
+        current.unverifiedPrompted = true
+        persistState()
+        return { handled: true, reply: '请完成验证。' }
+      }
       return { handled: true }
-    }
-    if (entry.unverifiedPrompted !== true) {
-      entry.unverifiedPrompted = true
-      persistState()
-      return { handled: true, reply: '请完成验证。' }
-    }
-    return { handled: true }
+    })
   }
 
   async function handleVerifyCode(data) {
